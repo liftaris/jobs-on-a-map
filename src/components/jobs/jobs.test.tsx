@@ -65,6 +65,28 @@ describe('job browsing components', () => {
     expect(onSelect).toHaveBeenCalledWith(job)
   })
 
+  it('keeps a keyboard-owned card highlight when the pointer leaves', () => {
+    const onHighlight = vi.fn()
+    const { container } = render(
+      <JobCard
+        job={job}
+        company={company}
+        onSelect={() => undefined}
+        onHighlight={onHighlight}
+      />,
+    )
+    const card = container.querySelector<HTMLElement>('[data-slot="card"]')!
+    const title = screen.getByRole('button', { name: job.title })
+
+    title.focus()
+    fireEvent.mouseEnter(card)
+    fireEvent.mouseLeave(card)
+
+    expect(onHighlight).toHaveBeenLastCalledWith(company.id)
+    title.blur()
+    expect(onHighlight).toHaveBeenLastCalledWith(undefined)
+  })
+
   it('offers a canonical source link from details', () => {
     render(
       <JobDetailSheet

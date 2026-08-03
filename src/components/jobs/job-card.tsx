@@ -64,7 +64,9 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
         onSelect(job)
       }}
       onMouseEnter={() => onHighlight(company.id)}
-      onMouseLeave={() => onHighlight(undefined)}
+      onMouseLeave={(event) => {
+        if (!event.currentTarget.contains(document.activeElement)) onHighlight(undefined)
+      }}
       onFocusCapture={() => onHighlight(company.id)}
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) onHighlight(undefined)

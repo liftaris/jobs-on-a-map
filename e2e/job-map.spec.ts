@@ -51,6 +51,30 @@ test.describe('job map workflow', () => {
     })
   })
 
+  test('keyboard navigation stays within markers visible after zoom', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop-chromium', 'Desktop-specific map keyboard flow')
+    await page.goto('/')
+    await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
+
+    await page.getByRole('button', { name: 'Zoom in' }).click()
+    await page.getByRole('button', { name: 'Zoom in' }).click()
+
+    const markers = page.locator('[data-company-marker-id]')
+    await expect.poll(() => markers.count()).toBeLessThan(20)
+    const visibleIds = await markers.evaluateAll((elements) =>
+      elements.map((element) => (element as HTMLElement).dataset.companyMarkerId),
+    )
+    expect(visibleIds.length).toBeGreaterThan(1)
+
+    const first = markers.first()
+    await first.focus()
+    await first.press('ArrowRight')
+    const focusedId = await page.evaluate(
+      () => (document.activeElement as HTMLElement | null)?.dataset.companyMarkerId,
+    )
+    expect(visibleIds).toContain(focusedId)
+  })
+
   test('desktop search, map focus, and canonical job details', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop-chromium', 'Desktop-specific flow')
     await page.goto('/?q=Klaviyo')

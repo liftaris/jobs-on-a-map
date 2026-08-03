@@ -172,4 +172,29 @@ describe('JobMap', () => {
     expect(onHighlightCompany).toHaveBeenCalledWith(undefined)
     expect(onClearCompany).toHaveBeenCalledOnce()
   })
+
+  it('renders and arrow-navigates only markers inside the settled viewport', async () => {
+    const onHighlightCompany = vi.fn()
+    render(
+      <JobMap
+        {...defaultProps}
+        groups={[
+          makeGroup('acme', 'Acme Labs'),
+          makeGroup('beta', 'Beta Systems', [-73.98, 40.747]),
+          makeGroup('gamma', 'Gamma Group', [-73.8, 40.747]),
+        ]}
+        onHighlightCompany={onHighlightCompany}
+      />,
+    )
+
+    const acme = await screen.findByRole('button', { name: /Acme Labs, 2 open jobs/ })
+    const beta = await screen.findByRole('button', { name: /Beta Systems, 2 open jobs/ })
+    expect(screen.queryByRole('button', { name: /Gamma Group, 2 open jobs/ })).toBeNull()
+
+    acme.focus()
+    fireEvent.keyDown(acme, { key: 'ArrowRight' })
+
+    await waitFor(() => expect(beta).toHaveFocus())
+    expect(onHighlightCompany).toHaveBeenLastCalledWith('beta')
+  })
 })

@@ -38,10 +38,6 @@ type JobMapProps = {
 
 type LayoutById = Record<string, MarkerLayout>
 
-function defaultLayout(id: string): MarkerLayout {
-  return { id, offsetX: 0, offsetY: 0, groupSize: 1 }
-}
-
 export function JobMap({
   groups,
   selectedCompanyId,
@@ -62,9 +58,10 @@ export function JobMap({
   const keyboardOrder = useMemo(
     () =>
       groups
+        .filter(({ company }) => Boolean(markerLayouts[company.id]))
         .map(({ company }) => company.id)
         .toSorted((left, right) => left.localeCompare(right)),
-    [groups],
+    [groups, markerLayouts],
   )
 
   const computeMarkerLayout = useCallback(() => {
@@ -89,11 +86,31 @@ export function JobMap({
       collisionRadius: 92,
       viewportPadding: 50,
     })
+    const nextVisibleIds = new Set(nextLayouts.map(({ id }) => id))
+    const activeElement = document.activeElement
+    const focusedMarkerId =
+      activeElement instanceof HTMLElement ? activeElement.dataset.companyMarkerId : undefined
 
     setMarkerLayouts(
       Object.fromEntries(nextLayouts.map((layout) => [layout.id, layout])) as LayoutById,
     )
-  }, [groups, selectedCompanyId])
+    if (focusedMarkerId && !nextVisibleIds.has(focusedMarkerId)) {
+      const nextFocusId = nextLayouts
+        .map(({ id }) => id)
+        .toSorted((left, right) => left.localeCompare(right))[0]
+      window.requestAnimationFrame(() => {
+        if (!nextFocusId) {
+          rootRef.current?.focus()
+          return
+        }
+        const nextButton = rootRef.current?.querySelector<HTMLButtonElement>(
+          `[data-company-marker-id="${nextFocusId}"]`,
+        )
+        nextButton?.focus()
+        onHighlightCompany(nextFocusId)
+      })
+    }
+  }, [groups, onHighlightCompany, selectedCompanyId])
 
   const cancelScheduledLayout = useCallback(() => {
     if (layoutFrameRef.current === undefined) return
@@ -184,6 +201,7 @@ export function JobMap({
     <section
       ref={rootRef}
       aria-label="Job locations map"
+      tabIndex={-1}
       className={cn(
         'relative isolate h-full min-h-96 w-full overflow-hidden rounded-xl border border-border bg-muted',
         className,
@@ -218,7 +236,8 @@ export function JobMap({
         <NavigationControl position="top-right" showCompass={false} />
 
         {groups.map(({ company, jobs }) => {
-          const layout = markerLayouts[company.id] ?? defaultLayout(company.id)
+          const layout = markerLayouts[company.id]
+          if (!layout) return null
           const selected = company.id === selectedCompanyId
           const highlighted = company.id === highlightedCompanyId
           const active = selected || highlighted
