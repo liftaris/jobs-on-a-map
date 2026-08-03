@@ -12,6 +12,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import type { Company, Job } from '@/data/types'
+import { RelatedJobList } from './related-job-list'
 
 function initials(value: string): string {
   return value.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()
@@ -27,16 +28,23 @@ function formatDate(value?: string): string {
 export type JobDetailSheetProps = {
   job?: Job
   company?: Company
-  isDesktop: boolean
+  relatedJobs: Job[]
+  onSelectRelatedJob: (job: Job) => void
   onClose: () => void
 }
 
-export function JobDetailSheet({ job, company, isDesktop, onClose }: JobDetailSheetProps) {
+export function JobDetailSheet({
+  job,
+  company,
+  relatedJobs,
+  onSelectRelatedJob,
+  onClose,
+}: JobDetailSheetProps) {
   return (
     <Sheet open={Boolean(job && company)} onOpenChange={(open) => !open && onClose()}>
       <SheetContent
-        side={isDesktop ? 'right' : 'bottom'}
-        className={isDesktop ? 'w-full sm:max-w-lg' : 'max-h-[88svh] rounded-t-2xl'}
+        side="bottom"
+        className="max-h-[88svh] rounded-t-2xl"
       >
         {job && company ? (
           <>
@@ -97,6 +105,12 @@ export function JobDetailSheet({ job, company, isDesktop, onClose }: JobDetailSh
               <p className="text-sm leading-6 text-paper-subtle">
                 This PoC does not infer salary, office attendance, or team data when the source feed does not provide it. The original posting is the authority for current availability and full details.
               </p>
+              <Separator className="bg-ink/10" />
+              <RelatedJobList
+                company={company}
+                jobs={relatedJobs}
+                onSelectJob={onSelectRelatedJob}
+              />
             </div>
             <SheetFooter className="border-t border-ink/10 bg-paper-muted/60">
               <Button asChild size="lg">

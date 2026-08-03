@@ -75,7 +75,7 @@ export function JobList({
               </Badge>
               </header>
             ) : null}
-            <div className="grid min-w-0 gap-3 xl:grid-cols-2 2xl:grid-cols-3">
+            <div className="grid min-w-0 gap-3">
               {jobs.map((job) => (
                 <JobCard
                   key={job.id}

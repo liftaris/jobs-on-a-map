@@ -61,13 +61,13 @@ A full-height application shell has three horizontal bands:
 
 1. A compact masthead with brand, dataset freshness, and result count.
 2. A search/control bar.
-3. A two-pane workspace: a 42% results rail and a 58% persistent map.
+3. A two-pane workspace: a one-column results/detail rail and a persistent map on the right.
 
-The results rail scrolls independently. The map remains spatially stable. Hovering or focusing a job emphasizes its company marker. Selecting a marker scrolls the first matching job into view and applies a temporary company focus that the user can clear.
+The results rail scrolls independently. The map remains spatially stable. Hovering or focusing a job emphasizes its company marker. Selecting a marker scrolls the first matching job into view and applies a temporary company focus that the user can clear. Selecting a job card replaces the list rail with an expanded detail sidebar rather than covering the map. The sidebar has a back action, truthful source metadata, a canonical posting link, and the selected company's other NYC listings attached to the same office anchor.
 
 ### Mobile
 
-The header and search remain fixed. A Map/List segmented control switches between two full-height primary views; neither is a reduced desktop panel. Selecting a map marker opens a compact bottom sheet with company identity, office address, job count, and a “View jobs” action that switches to the filtered list. The selected job opens a detail sheet with metadata and a canonical-source action.
+The header and search remain fixed. A Map/List segmented control switches between two full-height primary views; neither is a reduced desktop panel. Selecting a map marker opens a compact bottom sheet with company identity, office address, job count, and a “View jobs” action that switches to the filtered list. The selected job opens a detail sheet with metadata, a canonical-source action, and the company's other NYC listings at the same office anchor.
 
 ## Visual direction
 
@@ -119,8 +119,9 @@ Markers are true buttons mirrored by list results. Arrow keys move among visible
 - `components/search/search-bar.tsx`: controlled keyword query and clear action.
 - `components/jobs/job-list.tsx`: virtualizable result rail and empty state.
 - `components/jobs/job-card.tsx`: compact listing summary.
-- `components/jobs/job-detail-sheet.tsx`: mobile/desktop metadata view and canonical source link.
-- `components/layout/desktop-workspace.tsx`: split-pane composition.
+- `components/jobs/desktop-job-detail-panel.tsx`: expanded desktop detail sidebar and related listings.
+- `components/jobs/job-detail-sheet.tsx`: mobile metadata view, canonical source link, and related listings.
+- `components/layout/desktop-workspace.tsx`: list/detail rail plus persistent map composition.
 - `components/layout/mobile-workspace.tsx`: map/list switching and bottom sheets.
 - `store/use-job-search.ts`: URL-backed query and selection state.
 
@@ -193,7 +194,8 @@ type Job = {
 - Search updates both list and marker counts immediately.
 - No conventional anonymous numbered cluster is used.
 - A dense Midtown view remains usable without requiring zoom to identify companies.
-- Desktop and mobile each provide complete search, map, list, selection, and outbound-application flows.
+- Desktop and mobile each provide complete search, map, list, selection, related-company-listing, and outbound-application flows.
+- On desktop, opening a card replaces the one-column list rail with an expanded detail sidebar while preserving the map.
 - The app can run from a fresh checkout with documented commands and no map API key.
 
 ## Sources

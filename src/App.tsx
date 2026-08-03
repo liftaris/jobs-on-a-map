@@ -21,10 +21,15 @@ export default function App() {
     groups: search.groups,
     selectedCompanyId: search.companyId,
     highlightedCompanyId: search.highlightedCompanyId,
+    selectedJob: search.selectedJob,
+    selectedJobCompany: search.selectedJobCompany,
+    selectedCompanyJobs: search.selectedCompanyJobs,
     onSelectCompany: search.selectCompany,
     onClearCompany: search.clearCompany,
+    onClearSelectedJob: search.clearSelectedJob,
     onReset: resetSearch,
     onSelectJob: search.selectJob,
+    onSelectRelatedJob: search.selectRelatedJob,
     onHighlightCompany: search.setHighlightedCompanyId,
   }
 
@@ -64,12 +69,15 @@ export default function App() {
           />
         )}
       </main>
-      <JobDetailSheet
-        job={search.selectedJob}
-        company={search.selectedJobCompany}
-        isDesktop={isDesktop}
-        onClose={search.clearSelectedJob}
-      />
+      {!isDesktop ? (
+        <JobDetailSheet
+          job={search.selectedJob}
+          company={search.selectedJobCompany}
+          relatedJobs={search.selectedCompanyJobs}
+          onSelectRelatedJob={search.selectRelatedJob}
+          onClose={search.clearSelectedJob}
+        />
+      ) : null}
     </div>
   )
 }

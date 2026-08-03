@@ -1,30 +1,57 @@
-import type { CompanyWithJobs, Job } from '@/data/types'
+import type { Company, CompanyWithJobs, Job } from '@/data/types'
+import { DesktopJobDetailPanel } from '@/components/jobs/desktop-job-detail-panel'
 import { JobList } from '@/components/jobs/job-list'
 import { JobMap } from '@/components/map/job-map'
+import { cn } from '@/lib/utils'
 
 export type DesktopWorkspaceProps = {
   groups: CompanyWithJobs[]
   selectedCompanyId?: string
   highlightedCompanyId?: string
+  selectedJob?: Job
+  selectedJobCompany?: Company
+  selectedCompanyJobs: Job[]
   onSelectCompany: (companyId: string) => void
   onClearCompany: () => void
+  onClearSelectedJob: () => void
   onReset: () => void
   onSelectJob: (job: Job) => void
+  onSelectRelatedJob: (job: Job) => void
   onHighlightCompany: (companyId?: string) => void
 }
 
 export function DesktopWorkspace(props: DesktopWorkspaceProps) {
   return (
-    <div className="grid h-full min-h-0 grid-cols-[minmax(390px,42%)_minmax(0,1fr)]">
-      <aside className="min-h-0 overflow-hidden border-r border-border bg-sidebar" aria-label="Job results">
-        <JobList
-          groups={props.groups}
-          selectedCompanyId={props.selectedCompanyId}
-          onClearCompany={props.onClearCompany}
-          onReset={props.onReset}
-          onSelectJob={props.onSelectJob}
-          onHighlightCompany={props.onHighlightCompany}
-        />
+    <div
+      className={cn(
+        'grid h-full min-h-0 transition-[grid-template-columns] duration-200',
+        props.selectedJob && props.selectedJobCompany
+          ? 'grid-cols-[minmax(460px,48%)_minmax(0,1fr)]'
+          : 'grid-cols-[minmax(380px,40%)_minmax(0,1fr)]',
+      )}
+    >
+      <aside
+        className="min-h-0 overflow-hidden border-r border-border bg-sidebar"
+        aria-label={props.selectedJob ? 'Job details' : 'Job results'}
+      >
+        {props.selectedJob && props.selectedJobCompany ? (
+          <DesktopJobDetailPanel
+            job={props.selectedJob}
+            company={props.selectedJobCompany}
+            relatedJobs={props.selectedCompanyJobs}
+            onBack={props.onClearSelectedJob}
+            onSelectRelatedJob={props.onSelectRelatedJob}
+          />
+        ) : (
+          <JobList
+            groups={props.groups}
+            selectedCompanyId={props.selectedCompanyId}
+            onClearCompany={props.onClearCompany}
+            onReset={props.onReset}
+            onSelectJob={props.onSelectJob}
+            onHighlightCompany={props.onHighlightCompany}
+          />
+        )}
       </aside>
       <section className="map-vignette relative min-h-0 overflow-hidden bg-muted" aria-label="Company office map">
         <JobMap

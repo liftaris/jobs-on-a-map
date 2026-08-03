@@ -15,7 +15,7 @@ test('has no serious or critical accessibility violations', async ({ page }) => 
   expect(blocking).toEqual([])
 })
 
-test('job details sheet has no serious or critical accessibility violations', async ({ page }) => {
+test('job detail surfaces have no serious or critical accessibility violations', async ({ page }) => {
   await page.goto('/?q=Klaviyo')
   await page.getByRole('button', { name: 'View details' }).first().click()
   await expect(page.getByRole('link', { name: /open original posting/i })).toBeVisible()

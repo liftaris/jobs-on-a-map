@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { dataset } from '@/data/jobs'
@@ -9,6 +9,9 @@ import { JobDetailSheet } from './job-detail-sheet'
 
 const company = dataset.companies[0]!
 const job = dataset.jobs.find((candidate) => candidate.companyId === company.id)!
+const relatedJob = dataset.jobs.find(
+  (candidate) => candidate.companyId === company.id && candidate.id !== job.id,
+)!
 
 describe('job browsing components', () => {
   it('clears a keyword search', async () => {
@@ -47,12 +50,52 @@ describe('job browsing components', () => {
     )
   })
 
+  it('opens details when the non-interactive card surface is clicked', () => {
+    const onSelect = vi.fn()
+    const { container } = render(
+      <JobCard
+        job={job}
+        company={company}
+        onSelect={onSelect}
+        onHighlight={() => undefined}
+      />,
+    )
+
+    fireEvent.click(container.querySelector('[data-slot="card-content"]')!)
+    expect(onSelect).toHaveBeenCalledWith(job)
+  })
+
   it('offers a canonical source link from details', () => {
-    render(<JobDetailSheet job={job} company={company} isDesktop onClose={() => undefined} />)
+    render(
+      <JobDetailSheet
+        job={job}
+        company={company}
+        relatedJobs={[]}
+        onSelectRelatedJob={() => undefined}
+        onClose={() => undefined}
+      />,
+    )
     expect(screen.getByRole('link', { name: /open original posting/i })).toHaveAttribute(
       'href',
       job.sourceUrl,
     )
+  })
+
+  it('selects another company listing from mobile job details', async () => {
+    const user = userEvent.setup()
+    const onSelectRelatedJob = vi.fn()
+    render(
+      <JobDetailSheet
+        job={job}
+        company={company}
+        relatedJobs={[relatedJob]}
+        onSelectRelatedJob={onSelectRelatedJob}
+        onClose={() => undefined}
+      />,
+    )
+
+    await user.click(screen.getByRole('button', { name: new RegExp(relatedJob.title) }))
+    expect(onSelectRelatedJob).toHaveBeenCalledWith(relatedJob)
   })
 
   it('resets an empty result set', async () => {

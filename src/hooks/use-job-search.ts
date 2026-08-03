@@ -19,6 +19,7 @@ export function useJobSearch() {
   const [highlightedCompanyId, setHighlightedCompanyId] = useState<string | undefined>()
   const companyFocusReturnRef = useRef<HTMLElement | null>(null)
   const jobFocusReturnRef = useRef<HTMLElement | null>(null)
+  const jobFocusReturnIdRef = useRef<string | null>(null)
 
   const jobs = useMemo(() => repository.search({ query, companyId }), [query, companyId])
   const groups = useMemo(() => repository.groupByCompany(jobs), [jobs])
@@ -27,6 +28,17 @@ export function useJobSearch() {
     [selectedJobId],
   )
   const selectedJobCompany = selectedJob ? repository.getCompany(selectedJob.companyId) : undefined
+  const selectedCompanyJobs = useMemo(
+    () =>
+      selectedJob
+        ? dataset.jobs
+            .filter(
+              (job) => job.companyId === selectedJob.companyId && job.id !== selectedJob.id,
+            )
+            .toSorted((left, right) => left.title.localeCompare(right.title))
+        : [],
+    [selectedJob],
+  )
   const selectedCompany = companyId ? repository.getCompany(companyId) : undefined
 
   useEffect(() => {
@@ -62,6 +74,12 @@ export function useJobSearch() {
     if (document.activeElement instanceof HTMLElement) {
       jobFocusReturnRef.current = document.activeElement
     }
+    jobFocusReturnIdRef.current = job.id
+    setSelectedJobId(job.id)
+    setHighlightedCompanyId(job.companyId)
+  }
+
+  function selectRelatedJob(job: Job): void {
     setSelectedJobId(job.id)
     setHighlightedCompanyId(job.companyId)
   }
@@ -70,7 +88,14 @@ export function useJobSearch() {
     const focusTarget = jobFocusReturnRef.current
     setSelectedJobId(undefined)
     window.requestAnimationFrame(() => {
-      if (focusTarget?.isConnected) focusTarget.focus()
+      if (focusTarget?.isConnected) {
+        focusTarget.focus()
+        return
+      }
+      const trigger = document.querySelector<HTMLElement>(
+        `[data-job-trigger-id="${jobFocusReturnIdRef.current ?? ''}"]`,
+      )
+      trigger?.focus()
     })
   }
 
@@ -88,7 +113,9 @@ export function useJobSearch() {
     groups,
     selectedJob,
     selectedJobCompany,
+    selectedCompanyJobs,
     selectJob,
+    selectRelatedJob,
     clearSelectedJob,
     highlightedCompanyId,
     setHighlightedCompanyId,

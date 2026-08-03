@@ -58,7 +58,11 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
   return (
     <Card
       size="sm"
-      className="relative min-w-0 bg-card text-card-foreground ring-1 ring-ink/10 [contain-intrinsic-size:auto_280px] [content-visibility:auto] transition-[transform,box-shadow] duration-150 hover:-translate-y-0.5 hover:shadow-[0_16px_34px_-20px_oklch(0.05_0.03_205)] focus-within:ring-2 focus-within:ring-primary"
+      className="relative min-w-0 cursor-pointer bg-card text-card-foreground ring-1 ring-ink/10 [contain-intrinsic-size:auto_280px] [content-visibility:auto] transition-[transform,box-shadow] duration-150 hover:-translate-y-0.5 hover:shadow-[0_16px_34px_-20px_oklch(0.05_0.03_205)] focus-within:ring-2 focus-within:ring-primary"
+      onClick={(event) => {
+        if ((event.target as HTMLElement).closest('a, button')) return
+        onSelect(job)
+      }}
       onMouseEnter={() => onHighlight(company.id)}
       onMouseLeave={() => onHighlight(undefined)}
       onFocusCapture={() => onHighlight(company.id)}
@@ -71,6 +75,7 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
           <CardTitle className="min-w-0 flex-1 text-base leading-5">
             <button
               type="button"
+              data-job-trigger-id={job.id}
               className="rounded-sm text-left hover:underline hover:underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               onClick={() => onSelect(job)}
             >
@@ -124,7 +129,12 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
             <ArrowUpRightIcon data-icon="inline-end" aria-hidden="true" />
           </a>
         </Button>
-        <Button size="xs" variant="ghost" onClick={() => onSelect(job)}>
+        <Button
+          data-job-trigger-id={job.id}
+          size="xs"
+          variant="ghost"
+          onClick={() => onSelect(job)}
+        >
           View details
           <ChevronRightIcon data-icon="inline-end" aria-hidden="true" />
         </Button>

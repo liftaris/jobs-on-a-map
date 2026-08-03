@@ -10,6 +10,8 @@ A responsive map-first browser for technology jobs at physical NYC offices. The 
 - Collision fan-out for dense office areas and exact building co-tenants.
 - Keyword search across title and company.
 - Synchronized map, list, company focus, and job details.
+- One-column desktop cards with an expanded in-place detail sidebar.
+- Other company listings attached to the same NYC office anchor.
 - Complete desktop and mobile flows.
 - Canonical source links and visible snapshot freshness.
 - No login, backend, database, or map API key.
@@ -58,7 +60,7 @@ bunx playwright install chromium
 - `src/hooks/use-job-search.ts`: URL-backed product state.
 - `src/components/map/`: MapLibre lifecycle and accessible company markers.
 - `src/components/jobs/`: result cards, company groups, empty state, and details.
-- `src/components/layout/`: separate desktop and mobile compositions.
+- `src/components/layout/`: separate desktop and mobile compositions, including the persistent desktop map/detail split.
 - `src/components/ui/`: shadcn-owned primitive source.
 
 ## Deliberate constraints

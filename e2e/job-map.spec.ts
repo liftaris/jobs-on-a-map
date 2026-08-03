@@ -70,13 +70,38 @@ test.describe('job map workflow', () => {
     await expect(page).not.toHaveURL(/company=/)
     await expect(marker).toBeFocused()
 
-    const detailsButton = page.getByRole('button', { name: 'View details' }).first()
-    await detailsButton.click()
+    const cards = page.locator('[data-slot="card"]')
+    await expect(cards).toHaveCount(2)
+    const cardBoxes = await cards.evaluateAll((elements) =>
+      elements.map((element) => {
+        const rect = element.getBoundingClientRect()
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
+      }),
+    )
+    expect(Math.abs(cardBoxes[0]!.left - cardBoxes[1]!.left)).toBeLessThan(1)
+    expect(cardBoxes[1]!.top).toBeGreaterThanOrEqual(cardBoxes[0]!.bottom)
+
+    const jobTitleButton = page.getByRole('button', {
+      name: 'Account Executive, Large Enterprise',
+    })
+    await jobTitleButton.click()
+    await expect(page.getByRole('complementary', { name: 'Job details' })).toBeVisible()
+    await expect(page.getByLabel('Company office map')).toBeVisible()
+    await expect(
+      page.getByRole('heading', { name: 'Other jobs at this location' }),
+    ).toBeVisible()
     const sourceLink = page.getByRole('link', { name: /open original posting/i })
     await expect(sourceLink).toHaveAttribute('href', /^https:\/\//)
     await page.screenshot({ path: 'artifacts/joam-detail.png', fullPage: true })
-    await page.getByRole('button', { name: 'Close' }).click()
-    await expect(detailsButton).toBeFocused()
+
+    await page.getByRole('button', { name: /Account Executive, Mid-Enterprise/ }).click()
+    await expect(
+      page.getByRole('heading', { name: 'Account Executive, Mid-Enterprise' }),
+    ).toBeVisible()
+
+    await page.getByRole('button', { name: 'Back to results' }).click()
+    await expect(page.getByRole('complementary', { name: 'Job results' })).toBeVisible()
+    await expect(jobTitleButton).toBeFocused()
   })
 
   test('mobile map selection returns to a company job list', async ({ page }, testInfo) => {
