@@ -420,18 +420,29 @@ function GoogleMarkerLayer({
   }, [map, props.groups, props.selectedCompanyId])
 
   const [viewport, setViewport] = useState<ViewportSize>({ width: 0, height: 0 })
-  useEffect(() => {
+  const measureViewport = useCallback(() => {
     if (!map) return
+    const mapDiv = map.getDiv()
     const nextViewport = {
-      width: map.getDiv().clientWidth,
-      height: map.getDiv().clientHeight,
+      width: mapDiv.clientWidth,
+      height: mapDiv.clientHeight,
     }
     setViewport((current) =>
       current.width === nextViewport.width && current.height === nextViewport.height
         ? current
         : nextViewport,
     )
-  }, [map, settledRevision])
+  }, [map])
+
+  useEffect(() => {
+    if (!map) return
+    const mapDiv = map.getDiv()
+
+    measureViewport()
+    const observer = new ResizeObserver(measureViewport)
+    observer.observe(mapDiv)
+    return () => observer.disconnect()
+  }, [map, measureViewport])
   const project = useCallback(
     (position: LatLngLiteral) => overlay?.project(position),
     [overlay],
@@ -483,7 +494,7 @@ function GoogleMarkerLayer({
   })
 }
 
-function GoogleJobMap({ mapId, rootRef, ...props }: MarkerSurfaceProps & { mapId?: string }) {
+function GoogleJobMap({ mapId, rootRef, ...props }: MarkerSurfaceProps & { mapId: string }) {
   const [settledRevision, setSettledRevision] = useState(0)
   const [mapError, setMapError] = useState<Error>()
   const handleMapError = useCallback((error: Error) => setMapError(error), [])

@@ -52,7 +52,7 @@ export function CompanyMarker({
       data-company-marker-id={company.id}
       data-active={active ? 'true' : 'false'}
       className={cn(
-        'group relative flex min-h-11 min-w-11 items-center justify-center rounded-xl text-card-foreground outline-none',
+        'group pointer-events-auto relative flex min-h-11 min-w-11 items-center justify-center rounded-xl text-card-foreground outline-none',
         'transition-[box-shadow,transform] duration-150 ease-out motion-reduce:transition-none',
         'hover:-translate-y-0.5 focus-visible:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-ring/50',
         'active:translate-y-0',

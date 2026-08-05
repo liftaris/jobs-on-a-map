@@ -6,7 +6,7 @@ type GoogleMapsTestRuntimeConfig = {
 
 type GoogleMapsProductionRuntimeConfig = {
   apiKey: string
-  mapId?: string
+  mapId: string
   testMode: false
 }
 
@@ -47,6 +47,12 @@ export function readGoogleMapsConfig(
 
   if (!apiKey) {
     throw new Error('VITE_GOOGLE_MAPS_API_KEY is required to load Google Maps.')
+  }
+
+  if (!mapId) {
+    throw new Error(
+      'VITE_GOOGLE_MAPS_ID is required to use Advanced Markers in Google Maps.',
+    )
   }
 
   return {

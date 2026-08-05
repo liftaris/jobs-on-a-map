@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ComponentProps, ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Company, CompanyWithJobs, Job } from '@/data/types'
 import type { MapRuntimeContextValue } from './map-runtime-context'
@@ -8,6 +8,7 @@ import type { MapRuntimeContextValue } from './map-runtime-context'
 const googleMockState = vi.hoisted(() => {
   const panTo = vi.fn()
   const moveCamera = vi.fn()
+  const mapDiv = { clientWidth: 800, clientHeight: 600 }
   return {
     runtime: { status: 'ready', testMode: true } as MapRuntimeContextValue,
     mapProps: undefined as
@@ -18,11 +19,22 @@ const googleMockState = vi.hoisted(() => {
         }
       | undefined,
     mapRenderCount: 0,
+    advancedMarkerProps: [] as Array<{
+      children?: ReactNode
+      clickable?: boolean
+      onClick?: () => void
+      onKeyDown?: () => void
+      onKeyUp?: () => void
+      position: { lat: number; lng: number }
+      zIndex?: number
+    }>,
     hideEasternMarkers: false,
+    mapDiv,
+    resizeCallbacks: [] as ResizeObserverCallback[],
     panTo,
     moveCamera,
     map: {
-      getDiv: () => ({ clientWidth: 800, clientHeight: 600 }),
+      getDiv: () => mapDiv,
       panTo,
       moveCamera,
     },
@@ -54,23 +66,26 @@ vi.mock('@vis.gl/react-google-maps', () => ({
     googleMockState.mapRenderCount += 1
     return <div data-testid="google-map">{props.children}</div>
   },
-  AdvancedMarker: ({
-    children,
-    position,
-    zIndex,
-  }: {
+  AdvancedMarker: (props: {
     children?: ReactNode
+    clickable?: boolean
+    onClick?: () => void
+    onKeyDown?: () => void
+    onKeyUp?: () => void
     position: { lat: number; lng: number }
     zIndex?: number
-  }) => (
-    <div
-      data-testid="advanced-marker"
-      data-position={`${position.lat},${position.lng}`}
-      style={{ zIndex }}
-    >
-      {children}
-    </div>
-  ),
+  }) => {
+    googleMockState.advancedMarkerProps.push(props)
+    return (
+      <div
+        data-testid="advanced-marker"
+        data-position={`${props.position.lat},${props.position.lng}`}
+        style={{ zIndex: props.zIndex }}
+      >
+        {props.children}
+      </div>
+    )
+  },
   useMap: () => googleMockState.map,
 }))
 
@@ -126,10 +141,30 @@ beforeEach(() => {
   googleMockState.runtime = { status: 'ready', testMode: true }
   googleMockState.mapProps = undefined
   googleMockState.mapRenderCount = 0
+  googleMockState.advancedMarkerProps = []
   googleMockState.hideEasternMarkers = false
+  googleMockState.mapDiv.clientWidth = 800
+  googleMockState.mapDiv.clientHeight = 600
+  googleMockState.resizeCallbacks = []
   googleMockState.panTo.mockClear()
   googleMockState.moveCamera.mockClear()
   googleMockState.detachOverlay.mockClear()
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        googleMockState.resizeCallbacks.push(callback)
+      }
+
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
 })
 
 describe('JobMap', () => {
@@ -209,6 +244,51 @@ describe('JobMap', () => {
 
     expect(await screen.findByRole('button', { name: /Acme Labs, 2 open jobs/ })).toBeVisible()
     expect(screen.getByTestId('advanced-marker')).toHaveAttribute('data-position', '40.747,-73.987')
+  })
+
+  it('keeps CompanyMarker as the sole pointer and focus target inside AdvancedMarker', async () => {
+    googleMockState.runtime = { status: 'ready', testMode: false, mapId: 'jobs-map-id' }
+    render(<JobMap {...defaultProps} />)
+
+    await settleGoogleMap()
+
+    const marker = await screen.findByRole('button', { name: /Acme Labs, 2 open jobs/ })
+    expect(marker).toHaveClass('pointer-events-auto')
+    expect(screen.getAllByRole('button', { name: /Acme Labs/ })).toHaveLength(1)
+    expect(googleMockState.advancedMarkerProps).toHaveLength(1)
+    expect(googleMockState.advancedMarkerProps[0]).not.toHaveProperty('clickable')
+    expect(googleMockState.advancedMarkerProps[0]).not.toHaveProperty('onClick')
+    expect(googleMockState.advancedMarkerProps[0]).not.toHaveProperty('onKeyDown')
+    expect(googleMockState.advancedMarkerProps[0]).not.toHaveProperty('onKeyUp')
+  })
+
+  it('invalidates production marker layout when the map div resizes without another idle', async () => {
+    googleMockState.runtime = { status: 'ready', testMode: false, mapId: 'jobs-map-id' }
+    render(
+      <JobMap
+        {...defaultProps}
+        groups={[
+          makeGroup('acme', 'Acme Labs'),
+          makeGroup('edge', 'Edge Works', [-73.92, 40.747]),
+        ]}
+      />,
+    )
+    await settleGoogleMap()
+
+    expect(await screen.findByRole('button', { name: /Edge Works/ })).toBeVisible()
+    expect(googleMockState.resizeCallbacks).not.toHaveLength(0)
+
+    googleMockState.mapDiv.clientWidth = 600
+    await act(async () => {
+      for (const callback of googleMockState.resizeCallbacks) {
+        callback([], {} as ResizeObserver)
+      }
+    })
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /Edge Works/ })).not.toBeInTheDocument()
+    })
+    expect(screen.getByRole('button', { name: /Acme Labs/ })).toBeVisible()
   })
 
   it('moves marker focus deterministically when a settled camera hides it', async () => {

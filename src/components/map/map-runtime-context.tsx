@@ -3,8 +3,13 @@ import { createContext, useContext } from 'react'
 export type MapRuntimeContextValue =
   | {
       status: 'ready'
-      testMode: boolean
+      testMode: true
       mapId?: string
+    }
+  | {
+      status: 'ready'
+      testMode: false
+      mapId: string
     }
   | {
       status: 'error'

@@ -52,7 +52,12 @@ describe('CompanyMarker', () => {
     const logo = container.querySelector('[data-marker-logo]')
     const count = container.querySelector('[data-marker-count]')
 
-    expect(button).toHaveClass('min-h-11', 'min-w-11', 'focus-visible:ring-3')
+    expect(button).toHaveClass(
+      'pointer-events-auto',
+      'min-h-11',
+      'min-w-11',
+      'focus-visible:ring-3',
+    )
     expect(logo).toHaveClass('size-7')
     expect(count).toHaveClass('bg-primary', 'text-primary-foreground')
     expect(count).not.toHaveClass('bg-black', 'text-white')
