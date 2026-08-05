@@ -2,13 +2,16 @@ import { AdvancedMarker, Map, useMap } from '@vis.gl/react-google-maps'
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
   type RefObject,
 } from 'react'
+import { MinusIcon, PlusIcon } from 'lucide-react'
 
+import { Button } from '@/components/ui/button'
 import type { CompanyWithJobs } from '@/data/types'
 import { layoutMarkers, type MarkerLayout, type ViewportSize } from '@/lib/marker-layout'
 import { cn } from '@/lib/utils'
@@ -58,8 +61,12 @@ function markerPosition(group: CompanyWithJobs): LatLngLiteral {
   }
 }
 
-function projectTestPosition(position: LatLngLiteral, viewport: ViewportSize): PixelPoint {
-  return {
+function projectTestPosition(
+  position: LatLngLiteral,
+  viewport: ViewportSize,
+  zoomLevel = 0,
+): PixelPoint {
+  const basePoint = {
     x:
       ((position.lng - MANHATTAN_BOUNDS.west) /
         (MANHATTAN_BOUNDS.east - MANHATTAN_BOUNDS.west)) *
@@ -68,6 +75,11 @@ function projectTestPosition(position: LatLngLiteral, viewport: ViewportSize): P
       ((MANHATTAN_BOUNDS.north - position.lat) /
         (MANHATTAN_BOUNDS.north - MANHATTAN_BOUNDS.south)) *
       viewport.height,
+  }
+  const scale = 2 ** zoomLevel
+  return {
+    x: (basePoint.x - viewport.width / 2) * scale + viewport.width / 2,
+    y: (basePoint.y - viewport.height / 2) * scale + viewport.height / 2,
   }
 }
 
@@ -268,9 +280,10 @@ function MarkerControl({
 
 function TestJobMap({ rootRef, ...props }: MarkerSurfaceProps) {
   const mapSurfaceRef = useRef<HTMLDivElement>(null)
-  const [viewport, setViewport] = useState<ViewportSize>(TEST_VIEWPORT)
+  const [viewport, setViewport] = useState<ViewportSize>({ width: 0, height: 0 })
+  const [zoomLevel, setZoomLevel] = useState(0)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const surface = mapSurfaceRef.current
     if (!surface) return
 
@@ -278,11 +291,12 @@ function TestJobMap({ rootRef, ...props }: MarkerSurfaceProps) {
       const rect = surface.getBoundingClientRect()
       const width = rect.width || surface.clientWidth
       const height = rect.height || surface.clientHeight
-      if (width > 0 && height > 0) {
-        setViewport((current) =>
-          current.width === width && current.height === height ? current : { width, height },
-        )
-      }
+      const nextViewport = width > 0 && height > 0 ? { width, height } : TEST_VIEWPORT
+      setViewport((current) =>
+        current.width === nextViewport.width && current.height === nextViewport.height
+          ? current
+          : nextViewport,
+      )
     }
 
     measure()
@@ -292,8 +306,8 @@ function TestJobMap({ rootRef, ...props }: MarkerSurfaceProps) {
   }, [])
 
   const project = useCallback(
-    (position: LatLngLiteral) => projectTestPosition(position, viewport),
-    [viewport],
+    (position: LatLngLiteral) => projectTestPosition(position, viewport, zoomLevel),
+    [viewport, zoomLevel],
   )
   const markerLayouts = useMarkerLayouts({
     enabled: true,
@@ -302,7 +316,7 @@ function TestJobMap({ rootRef, ...props }: MarkerSurfaceProps) {
     project,
     rootRef,
     selectedCompanyId: props.selectedCompanyId,
-    settledRevision: 0,
+    settledRevision: zoomLevel,
     viewport,
   })
   const handleMarkerKeyDown = useMarkerKeyboard({
@@ -319,6 +333,25 @@ function TestJobMap({ rootRef, ...props }: MarkerSurfaceProps) {
       data-testid="test-map"
       className="absolute inset-0 overflow-hidden bg-muted"
     >
+      <div className="absolute top-3 right-3 z-20 flex flex-col gap-1">
+        <Button
+          aria-label="Zoom in"
+          size="icon-sm"
+          variant="secondary"
+          onClick={() => setZoomLevel((current) => Math.min(current + 1, 4))}
+        >
+          <PlusIcon data-icon="inline-start" aria-hidden="true" />
+        </Button>
+        <Button
+          aria-label="Zoom out"
+          size="icon-sm"
+          variant="secondary"
+          disabled={zoomLevel === 0}
+          onClick={() => setZoomLevel((current) => Math.max(current - 1, 0))}
+        >
+          <MinusIcon data-icon="inline-start" aria-hidden="true" />
+        </Button>
+      </div>
       {props.groups.map((group) => {
         const layout = markerLayouts[group.company.id]
         if (!layout) return null
