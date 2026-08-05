@@ -421,10 +421,10 @@ Clamp zoom, pitch, and bearing. Return pure state transitions for all keyboard c
 `PhotorealisticBuildingPreview` owns loading/error/UI. `deck-building-view.tsx` imports deck modules and creates one `Tile3DLayer` rooted at:
 
 ```text
-https://tile.googleapis.com/v1/3dtiles/root.json?key=<browser key>
+https://tile.googleapis.com/v1/3dtiles/root.json
 ```
 
-Never expose the URL in UI/error messages. Cap device pixel ratio. Keep required attribution visible.
+Pass the browser key only through `loadOptions.fetch.headers['X-GOOG-API-KEY']`. Never expose the key in URLs, UI, errors, logs, or artifacts. Cap device pixel ratio. Read and display the tileset's current Google copyright attribution rather than hardcoding it.
 
 **Step 6: Verify**
 

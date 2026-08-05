@@ -148,11 +148,11 @@ type PhotorealisticBuildingPreviewProps = {
 Implementation:
 
 - Dynamically import `@deck.gl/react`, `@deck.gl/core`, `@deck.gl/geo-layers`, and the 3D Tiles loader path only when the component mounts.
-- Use `Tile3DLayer` with Google's root tileset URL and the configured browser key.
+- Use `Tile3DLayer` with Google's root tileset URL and pass the configured browser key through the `X-GOOG-API-KEY` fetch header, not a query string that can leak into logs.
 - Center the camera on the company's office coordinates with a pitched, oblique building view.
 - Cap pixel ratio to control GPU and tile demand.
 - Destroy the deck instance and abort outstanding loads on unmount.
-- Keep Google attribution visible and unobscured.
+- Surface the tileset's current Google copyright attribution in a visible, unobscured overlay; do not hardcode or discard renderer credits.
 - Do not cache or persist fetched Google content.
 
 #### Compact state
