@@ -73,6 +73,7 @@ vi.mock('./street-view-controller', () => ({
 }))
 
 vi.mock('@vis.gl/react-google-maps', () => ({
+  ColorScheme: { DARK: 'DARK' },
   Map: (props: {
     children?: ReactNode
     mapId?: string
