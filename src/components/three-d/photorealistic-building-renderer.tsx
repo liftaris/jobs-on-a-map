@@ -46,9 +46,9 @@ function initialViewState(
   return {
     longitude,
     latitude,
-    zoom: variant === 'compact' ? 17.5 : 17,
+    zoom: variant === 'compact' ? 14.75 : 14.25,
     bearing: -25,
-    pitch: variant === 'compact' ? 60 : 55,
+    pitch: variant === 'compact' ? 50 : 45,
     minZoom: MIN_ZOOM,
     maxZoom: MAX_ZOOM,
     minPitch: MIN_PITCH,
@@ -288,7 +288,7 @@ export default function PhotorealisticBuildingRenderer({
       className="w-full overflow-hidden rounded-xl bg-card text-card-foreground ring-1 ring-ink/10 outline-none focus-visible:ring-3 focus-visible:ring-primary"
       onKeyDown={handleKeyDown}
     >
-      <div className="relative h-56">
+      <div className="relative aspect-video">
         {canvas}
         {!error ? (
           <div className="absolute top-2 right-2 z-10 flex gap-1 rounded-lg bg-background/90 p-1 shadow-sm ring-1 ring-border backdrop-blur-sm">

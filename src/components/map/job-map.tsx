@@ -413,14 +413,26 @@ function GoogleMarkerLayer({
 }) {
   const map = useMap()
   const [overlay, setOverlay] = useState<GoogleProjectionOverlay>()
+  const [projectionRevision, setProjectionRevision] = useState(0)
 
   useEffect(() => {
     if (!map) return
 
     try {
-      const nextOverlay = createGoogleProjectionOverlay(map)
+      let active = true
+      const nextOverlay = createGoogleProjectionOverlay(
+        map,
+        undefined,
+        undefined,
+        () => {
+          if (active) setProjectionRevision((revision) => revision + 1)
+        },
+      )
       setOverlay(nextOverlay)
-      return () => nextOverlay.detach()
+      return () => {
+        active = false
+        nextOverlay.detach()
+      }
     } catch (error) {
       onMapError(error instanceof Error ? error : new Error('Google map projection failed.'))
     }
@@ -477,7 +489,7 @@ function GoogleMarkerLayer({
     project,
     rootRef,
     selectedCompanyId: props.selectedCompanyId,
-    settledRevision,
+    settledRevision: settledRevision + projectionRevision,
     viewport,
   })
   const handleMarkerKeyDown = useMarkerKeyboard({
@@ -487,8 +499,7 @@ function GoogleMarkerLayer({
     onHighlightCompany: props.onHighlightCompany,
     rootRef,
   })
-
-  return props.groups.map((group) => {
+  const markers = props.groups.map((group) => {
     const layout = markerLayouts[group.company.id]
     if (!layout) return null
     const selected = group.company.id === props.selectedCompanyId
@@ -514,6 +525,8 @@ function GoogleMarkerLayer({
       </AdvancedMarker>
     )
   })
+
+  return markers
 }
 
 function GoogleJobMap({
@@ -537,6 +550,7 @@ function GoogleJobMap({
     <>
       <Map
         mapId={mapId}
+        colorScheme="LIGHT"
         defaultCenter={INITIAL_CENTER}
         defaultZoom={INITIAL_ZOOM}
         minZoom={10.5}
@@ -590,7 +604,13 @@ export function JobMap(props: JobMapProps) {
     ({ company }) => company.id === streetViewCompanyId,
   )
   const streetViewActive = mode === 'street-view' && Boolean(streetViewGroup)
-  const streetViewDisabled = runtime.status === 'error' || !selectedGroup
+  const streetViewControlGroup = mode === 'street-view' ? streetViewGroup : selectedGroup
+  const streetViewDisabled = runtime.status === 'error' || !streetViewControlGroup
+  const streetViewDescription = runtime.status === 'error'
+    ? 'Street View is unavailable while the map is offline'
+    : streetViewControlGroup
+      ? `Open Street View for ${streetViewControlGroup.company.name}`
+      : 'Select a company to open Street View'
   const handleStreetViewError = useCallback((error?: Error) => {
     setStreetViewError(error)
   }, [])
@@ -675,23 +695,21 @@ export function JobMap(props: JobMapProps) {
           size="sm"
           variant={mode === 'street-view' ? 'default' : 'ghost'}
           aria-pressed={mode === 'street-view'}
+          aria-describedby="street-view-mode-description"
           disabled={streetViewDisabled}
-          title={
-            !selectedGroup
-              ? 'Select a company to open Street View'
-              : runtime.status === 'error'
-                ? 'Street View is unavailable while the map is offline'
-                : `Open Street View for ${selectedGroup.company.name}`
-          }
+          title={streetViewDescription}
           onClick={() => {
-            if (!selectedGroup || runtime.status === 'error') return
+            if (!streetViewControlGroup || runtime.status === 'error') return
             setStreetViewError(undefined)
-            openStreetView(selectedGroup.company.id)
+            openStreetView(streetViewControlGroup.company.id)
           }}
         >
           <CameraIcon data-icon="inline-start" aria-hidden="true" />
           Street View
         </Button>
+        <span id="street-view-mode-description" className="sr-only">
+          {streetViewDescription}
+        </span>
       </div>
 
       {mode === 'map' ? <MapLegend /> : null}

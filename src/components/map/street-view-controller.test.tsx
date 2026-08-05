@@ -9,6 +9,7 @@ const googleMockState = vi.hoisted(() => ({
   map: undefined as
     | {
         getStreetView: () => {
+          setPano: ReturnType<typeof vi.fn>
           setPosition: ReturnType<typeof vi.fn>
           setPov: ReturnType<typeof vi.fn>
           setVisible: ReturnType<typeof vi.fn>
@@ -16,6 +17,7 @@ const googleMockState = vi.hoisted(() => ({
       }
     | undefined,
   panorama: {
+    setPano: vi.fn(),
     setPosition: vi.fn(),
     setPov: vi.fn(),
     setVisible: vi.fn(),
@@ -40,6 +42,7 @@ beforeEach(() => {
   googleMockState.getStreetView.mockReset()
   googleMockState.importLibrary.mockReset()
   googleMockState.panorama.setPosition.mockClear()
+  googleMockState.panorama.setPano.mockClear()
   googleMockState.panorama.setPov.mockClear()
   googleMockState.panorama.setVisible.mockClear()
   googleMockState.getStreetView.mockReturnValue(googleMockState.panorama)
@@ -62,7 +65,7 @@ beforeEach(() => {
 describe('StreetViewController', () => {
   it('looks up the nearest outdoor panorama and points it toward the office', async () => {
     googleMockState.getPanorama.mockResolvedValue({
-      data: { location: { latLng: panoramaPosition } },
+      data: { location: { latLng: panoramaPosition, pano: 'test-panorama' } },
     })
     const onError = vi.fn()
 
@@ -87,7 +90,8 @@ describe('StreetViewController', () => {
       panoramaPosition,
       officePosition,
     )
-    expect(googleMockState.panorama.setPosition).toHaveBeenCalledWith(panoramaPosition)
+    expect(googleMockState.panorama.setPano).toHaveBeenCalledWith('test-panorama')
+    expect(googleMockState.panorama.setPosition).not.toHaveBeenCalled()
     expect(googleMockState.panorama.setPov).toHaveBeenCalledWith({ heading: 42, pitch: 0 })
     expect(googleMockState.panorama.setVisible).toHaveBeenLastCalledWith(true)
     expect(onError).toHaveBeenCalledWith(undefined)
@@ -96,7 +100,7 @@ describe('StreetViewController', () => {
 
   it('reuses one bound panorama when the selected company changes', async () => {
     googleMockState.getPanorama.mockResolvedValue({
-      data: { location: { latLng: panoramaPosition } },
+      data: { location: { latLng: panoramaPosition, pano: 'test-panorama' } },
     })
     const onError = vi.fn()
     const { rerender } = render(
@@ -120,6 +124,54 @@ describe('StreetViewController', () => {
 
     await waitFor(() => expect(googleMockState.getPanorama).toHaveBeenCalledTimes(2))
     expect(googleMockState.getStreetView).toHaveBeenCalledOnce()
+  })
+
+  it('ignores a stale panorama response after the selected company changes', async () => {
+    let resolveFirst: ((value: unknown) => void) | undefined
+    googleMockState.getPanorama
+      .mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveFirst = resolve
+        }),
+      )
+      .mockResolvedValueOnce({
+        data: {
+          location: {
+            latLng: { lat: () => 40.75, lng: () => -73.98 },
+            pano: 'beta-panorama',
+          },
+        },
+      })
+    const onError = vi.fn()
+    const { rerender } = render(
+      <StreetViewController
+        active
+        companyId="acme"
+        officePosition={officePosition}
+        onError={onError}
+      />,
+    )
+    await waitFor(() => expect(googleMockState.getPanorama).toHaveBeenCalledOnce())
+
+    rerender(
+      <StreetViewController
+        active
+        companyId="beta"
+        officePosition={{ lat: 40.75, lng: -73.98 }}
+        onError={onError}
+      />,
+    )
+    await waitFor(() => {
+      expect(googleMockState.panorama.setPano).toHaveBeenCalledWith('beta-panorama')
+    })
+
+    resolveFirst?.({
+      data: { location: { latLng: panoramaPosition, pano: 'stale-acme-panorama' } },
+    })
+    await Promise.resolve()
+
+    expect(googleMockState.panorama.setPano).toHaveBeenCalledTimes(1)
+    expect(googleMockState.panorama.setPano).not.toHaveBeenCalledWith('stale-acme-panorama')
   })
 
   it('reports a missing panorama location and leaves the bound panorama hidden', async () => {

@@ -106,7 +106,16 @@ vi.mock('@vis.gl/react-google-maps', () => ({
 }))
 
 import { JobMap } from './job-map'
-import { OfficeViewProvider } from './office-view-context'
+import { OfficeViewProvider, useOfficeView } from './office-view-context'
+
+function ExternalStreetViewControl() {
+  const { openStreetView } = useOfficeView()
+  return (
+    <button type="button" onClick={() => openStreetView('acme')}>
+      Open Acme externally
+    </button>
+  )
+}
 
 function makeJob(id: string, companyId: string): Job {
   return {
@@ -242,6 +251,24 @@ describe('JobMap', () => {
       'title',
       'Select a company to open Street View',
     )
+  })
+
+  it('keeps the active context company authoritative after external activation', async () => {
+    const user = userEvent.setup()
+    render(
+      <OfficeViewProvider>
+        <ExternalStreetViewControl />
+        <JobMap {...defaultProps} />
+      </OfficeViewProvider>,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Open Acme externally' }))
+
+    const streetViewButton = screen.getByRole('button', { name: 'Street View' })
+    expect(screen.getByTestId('test-street-view')).toBeInTheDocument()
+    expect(streetViewButton).toBeEnabled()
+    expect(streetViewButton).toHaveAttribute('aria-pressed', 'true')
+    expect(streetViewButton).toHaveAttribute('title', 'Open Street View for Acme Labs')
   })
 
   it('returns to the map and moves focus when the Street View company is filtered out', async () => {

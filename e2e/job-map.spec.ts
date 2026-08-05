@@ -88,6 +88,8 @@ test.describe('job map workflow', () => {
     await expect(marker).toBeVisible({ timeout: 20_000 })
     await marker.click()
     await expect(page.getByText('Focused on Klaviyo')).toBeVisible()
+    await expect(page.locator('[data-3d-preview-root]')).toHaveCount(1)
+    await expect(page.locator('[data-3d-preview-root="compact"]')).toBeVisible()
     await page.getByLabel(/Explore 3D view of Klaviyo/).click()
     await expect(page.getByTestId('test-street-view')).toContainText(
       'Street View preview for Klaviyo',
@@ -127,6 +129,8 @@ test.describe('job map workflow', () => {
     await expect(
       page.getByRole('region', { name: /Interactive 3D view of Klaviyo/ }),
     ).toBeVisible()
+    await expect(page.locator('[data-3d-preview-root]')).toHaveCount(1)
+    await expect(page.locator('[data-3d-preview-root="expanded"]')).toBeVisible()
     await page.getByRole('button', { name: 'Open Street View' }).click()
     await expect(page.getByTestId('test-street-view')).toBeVisible()
     await page.getByRole('button', { name: 'Map' }).click()
@@ -144,6 +148,28 @@ test.describe('job map workflow', () => {
     await expect(jobTitleButton).toBeFocused()
   })
 
+  test('desktop keeps exactly one 3D preview across focus, detail, and back', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop-chromium', 'Desktop-specific 3D lifecycle')
+    await page.goto('/?q=Klaviyo')
+    await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
+
+    await page.getByRole('button', { name: /Klaviyo, 2 open jobs/i }).click()
+    await expect(page.locator('[data-3d-preview-root]')).toHaveCount(1)
+    await expect(page.locator('[data-3d-preview-root="compact"]')).toBeVisible()
+
+    await page.getByRole('button', { name: 'Account Executive, Large Enterprise' }).click()
+    await expect(page.locator('[data-3d-preview-root]')).toHaveCount(1)
+    await expect(page.locator('[data-3d-preview-root="expanded"]')).toBeVisible()
+    await expect(page.locator('[data-3d-preview-root="compact"]')).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Back to results' }).click()
+    await expect(page.locator('[data-3d-preview-root]')).toHaveCount(1)
+    await expect(page.locator('[data-3d-preview-root="compact"]')).toBeVisible()
+    await expect(page.locator('[data-3d-preview-root="expanded"]')).toHaveCount(0)
+  })
+
   test('mobile map selection returns to a company job list', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'mobile-chromium', 'Mobile-specific flow')
     await page.goto('/?q=Klaviyo')
@@ -157,6 +183,7 @@ test.describe('job map workflow', () => {
     await expect(page.getByRole('radio', { name: 'Show job list' })).toHaveAttribute('data-state', 'on')
     await expect(page.getByRole('radio', { name: 'Show job list' })).toBeFocused()
     await expect(page.getByText('Klaviyo').first()).toBeVisible()
+    await expect(page.locator('[data-3d-preview-root]')).toHaveCount(0)
 
     await page.screenshot({ path: 'artifacts/joam-mobile.png', fullPage: true })
   })

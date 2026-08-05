@@ -17,6 +17,7 @@ type StreetViewResponse = {
   data?: {
     location?: {
       latLng?: PanoramaPosition | null
+      pano?: string | null
     }
   }
 }
@@ -130,7 +131,8 @@ export function StreetViewController({
         if (cancelled) return
 
         const panoramaPosition = response.data?.location?.latLng
-        if (!panoramaPosition) {
+        const panoramaId = response.data?.location?.pano
+        if (!panoramaPosition || !panoramaId) {
           throw new Error('Street View panorama location is unavailable.')
         }
 
@@ -140,9 +142,7 @@ export function StreetViewController({
         }
 
         const heading = computeHeading(panoramaPosition, office)
-        panorama.setPosition(
-          panoramaPosition as Parameters<typeof panorama.setPosition>[0],
-        )
+        panorama.setPano(panoramaId)
         panorama.setPov({ heading, pitch: 0 })
         panorama.setVisible(true)
       } catch (error) {

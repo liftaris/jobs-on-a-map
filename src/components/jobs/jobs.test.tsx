@@ -132,7 +132,12 @@ describe('job browsing components', () => {
     const user = userEvent.setup()
     render(
       <OfficeViewProvider>
-        <CompanyFocusBanner company={company} jobCount={3} onClear={vi.fn()} />
+        <CompanyFocusBanner
+          company={company}
+          jobCount={3}
+          onClear={vi.fn()}
+          show3DPreview
+        />
         <OfficeViewStatus />
       </OfficeViewProvider>,
     )

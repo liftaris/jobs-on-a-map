@@ -9,7 +9,7 @@ type PixelPoint = {
 }
 
 type ProjectionLike = {
-  fromLatLngToDivPixel(position: LatLngLiteral): PixelPoint | null
+  fromLatLngToContainerPixel(position: object): PixelPoint | null
 }
 
 type OverlayViewLike = {
@@ -18,6 +18,7 @@ type OverlayViewLike = {
 }
 
 type OverlayViewConstructor = new () => OverlayViewLike
+type LatLngConstructor = new (position: LatLngLiteral) => object
 
 type GoogleProjectionOverlay = {
   project(position: LatLngLiteral): PixelPoint | undefined
@@ -27,6 +28,7 @@ type GoogleProjectionOverlay = {
 type GoogleMapsGlobal = {
   maps?: {
     OverlayView?: OverlayViewConstructor
+    LatLng?: LatLngConstructor
   }
 }
 
@@ -39,20 +41,37 @@ function getOverlayViewConstructor(): OverlayViewConstructor {
   return googleMaps.OverlayView
 }
 
+function getLatLngConstructor(): LatLngConstructor {
+  const LatLng = (globalThis as typeof globalThis & { google?: GoogleMapsGlobal }).google?.maps
+    ?.LatLng
+  if (!LatLng) {
+    throw new Error('Google Maps LatLng is unavailable before the Maps API has loaded.')
+  }
+  return LatLng
+}
+
 export function createGoogleProjectionOverlay(
   map: object,
   OverlayView = getOverlayViewConstructor(),
+  LatLng = getLatLngConstructor(),
+  onProjectionReady?: () => void,
 ): GoogleProjectionOverlay {
+  let projectionReadyNotified = false
+
   class ProjectionOverlay extends OverlayView {
     onAdd() {}
 
-    draw() {}
+    draw() {
+      if (projectionReadyNotified) return
+      projectionReadyNotified = true
+      onProjectionReady?.()
+    }
 
     onRemove() {}
 
     project(position: LatLngLiteral): PixelPoint | undefined {
       try {
-        const point = this.getProjection().fromLatLngToDivPixel(position)
+        const point = this.getProjection().fromLatLngToContainerPixel(new LatLng(position))
         return point ? { x: point.x, y: point.y } : undefined
       } catch {
         return undefined
@@ -69,4 +88,10 @@ export function createGoogleProjectionOverlay(
   }
 }
 
-export type { GoogleProjectionOverlay, LatLngLiteral, OverlayViewConstructor, PixelPoint }
+export type {
+  GoogleProjectionOverlay,
+  LatLngConstructor,
+  LatLngLiteral,
+  OverlayViewConstructor,
+  PixelPoint,
+}

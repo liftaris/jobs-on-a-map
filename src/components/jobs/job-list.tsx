@@ -18,6 +18,7 @@ export type JobListProps = {
   onReset: () => void
   onSelectJob: (job: Job) => void
   onHighlightCompany: (companyId?: string) => void
+  showFocusedCompanyPreview?: boolean
 }
 
 export function JobList({
@@ -27,6 +28,7 @@ export function JobList({
   onReset,
   onSelectJob,
   onHighlightCompany,
+  showFocusedCompanyPreview = false,
 }: JobListProps) {
   const topRef = useRef<HTMLDivElement>(null)
   const selectedGroup = groups.find((group) => group.company.id === selectedCompanyId)
@@ -44,6 +46,7 @@ export function JobList({
             company={selectedGroup.company}
             jobCount={selectedGroup.jobs.length}
             onClear={onClearCompany}
+            show3DPreview={showFocusedCompanyPreview}
           />
         ) : null}
         {groups.length === 0 ? <EmptyResults onReset={onReset} /> : null}

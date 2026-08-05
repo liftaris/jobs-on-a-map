@@ -15,10 +15,12 @@ export function CompanyFocusBanner({
   company,
   jobCount,
   onClear,
+  show3DPreview = false,
 }: {
   company: Company
   jobCount: number
   onClear: () => void
+  show3DPreview?: boolean
 }) {
   const { openStreetView } = useOfficeView()
 
@@ -44,13 +46,15 @@ export function CompanyFocusBanner({
             </AlertDescription>
           </div>
         </div>
-        <div className="hidden w-28 shrink-0 md:block">
-          <PhotorealisticBuildingPreview
-            company={company}
-            variant="compact"
-            onActivate={() => openStreetView(company.id)}
-          />
-        </div>
+        {show3DPreview ? (
+          <div className="w-28 shrink-0">
+            <PhotorealisticBuildingPreview
+              company={company}
+              variant="compact"
+              onActivate={() => openStreetView(company.id)}
+            />
+          </div>
+        ) : null}
       </div>
       <Button
         aria-label={`Show all companies instead of ${company.name}`}

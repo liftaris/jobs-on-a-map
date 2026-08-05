@@ -50,6 +50,7 @@ export function DesktopWorkspace(props: DesktopWorkspaceProps) {
             onReset={props.onReset}
             onSelectJob={props.onSelectJob}
             onHighlightCompany={props.onHighlightCompany}
+            showFocusedCompanyPreview
           />
         )}
       </aside>
