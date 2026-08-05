@@ -1,32 +1,75 @@
-export type GoogleMapsRuntimeConfig = {
+type GoogleMapsTestRuntimeConfig = {
   apiKey?: string
   mapId?: string
-  testMode: boolean
+  testMode: true
+}
+
+type GoogleMapsProductionRuntimeConfig = {
+  apiKey: string
+  mapId?: string
+  testMode: false
+}
+
+export type GoogleMapsRuntimeConfig =
+  | GoogleMapsTestRuntimeConfig
+  | GoogleMapsProductionRuntimeConfig
+
+export type GoogleMapsConfigResult =
+  | { status: 'ready'; config: GoogleMapsRuntimeConfig }
+  | { status: 'error'; error: Error }
+
+function normalizeOptionalString(value: string | boolean | undefined) {
+  if (typeof value !== 'string') {
+    return undefined
+  }
+
+  const normalized = value.trim()
+  return normalized.length > 0 ? normalized : undefined
 }
 
 export function readGoogleMapsConfig(
   env: Record<string, string | boolean | undefined>,
 ): GoogleMapsRuntimeConfig {
-  const testMode = env.VITE_GOOGLE_MAPS_TEST_MODE === '1'
-  const apiKey = typeof env.VITE_GOOGLE_MAPS_API_KEY === 'string'
-    ? env.VITE_GOOGLE_MAPS_API_KEY
-    : undefined
+  const explicitTestMode = normalizeOptionalString(env.VITE_GOOGLE_MAPS_TEST_MODE)
+  const testMode = explicitTestMode === undefined
+    ? env.MODE === 'test'
+    : explicitTestMode === '1'
+  const apiKey = normalizeOptionalString(env.VITE_GOOGLE_MAPS_API_KEY)
+  const mapId = normalizeOptionalString(env.VITE_GOOGLE_MAPS_ID)
 
-  if (!testMode && !apiKey) {
+  if (testMode) {
+    return {
+      apiKey,
+      mapId,
+      testMode: true,
+    }
+  }
+
+  if (!apiKey) {
     throw new Error('VITE_GOOGLE_MAPS_API_KEY is required to load Google Maps.')
   }
 
   return {
     apiKey,
-    mapId: typeof env.VITE_GOOGLE_MAPS_ID === 'string'
-      ? env.VITE_GOOGLE_MAPS_ID
-      : undefined,
-    testMode,
+    mapId,
+    testMode: false,
   }
 }
 
-export const googleMapsConfig = readGoogleMapsConfig({
-  ...import.meta.env,
-  VITE_GOOGLE_MAPS_TEST_MODE: import.meta.env.VITE_GOOGLE_MAPS_TEST_MODE
-    ?? (import.meta.env.MODE === 'test' ? '1' : undefined),
-})
+function resolveGoogleMapsConfig(
+  env: Record<string, string | boolean | undefined>,
+): GoogleMapsConfigResult {
+  try {
+    return {
+      status: 'ready',
+      config: readGoogleMapsConfig(env),
+    }
+  } catch (error) {
+    return {
+      status: 'error',
+      error: error instanceof Error ? error : new Error(String(error)),
+    }
+  }
+}
+
+export const googleMapsConfig = resolveGoogleMapsConfig(import.meta.env)

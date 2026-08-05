@@ -1,35 +1,112 @@
-import { describe, expect, it } from 'vitest'
-import { googleMapsConfig, readGoogleMapsConfig } from './google-maps-config'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { readGoogleMapsConfig } from './google-maps-config'
+
+const missingApiKeyMessage = 'VITE_GOOGLE_MAPS_API_KEY is required to load Google Maps.'
+
+async function importFreshGoogleMapsConfig() {
+  vi.resetModules()
+  return import('./google-maps-config')
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.resetModules()
+})
 
 describe('Google Maps runtime configuration', () => {
-  it('exports a test-mode singleton from Vite runtime environment', () => {
-    expect(googleMapsConfig.testMode).toBe(true)
+  it('reads and trims the production API key and map ID', () => {
+    const config = readGoogleMapsConfig({
+      VITE_GOOGLE_MAPS_API_KEY: '  test-key  ',
+      VITE_GOOGLE_MAPS_ID: '  test-map-id  ',
+    })
+
+    expect(config).toEqual({
+      apiKey: 'test-key',
+      mapId: 'test-map-id',
+      testMode: false,
+    })
+    if (!config.testMode) {
+      expect(config.apiKey).toBe('test-key')
+    }
   })
 
-  it('reads the production API key and map ID', () => {
+  it('normalizes a blank production map ID to undefined', () => {
     expect(readGoogleMapsConfig({
-      VITE_GOOGLE_MAPS_API_KEY: 'key',
-      VITE_GOOGLE_MAPS_ID: 'map-id',
+      VITE_GOOGLE_MAPS_API_KEY: 'test-key',
+      VITE_GOOGLE_MAPS_ID: '   ',
     })).toEqual({
-      apiKey: 'key',
-      mapId: 'map-id',
+      apiKey: 'test-key',
+      mapId: undefined,
       testMode: false,
     })
   })
 
-  it('throws an actionable error when the production API key is missing', () => {
-    expect(() => readGoogleMapsConfig({})).toThrow(
-      'VITE_GOOGLE_MAPS_API_KEY is required to load Google Maps.',
-    )
+  it('throws an actionable error when the production API key is missing or blank', () => {
+    expect(() => readGoogleMapsConfig({})).toThrow(missingApiKeyMessage)
+    expect(() => readGoogleMapsConfig({
+      VITE_GOOGLE_MAPS_API_KEY: '   ',
+    })).toThrow(missingApiKeyMessage)
   })
 
-  it('allows the explicit test adapter to run without Google credentials', () => {
+  it('normalizes blank optional values in explicit test mode', () => {
     expect(readGoogleMapsConfig({
+      VITE_GOOGLE_MAPS_API_KEY: '   ',
+      VITE_GOOGLE_MAPS_ID: '   ',
       VITE_GOOGLE_MAPS_TEST_MODE: '1',
     })).toEqual({
       apiKey: undefined,
       mapId: undefined,
       testMode: true,
     })
+  })
+
+  it('falls back to Vite test mode when the explicit test-mode value is blank', () => {
+    expect(readGoogleMapsConfig({
+      MODE: 'test',
+      VITE_GOOGLE_MAPS_TEST_MODE: '   ',
+    })).toEqual({
+      apiKey: undefined,
+      mapId: undefined,
+      testMode: true,
+    })
+  })
+
+  it("keeps an explicit '0' false even in Vite test mode", () => {
+    expect(() => readGoogleMapsConfig({
+      MODE: 'test',
+      VITE_GOOGLE_MAPS_TEST_MODE: '0',
+    })).toThrow(missingApiKeyMessage)
+  })
+
+  it('exports a ready result when blank environment values fall back to Vite test mode', async () => {
+    vi.stubEnv('MODE', 'test')
+    vi.stubEnv('VITE_GOOGLE_MAPS_API_KEY', '')
+    vi.stubEnv('VITE_GOOGLE_MAPS_ID', '')
+    vi.stubEnv('VITE_GOOGLE_MAPS_TEST_MODE', '')
+
+    const { googleMapsConfig } = await importFreshGoogleMapsConfig()
+
+    expect(googleMapsConfig).toEqual({
+      status: 'ready',
+      config: {
+        apiKey: undefined,
+        mapId: undefined,
+        testMode: true,
+      },
+    })
+  })
+
+  it('exports an error result instead of throwing during module evaluation', async () => {
+    vi.stubEnv('MODE', 'production')
+    vi.stubEnv('VITE_GOOGLE_MAPS_API_KEY', '   ')
+    vi.stubEnv('VITE_GOOGLE_MAPS_ID', '   ')
+    vi.stubEnv('VITE_GOOGLE_MAPS_TEST_MODE', '0')
+
+    const { googleMapsConfig } = await importFreshGoogleMapsConfig()
+
+    expect(googleMapsConfig.status).toBe('error')
+    if (googleMapsConfig.status === 'error') {
+      expect(googleMapsConfig.error).toEqual(new Error(missingApiKeyMessage))
+    }
   })
 })
