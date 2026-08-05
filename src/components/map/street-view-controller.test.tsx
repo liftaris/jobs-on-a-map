@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const googleMockState = vi.hoisted(() => ({
   computeHeading: vi.fn(() => 42),
   getPanorama: vi.fn(),
+  getStreetView: vi.fn(),
   importLibrary: vi.fn(),
   map: undefined as
     | {
@@ -36,13 +37,13 @@ const panoramaPosition = {
 beforeEach(() => {
   googleMockState.computeHeading.mockClear()
   googleMockState.getPanorama.mockReset()
+  googleMockState.getStreetView.mockReset()
   googleMockState.importLibrary.mockReset()
   googleMockState.panorama.setPosition.mockClear()
   googleMockState.panorama.setPov.mockClear()
   googleMockState.panorama.setVisible.mockClear()
-  googleMockState.map = {
-    getStreetView: () => googleMockState.panorama,
-  }
+  googleMockState.getStreetView.mockReturnValue(googleMockState.panorama)
+  googleMockState.map = { getStreetView: googleMockState.getStreetView }
   googleMockState.importLibrary.mockResolvedValue({
     StreetViewPreference: { NEAREST: 'nearest' },
     StreetViewService: class {
@@ -90,6 +91,35 @@ describe('StreetViewController', () => {
     expect(googleMockState.panorama.setPov).toHaveBeenCalledWith({ heading: 42, pitch: 0 })
     expect(googleMockState.panorama.setVisible).toHaveBeenLastCalledWith(true)
     expect(onError).toHaveBeenCalledWith(undefined)
+    expect(googleMockState.getStreetView).toHaveBeenCalledOnce()
+  })
+
+  it('reuses one bound panorama when the selected company changes', async () => {
+    googleMockState.getPanorama.mockResolvedValue({
+      data: { location: { latLng: panoramaPosition } },
+    })
+    const onError = vi.fn()
+    const { rerender } = render(
+      <StreetViewController
+        active
+        companyId="acme"
+        officePosition={officePosition}
+        onError={onError}
+      />,
+    )
+    await waitFor(() => expect(googleMockState.getPanorama).toHaveBeenCalledOnce())
+
+    rerender(
+      <StreetViewController
+        active
+        companyId="beta"
+        officePosition={{ lat: 40.75, lng: -73.98 }}
+        onError={onError}
+      />,
+    )
+
+    await waitFor(() => expect(googleMockState.getPanorama).toHaveBeenCalledTimes(2))
+    expect(googleMockState.getStreetView).toHaveBeenCalledOnce()
   })
 
   it('reports a missing panorama location and leaves the bound panorama hidden', async () => {

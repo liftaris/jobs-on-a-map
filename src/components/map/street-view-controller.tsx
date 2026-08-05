@@ -72,6 +72,9 @@ export function StreetViewController({
 }: StreetViewControllerProps) {
   const map = useMap()
   const onErrorRef = useRef(onError)
+  const panoramaRef = useRef<ReturnType<NonNullable<typeof map>['getStreetView']> | undefined>(
+    undefined,
+  )
   const officeLatitude = officePosition?.lat
   const officeLongitude = officePosition?.lng
 
@@ -83,6 +86,17 @@ export function StreetViewController({
     if (!map) return
 
     const panorama = map.getStreetView()
+    panoramaRef.current = panorama
+    return () => {
+      panorama.setVisible(false)
+      if (panoramaRef.current === panorama) panoramaRef.current = undefined
+    }
+  }, [map])
+
+  useEffect(() => {
+    const panorama = panoramaRef.current
+    if (!map || !panorama) return
+
     if (
       !active ||
       !companyId ||
