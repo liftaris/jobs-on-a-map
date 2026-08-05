@@ -24,3 +24,9 @@ export function readGoogleMapsConfig(
     testMode,
   }
 }
+
+export const googleMapsConfig = readGoogleMapsConfig({
+  ...import.meta.env,
+  VITE_GOOGLE_MAPS_TEST_MODE: import.meta.env.VITE_GOOGLE_MAPS_TEST_MODE
+    ?? (import.meta.env.MODE === 'test' ? '1' : undefined),
+})

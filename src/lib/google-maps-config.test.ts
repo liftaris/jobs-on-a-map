@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { readGoogleMapsConfig } from './google-maps-config'
-
+import { googleMapsConfig, readGoogleMapsConfig } from './google-maps-config'
 
 describe('Google Maps runtime configuration', () => {
+  it('exports a test-mode singleton from Vite runtime environment', () => {
+    expect(googleMapsConfig.testMode).toBe(true)
+  })
+
   it('reads the production API key and map ID', () => {
     expect(readGoogleMapsConfig({
       VITE_GOOGLE_MAPS_API_KEY: 'key',
