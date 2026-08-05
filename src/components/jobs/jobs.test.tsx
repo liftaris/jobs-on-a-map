@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { dataset } from '@/data/jobs'
@@ -9,6 +9,7 @@ import { DesktopJobDetailPanel } from './desktop-job-detail-panel'
 import { EmptyResults } from './empty-results'
 import { JobCard } from './job-card'
 import { JobDetailSheet } from './job-detail-sheet'
+import { JobList } from './job-list'
 
 const company = dataset.companies[0]!
 const job = dataset.jobs.find((candidate) => candidate.companyId === company.id)!
@@ -38,7 +39,69 @@ describe('job browsing components', () => {
     expect(onQueryChange).toHaveBeenCalledWith('')
   })
 
-  it('opens details from a job card', async () => {
+  it('renders one named company group with a matching count and semantic job rows', () => {
+    const jobs = [job, relatedJob]
+    const { container } = render(
+      <OfficeViewProvider>
+        <JobList
+          groups={[{ company, jobs }]}
+          onClearCompany={vi.fn()}
+          onReset={vi.fn()}
+          onSelectJob={vi.fn()}
+          onHighlightCompany={vi.fn()}
+        />
+      </OfficeViewProvider>,
+    )
+    const group = container.querySelector<HTMLElement>(
+      `[data-company-group="${company.id}"]`,
+    )!
+
+    expect(group).toHaveAttribute('aria-labelledby', `company-${company.id}`)
+    expect(within(group).getByRole('heading', { name: company.name })).toBeInTheDocument()
+    expect(within(group).getByText('2 jobs')).toBeInTheDocument()
+    expect(group.querySelectorAll('header[data-company-header]')).toHaveLength(1)
+    expect(group.querySelectorAll('[data-job-row]')).toHaveLength(2)
+    expect(group.querySelector(`[data-job-row="${job.id}"]`)?.tagName).toBe('ARTICLE')
+  })
+
+  it('mounts exactly one compact preview inside the focused company group when enabled', () => {
+    const jobs = [job, relatedJob]
+    const { container, rerender } = render(
+      <OfficeViewProvider>
+        <JobList
+          groups={[{ company, jobs }]}
+          selectedCompanyId={company.id}
+          onClearCompany={vi.fn()}
+          onReset={vi.fn()}
+          onSelectJob={vi.fn()}
+          onHighlightCompany={vi.fn()}
+          showFocusedCompanyPreview
+        />
+      </OfficeViewProvider>,
+    )
+    const group = container.querySelector<HTMLElement>(
+      `[data-company-group="${company.id}"]`,
+    )!
+
+    expect(group.querySelectorAll('[data-3d-preview-root="compact"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-3d-preview-root="compact"]')).toHaveLength(1)
+
+    rerender(
+      <OfficeViewProvider>
+        <JobList
+          groups={[{ company, jobs }]}
+          selectedCompanyId={company.id}
+          onClearCompany={vi.fn()}
+          onReset={vi.fn()}
+          onSelectJob={vi.fn()}
+          onHighlightCompany={vi.fn()}
+        />
+      </OfficeViewProvider>,
+    )
+    expect(container.querySelectorAll('[data-3d-preview-root="compact"]')).toHaveLength(0)
+  })
+
+  it('opens details from a job row title', async () => {
     const user = userEvent.setup()
     const onSelect = vi.fn()
     render(
@@ -58,7 +121,7 @@ describe('job browsing components', () => {
     )
   })
 
-  it('opens details when the non-interactive card surface is clicked', () => {
+  it('opens details when the non-interactive row surface is clicked', () => {
     const onSelect = vi.fn()
     const { container } = render(
       <JobCard
@@ -69,11 +132,27 @@ describe('job browsing components', () => {
       />,
     )
 
-    fireEvent.click(container.querySelector('[data-slot="card-content"]')!)
+    fireEvent.click(container.querySelector(`[data-job-row="${job.id}"]`)!)
     expect(onSelect).toHaveBeenCalledWith(job)
   })
 
-  it('keeps a keyboard-owned card highlight when the pointer leaves', () => {
+  it('keeps canonical links isolated from row detail selection', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    render(
+      <JobCard
+        job={job}
+        company={company}
+        onSelect={onSelect}
+        onHighlight={() => undefined}
+      />,
+    )
+
+    await user.click(screen.getByRole('link', { name: /job posting/i }))
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('keeps a keyboard-owned row highlight when the pointer leaves', () => {
     const onHighlight = vi.fn()
     const { container } = render(
       <JobCard
@@ -83,12 +162,12 @@ describe('job browsing components', () => {
         onHighlight={onHighlight}
       />,
     )
-    const card = container.querySelector<HTMLElement>('[data-slot="card"]')!
+    const row = container.querySelector<HTMLElement>(`[data-job-row="${job.id}"]`)!
     const title = screen.getByRole('button', { name: job.title })
 
     title.focus()
-    fireEvent.mouseEnter(card)
-    fireEvent.mouseLeave(card)
+    fireEvent.pointerEnter(row)
+    fireEvent.pointerLeave(row)
 
     expect(onHighlight).toHaveBeenLastCalledWith(company.id)
     title.blur()
@@ -167,6 +246,26 @@ describe('job browsing components', () => {
 
     await user.click(screen.getByRole('button', { name: 'Open Street View' }))
     expect(screen.getByRole('status')).toHaveTextContent(`street-view:${company.id}`)
+  })
+
+  it('orders desktop detail identity before the expanded preview and job title', () => {
+    const { container } = render(
+      <OfficeViewProvider>
+        <DesktopJobDetailPanel
+          job={job}
+          company={company}
+          relatedJobs={[relatedJob]}
+          onBack={vi.fn()}
+          onSelectRelatedJob={vi.fn()}
+        />
+      </OfficeViewProvider>,
+    )
+    const identity = container.querySelector<HTMLElement>('[data-detail-company-identity]')!
+    const preview = container.querySelector<HTMLElement>('[data-3d-preview-root="expanded"]')!
+    const title = screen.getByRole('heading', { name: job.title })
+
+    expect(identity.compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(preview.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('resets an empty result set', async () => {

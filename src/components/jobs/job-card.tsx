@@ -5,26 +5,8 @@ import {
   Clock3Icon,
   MapPinIcon,
 } from 'lucide-react'
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
 import type { Company, Job } from '@/data/types'
-
-function initials(name: string): string {
-  return name
-    .split(/\s+/)
-    .map((part) => part[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase()
-}
 
 function postingAge(publishedAt: string | undefined, capturedAt: string): string {
   if (!publishedAt) return 'Snapshot'
@@ -39,12 +21,6 @@ function postingAge(publishedAt: string | undefined, capturedAt: string): string
   return `${Math.floor(days / 30)}mo`
 }
 
-function workplaceLabel(value: Job['workplaceType']): string | undefined {
-  if (value === 'unknown') return undefined
-  if (value === 'onsite') return 'On-site'
-  return value.charAt(0).toUpperCase() + value.slice(1)
-}
-
 export type JobCardProps = {
   job: Job
   company: Company
@@ -53,18 +29,16 @@ export type JobCardProps = {
 }
 
 export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
-  const workplace = workplaceLabel(job.workplaceType)
-
   return (
-    <Card
-      size="sm"
-      className="relative min-w-0 cursor-pointer bg-card text-card-foreground ring-1 ring-ink/10 [contain-intrinsic-size:auto_280px] [content-visibility:auto] transition-[transform,box-shadow] duration-150 hover:-translate-y-0.5 hover:shadow-[0_16px_34px_-20px_oklch(0.05_0.03_205)] focus-within:ring-2 focus-within:ring-primary"
+    <article
+      data-job-row={job.id}
+      className="relative min-w-0 cursor-pointer px-3 py-3 text-foreground [contain-intrinsic-size:auto_164px] [content-visibility:auto] transition-colors duration-150 hover:bg-muted/55 focus-within:bg-muted/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring motion-reduce:transition-none"
       onClick={(event) => {
         if ((event.target as HTMLElement).closest('a, button')) return
         onSelect(job)
       }}
-      onMouseEnter={() => onHighlight(company.id)}
-      onMouseLeave={(event) => {
+      onPointerEnter={() => onHighlight(company.id)}
+      onPointerLeave={(event) => {
         if (!event.currentTarget.contains(document.activeElement)) onHighlight(undefined)
       }}
       onFocusCapture={() => onHighlight(company.id)}
@@ -72,59 +46,44 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
         if (!event.currentTarget.contains(event.relatedTarget)) onHighlight(undefined)
       }}
     >
-      <CardHeader className="gap-3">
-        <div className="flex items-start justify-between gap-3">
-          <CardTitle className="min-w-0 flex-1 text-base leading-5">
-            <button
-              type="button"
-              data-job-trigger-id={job.id}
-              className="rounded-sm text-left hover:underline hover:underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-              onClick={() => onSelect(job)}
-            >
-              {job.title}
-            </button>
-          </CardTitle>
-          <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-paper-subtle">
-            <Clock3Icon aria-hidden="true" className="size-3.5" />
-            {postingAge(job.publishedAt, job.capturedAt)}
-          </span>
+      <div className="flex min-w-0 items-start justify-between gap-3">
+        <h3 className="min-w-0 flex-1 text-sm font-semibold leading-5">
+          <button
+            type="button"
+            data-job-trigger-id={job.id}
+            className="rounded-sm text-left hover:underline hover:underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => onSelect(job)}
+          >
+            {job.title}
+          </button>
+        </h3>
+        <time
+          dateTime={job.publishedAt ?? job.capturedAt}
+          className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-muted-foreground"
+        >
+          <Clock3Icon aria-hidden="true" className="size-3.5" />
+          {postingAge(job.publishedAt, job.capturedAt)}
+        </time>
+      </div>
+
+      <dl className="mt-2 grid min-w-0 gap-1 text-xs text-muted-foreground">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <dt className="flex shrink-0 items-center gap-1.5 font-medium text-foreground/80">
+            <MapPinIcon aria-hidden="true" className="size-3.5 shrink-0" />
+            Source location
+          </dt>
+          <dd className="truncate">{job.locationLabel}</dd>
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          <Badge variant="outline" className="max-w-full border-ink/10 bg-paper-muted/70 text-ink">
-            <MapPinIcon data-icon="inline-start" aria-hidden="true" />
-            <span className="truncate">{job.locationLabel}</span>
-          </Badge>
-          <Badge variant="outline" className="border-ink/10 text-ink/75">
-            <Building2Icon data-icon="inline-start" aria-hidden="true" />
-            NYC office anchor
-          </Badge>
-          {workplace ? (
-            <Badge variant="outline" className="border-ink/10 text-ink/75">
-              {workplace}
-            </Badge>
-          ) : null}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <dt className="flex shrink-0 items-center gap-1.5 font-medium text-foreground/80">
+            <Building2Icon aria-hidden="true" className="size-3.5 shrink-0" />
+            Office anchor
+          </dt>
+          <dd className="truncate">{company.office.label}</dd>
         </div>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        <div className="flex items-center gap-3 rounded-lg bg-paper-muted/55 p-2.5 ring-1 ring-ink/8">
-          <Avatar className="size-10 rounded-lg bg-white ring-1 ring-ink/10">
-            <AvatarImage className="object-contain p-1.5" src={company.logoPath} alt="" />
-            <AvatarFallback className="rounded-lg font-mono text-[10px]">
-              {initials(company.name)}
-            </AvatarFallback>
-          </Avatar>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold text-ink">{company.name}</p>
-            <p className="truncate font-mono text-[9px] tracking-[0.06em] text-paper-subtle">
-              {company.domain}
-            </p>
-            <p className="mt-0.5 line-clamp-1 text-[11px] text-paper-subtle">
-              {company.office.address}
-            </p>
-          </div>
-        </div>
-      </CardContent>
-      <CardFooter className="justify-between border-ink/8 bg-paper-muted/45">
+      </dl>
+
+      <div className="mt-3 flex min-w-0 items-center justify-between gap-2">
         <Button asChild size="xs" variant="ghost">
           <a href={job.sourceUrl} target="_blank" rel="noreferrer">
             Job posting
@@ -140,7 +99,7 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
           View details
           <ChevronRightIcon data-icon="inline-end" aria-hidden="true" />
         </Button>
-      </CardFooter>
-    </Card>
+      </div>
+    </article>
   )
 }

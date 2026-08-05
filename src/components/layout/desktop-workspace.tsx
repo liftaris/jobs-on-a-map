@@ -24,14 +24,14 @@ export function DesktopWorkspace(props: DesktopWorkspaceProps) {
   return (
     <div
       className={cn(
-        'grid h-full min-h-0 transition-[grid-template-columns] duration-200',
+        'grid h-full min-h-0 transition-[grid-template-columns] duration-200 motion-reduce:transition-none',
         props.selectedJob && props.selectedJobCompany
           ? 'grid-cols-[minmax(460px,48%)_minmax(0,1fr)]'
           : 'grid-cols-[minmax(380px,40%)_minmax(0,1fr)]',
       )}
     >
       <aside
-        className="min-h-0 overflow-hidden border-r border-border bg-sidebar"
+        className="relative z-10 min-h-0 overflow-hidden border-r border-border bg-background/80 shadow-[8px_0_24px_-18px] shadow-foreground/20 backdrop-blur-xl"
         aria-label={props.selectedJob ? 'Job details' : 'Job results'}
       >
         {props.selectedJob && props.selectedJobCompany ? (

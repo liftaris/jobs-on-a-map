@@ -1,5 +1,4 @@
 import { XIcon } from 'lucide-react'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -25,29 +24,37 @@ export function CompanyFocusBanner({
   const { openStreetView } = useOfficeView()
 
   return (
-    <Alert className="border-primary/30 bg-primary/10 p-3 text-foreground">
-      <div className="flex min-w-0 items-start gap-3 pr-8">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
-          <Avatar className="size-8 shrink-0 rounded-md bg-card ring-1 ring-border">
-            <AvatarImage className="object-contain p-1" src={company.logoPath} alt="" />
-            <AvatarFallback className="rounded-md font-mono text-[9px]">
-              {initials(company.name)}
-            </AvatarFallback>
-          </Avatar>
-          <div className="min-w-0 flex-1">
-            <AlertTitle className="flex flex-wrap items-center gap-2">
-              Focused on {company.name}
-              <Badge variant="secondary" className="font-mono">
-                {jobCount} {jobCount === 1 ? 'job' : 'jobs'}
-              </Badge>
-            </AlertTitle>
-            <AlertDescription className="mt-1 truncate text-muted-foreground">
-              {company.office.address}
-            </AlertDescription>
+    <header
+      data-company-header={company.id}
+      className="flex min-w-0 items-start gap-3 border-b border-border/70 bg-background/35 p-3"
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        <Avatar className="size-10 shrink-0 rounded-lg bg-background ring-1 ring-border">
+          <AvatarImage className="object-contain p-1" src={company.logoPath} alt="" />
+          <AvatarFallback className="rounded-lg font-mono text-[10px]">
+            {initials(company.name)}
+          </AvatarFallback>
+        </Avatar>
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h2
+              id={`company-${company.id}`}
+              className="truncate text-sm font-semibold text-foreground"
+            >
+              {company.name}
+            </h2>
+            <Badge variant="secondary" className="shrink-0 font-mono text-[10px]">
+              {jobCount} {jobCount === 1 ? 'job' : 'jobs'}
+            </Badge>
           </div>
+          <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted-foreground">
+            {company.office.address}
+          </p>
         </div>
+      </div>
+      <div className="flex shrink-0 items-start gap-1.5">
         {show3DPreview ? (
-          <div className="w-28 shrink-0">
+          <div className="w-20 shrink-0">
             <PhotorealisticBuildingPreview
               company={company}
               variant="compact"
@@ -55,16 +62,16 @@ export function CompanyFocusBanner({
             />
           </div>
         ) : null}
+        <Button
+          aria-label={`Show all companies instead of ${company.name}`}
+          className="shrink-0"
+          size="icon-sm"
+          variant="ghost"
+          onClick={onClear}
+        >
+          <XIcon data-icon="inline-start" aria-hidden="true" />
+        </Button>
       </div>
-      <Button
-        aria-label={`Show all companies instead of ${company.name}`}
-        className="absolute top-2 right-2"
-        size="icon-sm"
-        variant="ghost"
-        onClick={onClear}
-      >
-        <XIcon data-icon="inline-start" aria-hidden="true" />
-      </Button>
-    </Alert>
+    </header>
   )
 }

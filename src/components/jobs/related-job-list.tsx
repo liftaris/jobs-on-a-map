@@ -21,40 +21,41 @@ export function RelatedJobList({ company, jobs, onSelectJob }: RelatedJobListPro
     <section aria-labelledby="related-jobs-title" className="flex min-w-0 flex-col gap-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 id="related-jobs-title" className="text-sm font-semibold text-ink">
+          <h3 id="related-jobs-title" className="text-sm font-semibold text-foreground">
             Other jobs at this location
           </h3>
-          <p className="mt-0.5 text-xs leading-5 text-paper-subtle">
+          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
             {company.name} roles attached to {company.office.address}
           </p>
         </div>
-        <Badge variant="outline" className="shrink-0 border-ink/15 font-mono text-ink">
+        <Badge variant="outline" className="shrink-0 border-border font-mono text-foreground">
           {jobs.length}
         </Badge>
       </div>
       {jobs.length > 0 ? (
-        <div className="flex flex-col gap-1.5">
+        <ul className="divide-y divide-border/70 border-y border-border/70">
           {jobs.map((job) => (
-            <Button
-              key={job.id}
-              variant="ghost"
-              className="h-auto w-full justify-between gap-3 whitespace-normal border border-ink/8 bg-paper-muted/45 px-3 py-2.5 text-left text-ink hover:bg-paper-muted"
-              onClick={() => onSelectJob(job)}
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium leading-5">{job.title}</span>
-                <span className="mt-1 flex min-w-0 items-center gap-1.5 font-mono text-[9px] tracking-[0.06em] uppercase text-paper-subtle">
-                  <span className="truncate">{job.locationLabel}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="shrink-0">{formatPublished(job.publishedAt)}</span>
+            <li key={job.id}>
+              <Button
+                variant="ghost"
+                className="h-auto w-full justify-between gap-3 rounded-none px-1 py-2.5 text-left text-foreground hover:bg-muted/55 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                onClick={() => onSelectJob(job)}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium leading-5">{job.title}</span>
+                  <span className="mt-1 flex min-w-0 items-center gap-1.5 font-mono text-[9px] tracking-[0.06em] uppercase text-muted-foreground">
+                    <span className="truncate">{job.locationLabel}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="shrink-0">{formatPublished(job.publishedAt)}</span>
+                  </span>
                 </span>
-              </span>
-              <ChevronRightIcon data-icon="inline-end" aria-hidden="true" />
-            </Button>
+                <ChevronRightIcon data-icon="inline-end" aria-hidden="true" />
+              </Button>
+            </li>
           ))}
-        </div>
+        </ul>
       ) : (
-        <p className="rounded-lg bg-paper-muted/45 p-3 text-sm text-paper-subtle">
+        <p className="py-2 text-sm text-muted-foreground">
           No other listings from this company are in the snapshot.
         </p>
       )}
