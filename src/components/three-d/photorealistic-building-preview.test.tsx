@@ -339,6 +339,7 @@ describe('PhotorealisticBuildingPreview', () => {
     act(() => {
       const onTilesetLoad = latestLayerProps().onTilesetLoad as (tileset: unknown) => void
       onTilesetLoad({
+        asset: { copyright: 'Google 3D imagery' },
         attributions: ['<a href="https://google.com">Google</a>', 'Google'],
         credits: {
           attributions: [{ html: '<strong>NYC aerial imagery</strong>' }],
@@ -347,7 +348,9 @@ describe('PhotorealisticBuildingPreview', () => {
     })
 
     const attribution = screen.getByTestId('3d-tiles-attribution')
-    expect(attribution).toHaveTextContent('Google · NYC aerial imagery')
+    expect(attribution).toHaveTextContent(
+      'Google 3D imagery · Google · NYC aerial imagery',
+    )
     expect(attribution.querySelector('a')).not.toBeInTheDocument()
     expect(attribution).not.toHaveTextContent('<a')
   })
