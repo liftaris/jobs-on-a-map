@@ -9,7 +9,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from 'react'
-import { MinusIcon, PlusIcon } from 'lucide-react'
+import { CameraIcon, MapIcon, MinusIcon, PlusIcon } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import type { CompanyWithJobs } from '@/data/types'
@@ -26,6 +26,8 @@ import {
 import { MapError } from './map-error'
 import { MapLegend } from './map-legend'
 import { useMapRuntime } from './map-runtime-context'
+import { useOfficeView } from './office-view-context'
+import { StreetViewController } from './street-view-controller'
 
 const MANHATTAN_BOUNDS = {
   west: -74.035,
@@ -380,6 +382,26 @@ function TestJobMap({ rootRef, ...props }: MarkerSurfaceProps) {
   )
 }
 
+function TestStreetView({ group }: { group: CompanyWithJobs }) {
+  return (
+    <div
+      data-testid="test-street-view"
+      role="img"
+      aria-label={`Street View preview for ${group.company.name}`}
+      className="absolute inset-0 grid place-items-center bg-[linear-gradient(145deg,var(--muted),var(--background))] p-6 text-center"
+    >
+      <div className="max-w-sm rounded-xl border border-border/80 bg-card/95 p-5 text-card-foreground shadow-xl">
+        <CameraIcon className="mx-auto mb-3 size-7 text-primary" aria-hidden="true" />
+        <p className="font-semibold">Street View preview for {group.company.name}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{group.company.office.address}</p>
+        <p className="mt-3 font-mono text-[10px] tracking-wide uppercase text-muted-foreground">
+          Deterministic test mode
+        </p>
+      </div>
+    </div>
+  )
+}
+
 function GoogleMarkerLayer({
   onMapError,
   rootRef,
@@ -494,7 +516,19 @@ function GoogleMarkerLayer({
   })
 }
 
-function GoogleJobMap({ mapId, rootRef, ...props }: MarkerSurfaceProps & { mapId: string }) {
+function GoogleJobMap({
+  mapId,
+  onStreetViewError,
+  rootRef,
+  streetViewActive,
+  streetViewGroup,
+  ...props
+}: MarkerSurfaceProps & {
+  mapId: string
+  onStreetViewError: (error?: Error) => void
+  streetViewActive: boolean
+  streetViewGroup?: CompanyWithJobs
+}) {
   const [settledRevision, setSettledRevision] = useState(0)
   const [mapError, setMapError] = useState<Error>()
   const handleMapError = useCallback((error: Error) => setMapError(error), [])
@@ -520,6 +554,12 @@ function GoogleJobMap({ mapId, rootRef, ...props }: MarkerSurfaceProps & { mapId
           settledRevision={settledRevision}
           onMapError={handleMapError}
         />
+        <StreetViewController
+          active={streetViewActive}
+          companyId={streetViewGroup?.company.id}
+          officePosition={streetViewGroup ? markerPosition(streetViewGroup) : undefined}
+          onError={onStreetViewError}
+        />
       </Map>
 
       {settledRevision === 0 && !mapError ? (
@@ -539,7 +579,33 @@ function GoogleJobMap({ mapId, rootRef, ...props }: MarkerSurfaceProps & { mapId
 
 export function JobMap(props: JobMapProps) {
   const runtime = useMapRuntime()
+  const { mode, streetViewCompanyId, openStreetView, showMap } = useOfficeView()
   const rootRef = useRef<HTMLElement>(null)
+  const mapModeButtonRef = useRef<HTMLButtonElement>(null)
+  const [streetViewError, setStreetViewError] = useState<Error>()
+  const selectedGroup = props.groups.find(
+    ({ company }) => company.id === props.selectedCompanyId,
+  )
+  const streetViewGroup = props.groups.find(
+    ({ company }) => company.id === streetViewCompanyId,
+  )
+  const streetViewActive = mode === 'street-view' && Boolean(streetViewGroup)
+  const streetViewDisabled = runtime.status === 'error' || !selectedGroup
+  const handleStreetViewError = useCallback((error?: Error) => {
+    setStreetViewError(error)
+  }, [])
+  const showMapAndFocus = useCallback(() => {
+    showMap()
+    window.requestAnimationFrame(() => mapModeButtonRef.current?.focus())
+  }, [showMap])
+
+  useEffect(() => {
+    if (mode === 'map') setStreetViewError(undefined)
+  }, [mode])
+
+  useEffect(() => {
+    if (mode === 'street-view' && !streetViewGroup) showMapAndFocus()
+  }, [mode, showMapAndFocus, streetViewGroup])
 
   return (
     <section
@@ -554,12 +620,81 @@ export function JobMap(props: JobMapProps) {
       {runtime.status === 'error' ? (
         <MapError message={runtime.error.message} />
       ) : runtime.testMode ? (
-        <TestJobMap {...props} rootRef={rootRef} />
+        streetViewActive && streetViewGroup ? (
+          <TestStreetView group={streetViewGroup} />
+        ) : (
+          <TestJobMap {...props} rootRef={rootRef} />
+        )
       ) : (
-        <GoogleJobMap {...props} rootRef={rootRef} mapId={runtime.mapId} />
+        <GoogleJobMap
+          {...props}
+          rootRef={rootRef}
+          mapId={runtime.mapId}
+          streetViewActive={streetViewActive}
+          streetViewGroup={streetViewGroup}
+          onStreetViewError={handleStreetViewError}
+        />
       )}
 
-      <MapLegend />
+      {streetViewActive && streetViewError ? (
+        <div
+          role="alert"
+          className="absolute inset-0 z-40 grid place-items-center bg-background/85 p-5 backdrop-blur-sm"
+        >
+          <div className="max-w-sm rounded-xl border border-border/80 bg-card/95 p-5 text-card-foreground shadow-xl">
+            <h2 className="font-semibold">Street View unavailable</h2>
+            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+              {streetViewError.message}
+            </p>
+            <Button className="mt-4" size="sm" onClick={showMapAndFocus}>
+              <MapIcon data-icon="inline-start" aria-hidden="true" />
+              Return to map
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      <div
+        role="group"
+        aria-label="Map view mode"
+        className="absolute top-3 left-1/2 z-50 flex -translate-x-1/2 gap-1 rounded-lg border border-border/80 bg-card/95 p-1 shadow-lg backdrop-blur-sm"
+      >
+        <Button
+          ref={mapModeButtonRef}
+          type="button"
+          size="sm"
+          variant={mode === 'map' ? 'default' : 'ghost'}
+          aria-pressed={mode === 'map'}
+          onClick={showMap}
+        >
+          <MapIcon data-icon="inline-start" aria-hidden="true" />
+          Map
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant={mode === 'street-view' ? 'default' : 'ghost'}
+          aria-pressed={mode === 'street-view'}
+          disabled={streetViewDisabled}
+          title={
+            !selectedGroup
+              ? 'Select a company to open Street View'
+              : runtime.status === 'error'
+                ? 'Street View is unavailable while the map is offline'
+                : `Open Street View for ${selectedGroup.company.name}`
+          }
+          onClick={() => {
+            if (!selectedGroup || runtime.status === 'error') return
+            setStreetViewError(undefined)
+            openStreetView(selectedGroup.company.id)
+          }}
+        >
+          <CameraIcon data-icon="inline-start" aria-hidden="true" />
+          Street View
+        </Button>
+      </div>
+
+      {mode === 'map' ? <MapLegend /> : null}
     </section>
   )
 }

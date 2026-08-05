@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -38,6 +39,14 @@ const googleMockState = vi.hoisted(() => {
       panTo,
       moveCamera,
     },
+    streetViewControllerProps: undefined as
+      | {
+          active: boolean
+          companyId?: string
+          officePosition?: { lat: number; lng: number }
+          onError: (error?: Error) => void
+        }
+      | undefined,
     detachOverlay: vi.fn(),
   }
 })
@@ -54,6 +63,13 @@ vi.mock('./google-projection-overlay', () => ({
     }),
     detach: googleMockState.detachOverlay,
   })),
+}))
+
+vi.mock('./street-view-controller', () => ({
+  StreetViewController: (props: NonNullable<typeof googleMockState.streetViewControllerProps>) => {
+    googleMockState.streetViewControllerProps = props
+    return null
+  },
 }))
 
 vi.mock('@vis.gl/react-google-maps', () => ({
@@ -90,6 +106,7 @@ vi.mock('@vis.gl/react-google-maps', () => ({
 }))
 
 import { JobMap } from './job-map'
+import { OfficeViewProvider } from './office-view-context'
 
 function makeJob(id: string, companyId: string): Job {
   return {
@@ -148,6 +165,7 @@ beforeEach(() => {
   googleMockState.resizeCallbacks = []
   googleMockState.panTo.mockClear()
   googleMockState.moveCamera.mockClear()
+  googleMockState.streetViewControllerProps = undefined
   googleMockState.detachOverlay.mockClear()
   vi.stubGlobal(
     'ResizeObserver',
@@ -180,6 +198,109 @@ describe('JobMap', () => {
       }),
     ).toBeInTheDocument()
     expect(screen.getByRole('complementary', { name: 'Map legend' })).toBeInTheDocument()
+  })
+
+  it('switches the zero-network surface with a persistent accessible mode toggle', async () => {
+    const user = userEvent.setup()
+    render(
+      <OfficeViewProvider>
+        <JobMap {...defaultProps} selectedCompanyId="acme" />
+      </OfficeViewProvider>,
+    )
+
+    expect(screen.getByRole('group', { name: 'Map view mode' })).toBeInTheDocument()
+    const mapButton = screen.getByRole('button', { name: 'Map' })
+    const streetViewButton = screen.getByRole('button', { name: 'Street View' })
+    expect(mapButton).toHaveAttribute('aria-pressed', 'true')
+    expect(streetViewButton).toHaveAttribute('aria-pressed', 'false')
+
+    streetViewButton.focus()
+    await user.click(streetViewButton)
+
+    expect(screen.queryByTestId('test-map')).not.toBeInTheDocument()
+    expect(screen.getByTestId('test-street-view')).toHaveTextContent(
+      'Street View preview for Acme Labs',
+    )
+    expect(streetViewButton).toHaveAttribute('aria-pressed', 'true')
+    expect(streetViewButton).toHaveFocus()
+
+    await user.click(mapButton)
+    expect(screen.getByTestId('test-map')).toBeInTheDocument()
+    expect(screen.queryByTestId('test-street-view')).not.toBeInTheDocument()
+    expect(mapButton).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('disables Street View actionably until a visible company is selected', () => {
+    render(
+      <OfficeViewProvider>
+        <JobMap {...defaultProps} />
+      </OfficeViewProvider>,
+    )
+
+    expect(screen.getByRole('button', { name: 'Street View' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Street View' })).toHaveAttribute(
+      'title',
+      'Select a company to open Street View',
+    )
+  })
+
+  it('returns to the map and moves focus when the Street View company is filtered out', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(
+      <OfficeViewProvider>
+        <JobMap {...defaultProps} selectedCompanyId="acme" />
+      </OfficeViewProvider>,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Street View' }))
+    expect(screen.getByTestId('test-street-view')).toBeInTheDocument()
+
+    rerender(
+      <OfficeViewProvider>
+        <JobMap {...defaultProps} groups={[]} />
+      </OfficeViewProvider>,
+    )
+
+    const mapButton = screen.getByRole('button', { name: 'Map' })
+    await waitFor(() => {
+      expect(screen.getByTestId('test-map')).toBeInTheDocument()
+      expect(mapButton).toHaveAttribute('aria-pressed', 'true')
+      expect(mapButton).toHaveFocus()
+    })
+  })
+
+  it('connects production Street View to the existing map and keeps raw errors local', async () => {
+    googleMockState.runtime = { status: 'ready', testMode: false, mapId: 'jobs-map-id' }
+    const user = userEvent.setup()
+    render(
+      <OfficeViewProvider>
+        <JobMap {...defaultProps} selectedCompanyId="acme" />
+      </OfficeViewProvider>,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Street View' }))
+
+    await waitFor(() => {
+      expect(googleMockState.streetViewControllerProps).toMatchObject({
+        active: true,
+        companyId: 'acme',
+        officePosition: { lat: 40.747, lng: -73.987 },
+      })
+    })
+    expect(screen.getAllByTestId('google-map')).toHaveLength(1)
+
+    await act(async () => {
+      googleMockState.streetViewControllerProps?.onError(new Error('ZERO_RESULTS'))
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('Street View unavailable')
+    expect(screen.getByRole('alert')).toHaveTextContent('ZERO_RESULTS')
+
+    await user.click(screen.getByRole('button', { name: 'Return to map' }))
+    await waitFor(() => {
+      expect(googleMockState.streetViewControllerProps?.active).toBe(false)
+      expect(screen.getByRole('button', { name: 'Map' })).toHaveFocus()
+    })
+    expect(screen.getAllByTestId('google-map')).toHaveLength(1)
   })
 
   it('fans exact co-tenants into distinct deterministic test-map offsets', async () => {
