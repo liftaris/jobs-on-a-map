@@ -6,6 +6,7 @@ import {
   DatabaseIcon,
   MapPinIcon,
 } from 'lucide-react'
+import { useEffect, useRef } from 'react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -49,10 +50,21 @@ export function DesktopJobDetailPanel({
   onSelectRelatedJob,
 }: DesktopJobDetailPanelProps) {
   const { openStreetView } = useOfficeView()
+  const detailRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    detailRef.current?.focus()
+  }, [job.id])
 
   return (
     <ScrollArea className="h-full min-w-0 bg-transparent text-foreground">
-      <article aria-labelledby="desktop-job-detail-title" className="flex min-w-0 flex-col gap-5 p-5 pb-10">
+      <article
+        ref={detailRef}
+        data-job-detail-focus
+        tabIndex={-1}
+        aria-labelledby="desktop-job-detail-title"
+        className="flex min-w-0 flex-col gap-5 p-5 pb-10 outline-none"
+      >
         <Button className="w-fit" size="sm" variant="ghost" onClick={onBack}>
           <ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
           Back to results

@@ -67,7 +67,10 @@ export function JobDetailSheet({
                 Snapshot metadata from the company's canonical public job board.
               </SheetDescription>
             </SheetHeader>
-            <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-4 pb-4">
+            <div
+              data-mobile-detail-scroll
+              className="flex min-w-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pb-4"
+            >
               <div className="flex flex-wrap gap-2">
                 <Badge variant="secondary" className="bg-ink text-card">
                   <Building2Icon data-icon="inline-start" aria-hidden="true" />

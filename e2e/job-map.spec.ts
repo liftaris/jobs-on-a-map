@@ -87,7 +87,8 @@ test.describe('job map workflow', () => {
     const marker = page.getByRole('button', { name: /Klaviyo, 2 open jobs/i })
     await expect(marker).toBeVisible({ timeout: 20_000 })
     await marker.click()
-    await expect(page.getByText('Focused on Klaviyo')).toBeVisible()
+    const focusedGroup = page.locator('[data-company-group="klaviyo"]')
+    await expect(focusedGroup.getByRole('heading', { name: 'Klaviyo' })).toBeVisible()
     await expect(page.locator('[data-3d-preview-root]')).toHaveCount(1)
     await expect(page.locator('[data-3d-preview-root="compact"]')).toBeVisible()
     await page.getByLabel(/Explore 3D view of Klaviyo/).click()
@@ -102,26 +103,41 @@ test.describe('job map workflow', () => {
     await expect(page.getByTestId('test-map')).toBeVisible()
     await page.screenshot({ path: 'artifacts/joam-desktop.png', fullPage: true })
     await marker.press('Escape')
-    await expect(page.getByText('Focused on Klaviyo')).toBeHidden()
+    await expect(page.locator('[data-3d-preview-root="compact"]')).toHaveCount(0)
     await expect(page).not.toHaveURL(/company=/)
     await expect(marker).toBeFocused()
 
-    const cards = page.locator('[data-slot="card"]')
-    await expect(cards).toHaveCount(2)
-    const cardBoxes = await cards.evaluateAll((elements) =>
+    const rail = page.getByRole('complementary', { name: 'Job results' })
+    const railMaterial = await rail.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return {
+        backdropFilter: style.backdropFilter,
+        backgroundColor: style.backgroundColor,
+      }
+    })
+    expect(railMaterial.backdropFilter).toContain('blur')
+    expect(railMaterial.backgroundColor).toContain('0.8')
+
+    const companyGroups = page.locator('[data-company-group]')
+    await expect(companyGroups).toHaveCount(1)
+    const jobRows = companyGroups.locator('[data-job-row]')
+    await expect(jobRows).toHaveCount(2)
+    const rowBoxes = await jobRows.evaluateAll((elements) =>
       elements.map((element) => {
         const rect = element.getBoundingClientRect()
         return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
       }),
     )
-    expect(Math.abs(cardBoxes[0]!.left - cardBoxes[1]!.left)).toBeLessThan(1)
-    expect(cardBoxes[1]!.top).toBeGreaterThanOrEqual(cardBoxes[0]!.bottom)
+    expect(Math.abs(rowBoxes[0]!.left - rowBoxes[1]!.left)).toBeLessThan(1)
+    expect(rowBoxes[1]!.top).toBeGreaterThanOrEqual(rowBoxes[0]!.bottom)
 
     const jobTitleButton = page.getByRole('button', {
       name: 'Account Executive, Large Enterprise',
     })
     await jobTitleButton.click()
     await expect(page.getByRole('complementary', { name: 'Job details' })).toBeVisible()
+    const detailFocusTarget = page.locator('[data-job-detail-focus]')
+    await expect(detailFocusTarget).toBeFocused()
     await expect(page.getByLabel('Company office map')).toBeVisible()
     await expect(
       page.getByRole('heading', { name: 'Other jobs at this location' }),
@@ -142,6 +158,7 @@ test.describe('job map workflow', () => {
     await expect(
       page.getByRole('heading', { name: 'Account Executive, Mid-Enterprise' }),
     ).toBeVisible()
+    await expect(detailFocusTarget).toBeFocused()
 
     await page.getByRole('button', { name: 'Back to results' }).click()
     await expect(page.getByRole('complementary', { name: 'Job results' })).toBeVisible()
@@ -200,6 +217,16 @@ test.describe('job map workflow', () => {
     }))
     expect(geometry.body).toBeLessThanOrEqual(geometry.viewport)
     expect(geometry.root).toBeLessThanOrEqual(geometry.viewport)
-    await expect(page.getByRole('button', { name: 'View details' }).first()).toBeVisible()
+    const detailsButton = page.getByRole('button', { name: 'View details' }).first()
+    await expect(detailsButton).toBeVisible()
+    await detailsButton.click()
+
+    const detailScroller = page.locator('[data-mobile-detail-scroll]')
+    await expect(detailScroller).toBeVisible()
+    const detailGeometry = await detailScroller.evaluate((element) => ({
+      client: element.clientWidth,
+      scroll: element.scrollWidth,
+    }))
+    expect(detailGeometry.scroll).toBeLessThanOrEqual(detailGeometry.client)
   })
 })

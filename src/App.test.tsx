@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -52,13 +52,16 @@ describe('App', () => {
   it('replaces the one-column desktop list with job details and related listings', async () => {
     const user = userEvent.setup()
     setDesktop(true)
-    render(<App />)
+    const { container } = render(<App />)
 
-    await user.click(
-      screen.getByRole('button', { name: 'Account Executive, Large Enterprise' }),
-    )
+    const initialJobTrigger = screen.getByRole('button', {
+      name: 'Account Executive, Large Enterprise',
+    })
+    await user.click(initialJobTrigger)
 
     expect(screen.getByRole('complementary', { name: 'Job details' })).toBeInTheDocument()
+    const detailFocusTarget = container.querySelector<HTMLElement>('[data-job-detail-focus]')!
+    expect(detailFocusTarget).toHaveFocus()
     expect(
       screen.getByRole('heading', { name: 'Account Executive, Large Enterprise' }),
     ).toBeInTheDocument()
@@ -69,8 +72,31 @@ describe('App', () => {
     expect(
       screen.getByRole('heading', { name: 'Account Executive, Mid-Enterprise' }),
     ).toBeInTheDocument()
+    expect(detailFocusTarget).toHaveFocus()
 
     await user.click(screen.getByRole('button', { name: 'Back to results' }))
     expect(screen.getByRole('complementary', { name: 'Job results' })).toBeInTheDocument()
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Account Executive, Large Enterprise' }),
+      ).toHaveFocus()
+    })
+  })
+
+  it('keeps a related job open when it falls outside the active title query', async () => {
+    const user = userEvent.setup()
+    setDesktop(true)
+    window.history.replaceState(null, '', '/?q=Large%20Enterprise')
+    render(<App />)
+
+    await user.click(
+      screen.getByRole('button', { name: 'Account Executive, Large Enterprise' }),
+    )
+    await user.click(screen.getByRole('button', { name: /Account Executive, Mid-Enterprise/ }))
+
+    expect(
+      screen.getByRole('heading', { name: 'Account Executive, Mid-Enterprise' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: 'Job details' })).toBeInTheDocument()
   })
 })

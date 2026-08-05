@@ -48,10 +48,12 @@ export function useJobSearch() {
   }, [query, companyId, view])
 
   useEffect(() => {
-    if (selectedJobId && !jobs.some((job) => job.id === selectedJobId)) {
-      setSelectedJobId(undefined)
-    }
-  }, [jobs, selectedJobId])
+    setSelectedJobId((currentJobId) =>
+      currentJobId && !jobs.some((job) => job.id === currentJobId)
+        ? undefined
+        : currentJobId,
+    )
+  }, [jobs])
 
   function selectCompany(nextCompanyId: string): void {
     if (document.activeElement instanceof HTMLElement) {
