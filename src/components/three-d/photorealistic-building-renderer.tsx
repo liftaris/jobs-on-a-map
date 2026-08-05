@@ -207,7 +207,11 @@ export default function PhotorealisticBuildingRenderer({
   )
 
   const canvas = error ? (
-    <div className="flex h-full min-h-28 flex-col items-start justify-center gap-2 bg-destructive/10 p-4 text-destructive">
+    <div
+      className={`flex h-full flex-col items-start justify-center gap-2 bg-destructive/10 p-4 text-destructive ${
+        variant === 'compact' ? 'min-h-20' : 'min-h-28'
+      }`}
+    >
       <p role="alert" className="m-0 text-sm font-medium">{error}</p>
       {variant === 'compact' ? (
         <span className="font-mono text-[9px] tracking-[0.08em] uppercase">Activate to retry</span>
@@ -220,8 +224,8 @@ export default function PhotorealisticBuildingRenderer({
   ) : (
     <div
       data-testid="3d-canvas-surface"
-      className={`relative h-full min-h-28 overflow-hidden bg-secondary ${
-        variant === 'compact' ? 'pointer-events-none' : 'pointer-events-auto'
+      className={`relative h-full overflow-hidden bg-secondary ${
+        variant === 'compact' ? 'pointer-events-none min-h-20' : 'pointer-events-auto min-h-28'
       }`}
     >
       <DeckGL
@@ -269,7 +273,7 @@ export default function PhotorealisticBuildingRenderer({
         className="block w-full overflow-hidden rounded-lg bg-card text-left text-card-foreground ring-1 ring-ink/10 outline-none focus-visible:ring-3 focus-visible:ring-primary"
         onClick={error ? retry : onActivate}
       >
-        <div className="h-28">{canvas}</div>
+        <div className="h-20">{canvas}</div>
         <TilesAttribution attribution={attribution} />
       </button>
     )

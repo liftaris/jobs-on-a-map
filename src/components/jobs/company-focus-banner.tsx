@@ -3,6 +3,8 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { useOfficeView } from '@/components/map/office-view-context'
+import { PhotorealisticBuildingPreview } from '@/components/three-d'
 import type { Company } from '@/data/types'
 
 function initials(value: string): string {
@@ -18,23 +20,38 @@ export function CompanyFocusBanner({
   jobCount: number
   onClear: () => void
 }) {
+  const { openStreetView } = useOfficeView()
+
   return (
     <Alert className="border-primary/30 bg-primary/10 p-3 text-foreground">
-      <Avatar className="size-8 rounded-md bg-card ring-1 ring-border">
-        <AvatarImage className="object-contain p-1" src={company.logoPath} alt="" />
-        <AvatarFallback className="rounded-md font-mono text-[9px]">
-          {initials(company.name)}
-        </AvatarFallback>
-      </Avatar>
-      <AlertTitle className="flex flex-wrap items-center gap-2 pr-8">
-        Focused on {company.name}
-        <Badge variant="secondary" className="font-mono">
-          {jobCount} {jobCount === 1 ? 'job' : 'jobs'}
-        </Badge>
-      </AlertTitle>
-      <AlertDescription className="pr-9 text-muted-foreground">
-        {company.office.address}
-      </AlertDescription>
+      <div className="flex min-w-0 items-start gap-3 pr-8">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <Avatar className="size-8 shrink-0 rounded-md bg-card ring-1 ring-border">
+            <AvatarImage className="object-contain p-1" src={company.logoPath} alt="" />
+            <AvatarFallback className="rounded-md font-mono text-[9px]">
+              {initials(company.name)}
+            </AvatarFallback>
+          </Avatar>
+          <div className="min-w-0 flex-1">
+            <AlertTitle className="flex flex-wrap items-center gap-2">
+              Focused on {company.name}
+              <Badge variant="secondary" className="font-mono">
+                {jobCount} {jobCount === 1 ? 'job' : 'jobs'}
+              </Badge>
+            </AlertTitle>
+            <AlertDescription className="mt-1 truncate text-muted-foreground">
+              {company.office.address}
+            </AlertDescription>
+          </div>
+        </div>
+        <div className="hidden w-28 shrink-0 md:block">
+          <PhotorealisticBuildingPreview
+            company={company}
+            variant="compact"
+            onActivate={() => openStreetView(company.id)}
+          />
+        </div>
+      </div>
       <Button
         aria-label={`Show all companies instead of ${company.name}`}
         className="absolute top-2 right-2"
@@ -42,7 +59,7 @@ export function CompanyFocusBanner({
         variant="ghost"
         onClick={onClear}
       >
-        <XIcon aria-hidden="true" />
+        <XIcon data-icon="inline-start" aria-hidden="true" />
       </Button>
     </Alert>
   )

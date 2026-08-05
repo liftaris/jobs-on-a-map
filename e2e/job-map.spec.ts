@@ -88,6 +88,16 @@ test.describe('job map workflow', () => {
     await expect(marker).toBeVisible({ timeout: 20_000 })
     await marker.click()
     await expect(page.getByText('Focused on Klaviyo')).toBeVisible()
+    await page.getByLabel(/Explore 3D view of Klaviyo/).click()
+    await expect(page.getByTestId('test-street-view')).toContainText(
+      'Street View preview for Klaviyo',
+    )
+    await expect(page.getByRole('button', { name: 'Street View' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    await page.getByRole('button', { name: 'Map' }).click()
+    await expect(page.getByTestId('test-map')).toBeVisible()
     await page.screenshot({ path: 'artifacts/joam-desktop.png', fullPage: true })
     await marker.press('Escape')
     await expect(page.getByText('Focused on Klaviyo')).toBeHidden()
@@ -114,6 +124,12 @@ test.describe('job map workflow', () => {
     await expect(
       page.getByRole('heading', { name: 'Other jobs at this location' }),
     ).toBeVisible()
+    await expect(
+      page.getByRole('region', { name: /Interactive 3D view of Klaviyo/ }),
+    ).toBeVisible()
+    await page.getByRole('button', { name: 'Open Street View' }).click()
+    await expect(page.getByTestId('test-street-view')).toBeVisible()
+    await page.getByRole('button', { name: 'Map' }).click()
     const sourceLink = page.getByRole('link', { name: /open original posting/i })
     await expect(sourceLink).toHaveAttribute('href', /^https:\/\//)
     await page.screenshot({ path: 'artifacts/joam-detail.png', fullPage: true })

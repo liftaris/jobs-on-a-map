@@ -11,6 +11,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
+import { useOfficeView } from '@/components/map/office-view-context'
+import { PhotorealisticBuildingPreview } from '@/components/three-d'
 import type { Company, Job } from '@/data/types'
 import { RelatedJobList } from './related-job-list'
 
@@ -40,6 +42,8 @@ export function DesktopJobDetailPanel({
   onBack,
   onSelectRelatedJob,
 }: DesktopJobDetailPanelProps) {
+  const { openStreetView } = useOfficeView()
+
   return (
     <ScrollArea className="h-full min-w-0 bg-card text-card-foreground">
       <article aria-labelledby="desktop-job-detail-title" className="flex min-w-0 flex-col gap-5 p-5 pb-10">
@@ -82,6 +86,12 @@ export function DesktopJobDetailPanel({
             </Badge>
           </div>
         </header>
+
+        <PhotorealisticBuildingPreview
+          company={company}
+          variant="expanded"
+          onActivate={() => openStreetView(company.id)}
+        />
 
         <Separator className="bg-ink/10" />
 

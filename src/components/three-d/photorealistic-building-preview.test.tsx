@@ -274,6 +274,7 @@ describe('PhotorealisticBuildingPreview', () => {
   })
 
   it('uses a deterministic zero-network placeholder in test mode without rendering Deck', () => {
+    const onActivate = vi.fn()
     runtimeConfigState.value = {
       status: 'ready',
       config: {
@@ -290,7 +291,7 @@ describe('PhotorealisticBuildingPreview', () => {
       <PhotorealisticBuildingPreview
         company={company}
         variant="expanded"
-        onActivate={vi.fn()}
+        onActivate={onActivate}
       />,
     )
     revealPreview()
@@ -302,6 +303,8 @@ describe('PhotorealisticBuildingPreview', () => {
     expect(deckMockState.layerProps).toHaveLength(0)
     expect(fetchSpy).not.toHaveBeenCalled()
     expect(document.body.innerHTML).not.toContain('must-not-be-used')
+    fireEvent.click(screen.getByRole('button', { name: 'Open Street View' }))
+    expect(onActivate).toHaveBeenCalledOnce()
   })
 
   it('keeps runtime configuration errors local without loading Deck', () => {

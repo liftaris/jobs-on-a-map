@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { CameraIcon } from 'lucide-react'
 
+import { Button } from '@/components/ui/button'
 import type { Company } from '@/data/types'
 import { googleMapsConfig } from '@/lib/google-maps-config'
 
@@ -42,7 +44,7 @@ function PreviewFallback({
 }: PhotorealisticBuildingPreviewProps) {
   const visual = (
     <>
-      <div data-testid="3d-preview-fallback" className={variant === 'compact' ? 'h-28' : 'h-56'}>
+      <div data-testid="3d-preview-fallback" className={variant === 'compact' ? 'h-20' : 'h-56'}>
         <PreviewGraphic label="3D preview loads when visible" />
       </div>
       <TilesAttribution attribution={GOOGLE_3D_TILES_FALLBACK_ATTRIBUTION} />
@@ -68,6 +70,12 @@ function PreviewFallback({
       className="w-full overflow-hidden rounded-xl bg-card text-card-foreground ring-1 ring-ink/10"
     >
       {visual}
+      <div className="flex justify-end border-t border-ink/10 bg-ink p-1">
+        <Button type="button" size="xs" variant="secondary" onClick={onActivate}>
+          <CameraIcon data-icon="inline-start" aria-hidden="true" />
+          Open Street View
+        </Button>
+      </div>
     </section>
   )
 }
@@ -78,7 +86,7 @@ function TestModePlaceholder({
   onActivate,
 }: PhotorealisticBuildingPreviewProps) {
   const visual = (
-    <div data-testid="3d-preview-test-placeholder" className={variant === 'compact' ? 'h-28' : 'h-56'}>
+    <div data-testid="3d-preview-test-placeholder" className={variant === 'compact' ? 'h-20' : 'h-56'}>
       <PreviewGraphic label="Deterministic 3D test preview" />
     </div>
   )
@@ -103,6 +111,12 @@ function TestModePlaceholder({
       className="w-full overflow-hidden rounded-xl bg-card text-card-foreground ring-1 ring-ink/10"
     >
       {visual}
+      <div className="flex justify-end border-t border-ink/10 bg-ink p-1">
+        <Button type="button" size="xs" variant="secondary" onClick={onActivate}>
+          <CameraIcon data-icon="inline-start" aria-hidden="true" />
+          Open Street View
+        </Button>
+      </div>
     </section>
   )
 }
@@ -119,7 +133,11 @@ function ConfigurationError({
         variant === 'compact' ? 'rounded-lg' : 'rounded-xl'
       }`}
     >
-      <div className="flex min-h-28 flex-col justify-center gap-1 bg-destructive/10 p-3 text-left text-destructive">
+      <div
+        className={`flex flex-col justify-center gap-1 bg-destructive/10 p-3 text-left text-destructive ${
+          variant === 'compact' ? 'min-h-20' : 'min-h-28'
+        }`}
+      >
         <span role="alert" className="text-sm font-medium">{error.message}</span>
         <span className="font-mono text-[9px] tracking-[0.08em] uppercase">
           Check the Google Maps runtime configuration
