@@ -13,6 +13,7 @@ dist-ssr
 *.local
 coverage
 playwright-report
+playwright-report-live
 test-results
 .superpowers/
 

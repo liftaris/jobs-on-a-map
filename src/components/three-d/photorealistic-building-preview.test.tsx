@@ -193,6 +193,7 @@ describe('PhotorealisticBuildingPreview', () => {
     await user.click(previewButton)
     expect(onActivate).toHaveBeenCalledOnce()
     expect(screen.getByTestId('3d-canvas-surface')).toHaveClass('pointer-events-none')
+    expect(screen.getByTestId('3d-canvas-surface')).toHaveClass('min-h-20')
     expect(latestDeckProps().controller).toBe(false)
     expect(latestDeckProps().useDevicePixels).toBe(1.5)
 
@@ -232,6 +233,7 @@ describe('PhotorealisticBuildingPreview', () => {
     const region = await screen.findByRole('region', {
       name: 'Interactive 3D view of Acme Labs at 123 Broadway, New York, NY',
     })
+    expect(region.querySelector('.aspect-video')).not.toBeNull()
     expect(screen.getByTestId('3d-canvas-surface')).toHaveClass('pointer-events-auto')
     expect(latestDeckProps().controller).toMatchObject({
       dragMode: 'rotate',
@@ -297,6 +299,7 @@ describe('PhotorealisticBuildingPreview', () => {
     revealPreview()
 
     expect(screen.getByTestId('3d-preview-test-placeholder')).toBeVisible()
+    expect(screen.getByTestId('3d-preview-test-placeholder')).toHaveClass('aspect-video')
     expect(screen.queryByTestId('deckgl-renderer')).not.toBeInTheDocument()
     expect(deckMockState.moduleLoads).toBe(moduleLoadsBeforeRender)
     expect(deckMockState.deckProps).toHaveLength(0)
