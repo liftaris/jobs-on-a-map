@@ -38,6 +38,26 @@ describe('CompanyMarker', () => {
     expect(screen.getByText('12')).toBeVisible()
   })
 
+  it('keeps compact visuals inside a 44px button target with button-owned focus styles', () => {
+    const { container } = render(
+      <CompanyMarker
+        company={company}
+        jobCount={12}
+        onSelect={vi.fn()}
+        onHighlight={vi.fn()}
+      />,
+    )
+
+    const button = screen.getByRole('button')
+    const logo = container.querySelector('[data-marker-logo]')
+    const count = container.querySelector('[data-marker-count]')
+
+    expect(button).toHaveClass('min-h-11', 'min-w-11', 'focus-visible:ring-3')
+    expect(logo).toHaveClass('size-7')
+    expect(count).toHaveClass('bg-primary', 'text-primary-foreground')
+    expect(count).not.toHaveClass('bg-black', 'text-white')
+  })
+
   it('selects through click and native keyboard activation', async () => {
     const user = userEvent.setup()
     const onSelect = vi.fn()

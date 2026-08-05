@@ -52,11 +52,11 @@ export function CompanyMarker({
       data-company-marker-id={company.id}
       data-active={active ? 'true' : 'false'}
       className={cn(
-        'group relative flex h-11 min-w-11 items-center gap-1 rounded-xl border border-border/80 bg-card p-px pr-1 text-card-foreground shadow-lg shadow-background/30 outline-none',
-        'transition-[box-shadow,transform,width] duration-150 ease-out motion-reduce:transition-none',
-        'hover:-translate-y-0.5 hover:border-ring focus-visible:-translate-y-0.5 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50',
+        'group relative flex min-h-11 min-w-11 items-center justify-center rounded-xl text-card-foreground outline-none',
+        'transition-[box-shadow,transform] duration-150 ease-out motion-reduce:transition-none',
+        'hover:-translate-y-0.5 focus-visible:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-ring/50',
         'active:translate-y-0',
-        active && 'border-ring ring-2 ring-ring/40',
+        active && 'ring-2 ring-ring/40',
       )}
       onClick={() => onSelect(company.id)}
       onFocus={() => onHighlight(company.id)}
@@ -69,7 +69,8 @@ export function CompanyMarker({
     >
       <span
         aria-hidden="true"
-        className="grid size-[42px] shrink-0 place-items-center overflow-hidden rounded-[10px] bg-muted font-mono text-xs font-bold tracking-wide text-muted-foreground"
+        data-marker-logo
+        className="grid size-7 shrink-0 place-items-center overflow-hidden rounded-l-lg border border-border/80 bg-muted font-mono text-xs font-bold tracking-wide text-muted-foreground shadow-lg shadow-background/30"
       >
         {logoFailed ? (
           companyMonogram(company.name)
@@ -77,7 +78,7 @@ export function CompanyMarker({
           <img
             src={company.logoPath}
             alt=""
-            className="size-full bg-card object-contain p-1.5"
+            className="size-full bg-card object-contain"
             draggable={false}
             onError={() => setLogoFailed(true)}
           />
@@ -87,7 +88,7 @@ export function CompanyMarker({
       {selected ? (
         <span
           aria-hidden="true"
-          className="max-w-40 truncate px-2.5 pr-3 text-left text-xs font-semibold whitespace-nowrap"
+          className="flex h-7 max-w-40 items-center truncate border-y border-border/80 bg-card px-2.5 text-left text-xs font-semibold whitespace-nowrap"
         >
           {company.name}
         </span>
@@ -95,7 +96,8 @@ export function CompanyMarker({
 
       <span
         aria-hidden="true"
-        className="pointer-events-none grid h-7 min-w-7 shrink-0 place-items-center rounded-lg bg-primary px-1.5 font-mono text-[10px] leading-none font-bold tabular-nums text-primary-foreground"
+        data-marker-count
+        className="pointer-events-none grid h-7 min-w-7 shrink-0 place-items-center rounded-r-lg bg-primary px-1 font-mono text-xs leading-none font-bold tabular-nums text-primary-foreground shadow-lg shadow-background/30"
       >
         {jobCount}
       </span>

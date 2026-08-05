@@ -1,30 +1,38 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { AdvancedMarker, Map, useMap } from '@vis.gl/react-google-maps'
 import {
-  Map,
-  Marker,
-  NavigationControl,
-  type ErrorEvent as MapErrorEvent,
-  type MapRef,
-} from 'react-map-gl/maplibre'
-import 'maplibre-gl/dist/maplibre-gl.css'
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from 'react'
 
 import type { CompanyWithJobs } from '@/data/types'
-import { layoutMarkers, type MarkerLayout } from '@/lib/marker-layout'
+import { layoutMarkers, type MarkerLayout, type ViewportSize } from '@/lib/marker-layout'
 import { cn } from '@/lib/utils'
 
 import { CompanyMarker } from './company-marker'
+import {
+  createGoogleProjectionOverlay,
+  type GoogleProjectionOverlay,
+  type LatLngLiteral,
+  type PixelPoint,
+} from './google-projection-overlay'
 import { MapError } from './map-error'
 import { MapLegend } from './map-legend'
+import { useMapRuntime } from './map-runtime-context'
 
-const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/dark'
-const MANHATTAN_BOUNDS: [number, number, number, number] = [-74.035, 40.68, -73.9, 40.89]
-const INITIAL_VIEW = {
-  longitude: -73.987,
-  latitude: 40.747,
-  zoom: 12.6,
-  bearing: 0,
-  pitch: 0,
+const MANHATTAN_BOUNDS = {
+  west: -74.035,
+  south: 40.68,
+  east: -73.9,
+  north: 40.89,
 }
+const INITIAL_CENTER = { lat: 40.747, lng: -73.987 }
+const INITIAL_ZOOM = 12.6
+const TEST_VIEWPORT = { width: 800, height: 600 }
 
 type JobMapProps = {
   groups: CompanyWithJobs[]
@@ -37,24 +45,137 @@ type JobMapProps = {
 }
 
 type LayoutById = Record<string, MarkerLayout>
+type ProjectPosition = (position: LatLngLiteral) => PixelPoint | undefined
 
-export function JobMap({
+type MarkerSurfaceProps = JobMapProps & {
+  rootRef: RefObject<HTMLElement | null>
+}
+
+function markerPosition(group: CompanyWithJobs): LatLngLiteral {
+  return {
+    lat: group.company.office.latitude,
+    lng: group.company.office.longitude,
+  }
+}
+
+function projectTestPosition(position: LatLngLiteral, viewport: ViewportSize): PixelPoint {
+  return {
+    x:
+      ((position.lng - MANHATTAN_BOUNDS.west) /
+        (MANHATTAN_BOUNDS.east - MANHATTAN_BOUNDS.west)) *
+      viewport.width,
+    y:
+      ((MANHATTAN_BOUNDS.north - position.lat) /
+        (MANHATTAN_BOUNDS.north - MANHATTAN_BOUNDS.south)) *
+      viewport.height,
+  }
+}
+
+function useMarkerLayouts({
+  enabled,
   groups,
-  selectedCompanyId,
-  highlightedCompanyId,
-  onSelectCompany,
-  onClearCompany,
+  onError,
   onHighlightCompany,
-  className,
-}: JobMapProps) {
-  const rootRef = useRef<HTMLElement>(null)
-  const mapRef = useRef<MapRef>(null)
-  const layoutFrameRef = useRef<number | undefined>(undefined)
-  const movingRef = useRef(false)
-  const [mapReady, setMapReady] = useState(false)
-  const [mapError, setMapError] = useState<string>()
+  project,
+  rootRef,
+  selectedCompanyId,
+  settledRevision,
+  viewport,
+}: {
+  enabled: boolean
+  groups: CompanyWithJobs[]
+  onError?: (error: Error) => void
+  onHighlightCompany: (companyId?: string) => void
+  project: ProjectPosition
+  rootRef: RefObject<HTMLElement | null>
+  selectedCompanyId?: string
+  settledRevision: number
+  viewport: ViewportSize
+}): LayoutById {
   const [markerLayouts, setMarkerLayouts] = useState<LayoutById>({})
 
+  useEffect(() => {
+    if (!enabled || viewport.width <= 0 || viewport.height <= 0) {
+      setMarkerLayouts({})
+      return
+    }
+
+    const visiblePoints = groups.flatMap((group) => {
+      const point = project(markerPosition(group))
+      const visible =
+        point &&
+        point.x >= 0 &&
+        point.y >= 0 &&
+        point.x <= viewport.width &&
+        point.y <= viewport.height
+      return visible ? [{ id: group.company.id, x: point.x, y: point.y }] : []
+    })
+
+    try {
+      const nextLayouts = layoutMarkers(visiblePoints, viewport, {
+        selectedId: selectedCompanyId,
+        collisionRadius: 92,
+        viewportPadding: 50,
+      })
+      const nextVisibleIds = new Set(nextLayouts.map(({ id }) => id))
+      const activeElement = document.activeElement
+      const focusedMarkerId =
+        activeElement instanceof HTMLElement ? activeElement.dataset.companyMarkerId : undefined
+
+      setMarkerLayouts(
+        Object.fromEntries(nextLayouts.map((layout) => [layout.id, layout])) as LayoutById,
+      )
+
+      if (focusedMarkerId && !nextVisibleIds.has(focusedMarkerId)) {
+        const nextFocusId = nextLayouts
+          .map(({ id }) => id)
+          .toSorted((left, right) => left.localeCompare(right))[0]
+
+        window.requestAnimationFrame(() => {
+          if (!nextFocusId) {
+            rootRef.current?.focus()
+            return
+          }
+
+          const nextButton = Array.from(
+            rootRef.current?.querySelectorAll<HTMLButtonElement>('[data-company-marker-id]') ?? [],
+          ).find((button) => button.dataset.companyMarkerId === nextFocusId)
+          nextButton?.focus()
+          onHighlightCompany(nextFocusId)
+        })
+      }
+    } catch (error) {
+      setMarkerLayouts({})
+      onError?.(error instanceof Error ? error : new Error('Company markers could not be placed.'))
+    }
+  }, [
+    enabled,
+    groups,
+    onError,
+    onHighlightCompany,
+    project,
+    rootRef,
+    selectedCompanyId,
+    settledRevision,
+    viewport,
+  ])
+
+  return markerLayouts
+}
+
+function useMarkerKeyboard({
+  groups,
+  markerLayouts,
+  onClearCompany,
+  onHighlightCompany,
+  rootRef,
+}: {
+  groups: CompanyWithJobs[]
+  markerLayouts: LayoutById
+  onClearCompany: () => void
+  onHighlightCompany: (companyId?: string) => void
+  rootRef: RefObject<HTMLElement | null>
+}) {
   const keyboardOrder = useMemo(
     () =>
       groups
@@ -64,104 +185,7 @@ export function JobMap({
     [groups, markerLayouts],
   )
 
-  const computeMarkerLayout = useCallback(() => {
-    const map = mapRef.current
-    if (!map) return
-
-    const container = map.getContainer()
-    const viewport = {
-      width: container.clientWidth,
-      height: container.clientHeight,
-    }
-    if (viewport.width <= 0 || viewport.height <= 0) return
-
-    const visiblePoints = groups.flatMap(({ company }) => {
-      const point = map.project([company.office.longitude, company.office.latitude])
-      const visible = point.x >= 0 && point.y >= 0 && point.x <= viewport.width && point.y <= viewport.height
-      return visible ? [{ id: company.id, x: point.x, y: point.y }] : []
-    })
-
-    const nextLayouts = layoutMarkers(visiblePoints, viewport, {
-      selectedId: selectedCompanyId,
-      collisionRadius: 92,
-      viewportPadding: 50,
-    })
-    const nextVisibleIds = new Set(nextLayouts.map(({ id }) => id))
-    const activeElement = document.activeElement
-    const focusedMarkerId =
-      activeElement instanceof HTMLElement ? activeElement.dataset.companyMarkerId : undefined
-
-    setMarkerLayouts(
-      Object.fromEntries(nextLayouts.map((layout) => [layout.id, layout])) as LayoutById,
-    )
-    if (focusedMarkerId && !nextVisibleIds.has(focusedMarkerId)) {
-      const nextFocusId = nextLayouts
-        .map(({ id }) => id)
-        .toSorted((left, right) => left.localeCompare(right))[0]
-      window.requestAnimationFrame(() => {
-        if (!nextFocusId) {
-          rootRef.current?.focus()
-          return
-        }
-        const nextButton = rootRef.current?.querySelector<HTMLButtonElement>(
-          `[data-company-marker-id="${nextFocusId}"]`,
-        )
-        nextButton?.focus()
-        onHighlightCompany(nextFocusId)
-      })
-    }
-  }, [groups, onHighlightCompany, selectedCompanyId])
-
-  const cancelScheduledLayout = useCallback(() => {
-    if (layoutFrameRef.current === undefined) return
-    window.cancelAnimationFrame(layoutFrameRef.current)
-    layoutFrameRef.current = undefined
-  }, [])
-
-  const scheduleMarkerLayout = useCallback(() => {
-    cancelScheduledLayout()
-    layoutFrameRef.current = window.requestAnimationFrame(() => {
-      layoutFrameRef.current = undefined
-      if (!movingRef.current) computeMarkerLayout()
-    })
-  }, [cancelScheduledLayout, computeMarkerLayout])
-
-  useEffect(() => cancelScheduledLayout, [cancelScheduledLayout])
-
-  useEffect(() => {
-    if (mapReady && !movingRef.current) scheduleMarkerLayout()
-  }, [mapReady, scheduleMarkerLayout])
-
-  useEffect(() => {
-    if (!mapReady || !selectedCompanyId) return
-
-    const selectedGroup = groups.find(({ company }) => company.id === selectedCompanyId)
-    if (!selectedGroup) return
-
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    mapRef.current?.easeTo({
-      center: [selectedGroup.company.office.longitude, selectedGroup.company.office.latitude],
-      duration: reduceMotion ? 0 : 420,
-    })
-  }, [groups, mapReady, selectedCompanyId])
-
-  const handleMapLoad = useCallback(() => {
-    movingRef.current = false
-    setMapError(undefined)
-    setMapReady(true)
-    scheduleMarkerLayout()
-  }, [scheduleMarkerLayout])
-
-  const handleMapError = useCallback(
-    (event: MapErrorEvent) => {
-      if (mapReady) return
-      setMapReady(false)
-      setMapError(event.error.message)
-    },
-    [mapReady],
-  )
-
-  const handleMarkerKeyDown = useCallback(
+  return useCallback(
     (event: KeyboardEvent<HTMLButtonElement>, companyId: string) => {
       const direction =
         event.key === 'ArrowRight' || event.key === 'ArrowDown'
@@ -188,93 +212,273 @@ export function JobMap({
 
       onHighlightCompany(nextId)
       window.requestAnimationFrame(() => {
-        const buttons = rootRef.current?.querySelectorAll<HTMLButtonElement>(
-          '[data-company-marker-id]',
-        )
-        Array.from(buttons ?? []).find((button) => button.dataset.companyMarkerId === nextId)?.focus()
+        const nextButton = Array.from(
+          rootRef.current?.querySelectorAll<HTMLButtonElement>('[data-company-marker-id]') ?? [],
+        ).find((button) => button.dataset.companyMarkerId === nextId)
+        nextButton?.focus()
       })
     },
-    [keyboardOrder, onClearCompany, onHighlightCompany],
+    [keyboardOrder, onClearCompany, onHighlightCompany, rootRef],
   )
+}
+
+function MarkerControl({
+  group,
+  highlightedCompanyId,
+  layout,
+  onHighlightCompany,
+  onKeyDown,
+  onSelectCompany,
+  selectedCompanyId,
+}: {
+  group: CompanyWithJobs
+  highlightedCompanyId?: string
+  layout: MarkerLayout
+  onHighlightCompany: (companyId?: string) => void
+  onKeyDown: (event: KeyboardEvent<HTMLButtonElement>, companyId: string) => void
+  onSelectCompany: (companyId: string) => void
+  selectedCompanyId?: string
+}) {
+  const { company, jobs } = group
+  const selected = company.id === selectedCompanyId
+  const highlighted = company.id === highlightedCompanyId
 
   return (
-    <section
-      ref={rootRef}
-      aria-label="Job locations map"
-      tabIndex={-1}
-      className={cn(
-        'relative isolate h-full min-h-96 w-full overflow-hidden rounded-xl border border-border bg-muted',
-        className,
-      )}
+    <div
+      data-marker-offset={company.id}
+      data-constellation-size={layout.groupSize}
+      className="transition-transform duration-150 ease-out motion-reduce:transition-none"
+      style={{
+        transform: `translate3d(${layout.offsetX}px, ${layout.offsetY}px, 0)`,
+        zIndex: selected || highlighted ? 1 : undefined,
+      }}
     >
+      <CompanyMarker
+        company={company}
+        jobCount={jobs.length}
+        selected={selected}
+        highlighted={highlighted}
+        onSelect={onSelectCompany}
+        onHighlight={onHighlightCompany}
+        onKeyDown={(event) => onKeyDown(event, company.id)}
+      />
+    </div>
+  )
+}
+
+function TestJobMap({ rootRef, ...props }: MarkerSurfaceProps) {
+  const mapSurfaceRef = useRef<HTMLDivElement>(null)
+  const [viewport, setViewport] = useState<ViewportSize>(TEST_VIEWPORT)
+
+  useEffect(() => {
+    const surface = mapSurfaceRef.current
+    if (!surface) return
+
+    const measure = () => {
+      const rect = surface.getBoundingClientRect()
+      const width = rect.width || surface.clientWidth
+      const height = rect.height || surface.clientHeight
+      if (width > 0 && height > 0) {
+        setViewport((current) =>
+          current.width === width && current.height === height ? current : { width, height },
+        )
+      }
+    }
+
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(surface)
+    return () => observer.disconnect()
+  }, [])
+
+  const project = useCallback(
+    (position: LatLngLiteral) => projectTestPosition(position, viewport),
+    [viewport],
+  )
+  const markerLayouts = useMarkerLayouts({
+    enabled: true,
+    groups: props.groups,
+    onHighlightCompany: props.onHighlightCompany,
+    project,
+    rootRef,
+    selectedCompanyId: props.selectedCompanyId,
+    settledRevision: 0,
+    viewport,
+  })
+  const handleMarkerKeyDown = useMarkerKeyboard({
+    groups: props.groups,
+    markerLayouts,
+    onClearCompany: props.onClearCompany,
+    onHighlightCompany: props.onHighlightCompany,
+    rootRef,
+  })
+
+  return (
+    <div
+      ref={mapSurfaceRef}
+      data-testid="test-map"
+      className="absolute inset-0 overflow-hidden bg-muted"
+    >
+      {props.groups.map((group) => {
+        const layout = markerLayouts[group.company.id]
+        if (!layout) return null
+        const anchor = project(markerPosition(group))
+
+        return (
+          <div
+            key={group.company.id}
+            data-test-marker-anchor={group.company.id}
+            className="absolute"
+            style={{ left: anchor.x, top: anchor.y, transform: 'translate(-50%, -50%)' }}
+          >
+            <MarkerControl
+              group={group}
+              highlightedCompanyId={props.highlightedCompanyId}
+              layout={layout}
+              onHighlightCompany={props.onHighlightCompany}
+              onKeyDown={handleMarkerKeyDown}
+              onSelectCompany={props.onSelectCompany}
+              selectedCompanyId={props.selectedCompanyId}
+            />
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function GoogleMarkerLayer({
+  onMapError,
+  rootRef,
+  settledRevision,
+  ...props
+}: MarkerSurfaceProps & {
+  onMapError: (error: Error) => void
+  settledRevision: number
+}) {
+  const map = useMap()
+  const [overlay, setOverlay] = useState<GoogleProjectionOverlay>()
+
+  useEffect(() => {
+    if (!map) return
+
+    try {
+      const nextOverlay = createGoogleProjectionOverlay(map)
+      setOverlay(nextOverlay)
+      return () => nextOverlay.detach()
+    } catch (error) {
+      onMapError(error instanceof Error ? error : new Error('Google map projection failed.'))
+    }
+  }, [map, onMapError])
+
+  useEffect(() => {
+    if (!map || !props.selectedCompanyId) return
+    const selectedGroup = props.groups.find(
+      ({ company }) => company.id === props.selectedCompanyId,
+    )
+    if (!selectedGroup) return
+
+    const center = markerPosition(selectedGroup)
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      map.moveCamera({ center })
+    } else {
+      map.panTo(center)
+    }
+  }, [map, props.groups, props.selectedCompanyId])
+
+  const [viewport, setViewport] = useState<ViewportSize>({ width: 0, height: 0 })
+  useEffect(() => {
+    if (!map) return
+    const nextViewport = {
+      width: map.getDiv().clientWidth,
+      height: map.getDiv().clientHeight,
+    }
+    setViewport((current) =>
+      current.width === nextViewport.width && current.height === nextViewport.height
+        ? current
+        : nextViewport,
+    )
+  }, [map, settledRevision])
+  const project = useCallback(
+    (position: LatLngLiteral) => overlay?.project(position),
+    [overlay],
+  )
+  const markerLayouts = useMarkerLayouts({
+    enabled: settledRevision > 0 && Boolean(overlay),
+    groups: props.groups,
+    onError: onMapError,
+    onHighlightCompany: props.onHighlightCompany,
+    project,
+    rootRef,
+    selectedCompanyId: props.selectedCompanyId,
+    settledRevision,
+    viewport,
+  })
+  const handleMarkerKeyDown = useMarkerKeyboard({
+    groups: props.groups,
+    markerLayouts,
+    onClearCompany: props.onClearCompany,
+    onHighlightCompany: props.onHighlightCompany,
+    rootRef,
+  })
+
+  return props.groups.map((group) => {
+    const layout = markerLayouts[group.company.id]
+    if (!layout) return null
+    const selected = group.company.id === props.selectedCompanyId
+    const highlighted = group.company.id === props.highlightedCompanyId
+
+    return (
+      <AdvancedMarker
+        key={group.company.id}
+        position={markerPosition(group)}
+        anchorLeft="-50%"
+        anchorTop="-50%"
+        zIndex={selected ? 40 : highlighted ? 30 : layout.groupSize > 1 ? 20 : 10}
+      >
+        <MarkerControl
+          group={group}
+          highlightedCompanyId={props.highlightedCompanyId}
+          layout={layout}
+          onHighlightCompany={props.onHighlightCompany}
+          onKeyDown={handleMarkerKeyDown}
+          onSelectCompany={props.onSelectCompany}
+          selectedCompanyId={props.selectedCompanyId}
+        />
+      </AdvancedMarker>
+    )
+  })
+}
+
+function GoogleJobMap({ mapId, rootRef, ...props }: MarkerSurfaceProps & { mapId?: string }) {
+  const [settledRevision, setSettledRevision] = useState(0)
+  const [mapError, setMapError] = useState<Error>()
+  const handleMapError = useCallback((error: Error) => setMapError(error), [])
+
+  return (
+    <>
       <Map
-        ref={mapRef}
-        mapStyle={MAP_STYLE_URL}
-        initialViewState={INITIAL_VIEW}
-        maxBounds={MANHATTAN_BOUNDS}
+        mapId={mapId}
+        defaultCenter={INITIAL_CENTER}
+        defaultZoom={INITIAL_ZOOM}
         minZoom={10.5}
         maxZoom={18}
-        attributionControl={{ compact: true }}
-        style={{ width: '100%', height: '100%' }}
-        onLoad={handleMapLoad}
-        onError={handleMapError}
-        onMoveStart={() => {
-          movingRef.current = true
-          cancelScheduledLayout()
-        }}
-        onMoveEnd={() => {
-          movingRef.current = false
-          scheduleMarkerLayout()
-        }}
-        onIdle={() => {
-          if (!movingRef.current) scheduleMarkerLayout()
-        }}
-        onResize={() => {
-          if (!movingRef.current) scheduleMarkerLayout()
-        }}
+        restriction={{ latLngBounds: MANHATTAN_BOUNDS, strictBounds: false }}
+        clickableIcons={false}
+        mapTypeControl={false}
+        fullscreenControl={false}
+        streetViewControl={false}
+        onIdle={() => setSettledRevision((revision) => revision + 1)}
       >
-        <NavigationControl position="top-right" showCompass={false} />
-
-        {groups.map(({ company, jobs }) => {
-          const layout = markerLayouts[company.id]
-          if (!layout) return null
-          const selected = company.id === selectedCompanyId
-          const highlighted = company.id === highlightedCompanyId
-          const active = selected || highlighted
-
-          return (
-            <Marker
-              key={company.id}
-              longitude={company.office.longitude}
-              latitude={company.office.latitude}
-              anchor="center"
-              style={{ zIndex: selected ? 40 : highlighted ? 30 : layout.groupSize > 1 ? 20 : 10 }}
-            >
-              <div
-                data-marker-offset={company.id}
-                data-constellation-size={layout.groupSize}
-                className="transition-transform duration-150 ease-out motion-reduce:transition-none"
-                style={{
-                  transform: `translate3d(${layout.offsetX}px, ${layout.offsetY}px, 0)`,
-                  zIndex: active ? 1 : undefined,
-                }}
-              >
-                <CompanyMarker
-                  company={company}
-                  jobCount={jobs.length}
-                  selected={selected}
-                  highlighted={highlighted}
-                  onSelect={onSelectCompany}
-                  onHighlight={onHighlightCompany}
-                  onKeyDown={(event) => handleMarkerKeyDown(event, company.id)}
-                />
-              </div>
-            </Marker>
-          )
-        })}
+        <GoogleMarkerLayer
+          {...props}
+          rootRef={rootRef}
+          settledRevision={settledRevision}
+          onMapError={handleMapError}
+        />
       </Map>
 
-      {!mapReady && !mapError ? (
+      {settledRevision === 0 && !mapError ? (
         <div
           role="status"
           className="pointer-events-none absolute inset-0 z-30 grid place-items-center bg-background/70 backdrop-blur-sm"
@@ -284,9 +488,34 @@ export function JobMap({
           </div>
         </div>
       ) : null}
+      {mapError ? <MapError message={mapError.message} /> : null}
+    </>
+  )
+}
+
+export function JobMap(props: JobMapProps) {
+  const runtime = useMapRuntime()
+  const rootRef = useRef<HTMLElement>(null)
+
+  return (
+    <section
+      ref={rootRef}
+      aria-label="Job locations map"
+      tabIndex={-1}
+      className={cn(
+        'relative isolate h-full min-h-96 w-full overflow-hidden rounded-xl border border-border bg-muted',
+        props.className,
+      )}
+    >
+      {runtime.status === 'error' ? (
+        <MapError message={runtime.error.message} />
+      ) : runtime.testMode ? (
+        <TestJobMap {...props} rootRef={rootRef} />
+      ) : (
+        <GoogleJobMap {...props} rootRef={rootRef} mapId={runtime.mapId} />
+      )}
 
       <MapLegend />
-      {mapError ? <MapError message={mapError} /> : null}
     </section>
   )
 }

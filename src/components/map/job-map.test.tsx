@@ -1,65 +1,78 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ComponentProps, ReactNode } from 'react'
-import { forwardRef, useEffect, useImperativeHandle } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Company, CompanyWithJobs, Job } from '@/data/types'
+import type { MapRuntimeContextValue } from './map-runtime-context'
 
-const mapMockState = vi.hoisted(() => ({
-  shouldError: false,
+const googleMockState = vi.hoisted(() => {
+  const panTo = vi.fn()
+  const moveCamera = vi.fn()
+  return {
+    runtime: { status: 'ready', testMode: true } as MapRuntimeContextValue,
+    mapProps: undefined as
+      | {
+          children?: ReactNode
+          mapId?: string
+          onIdle?: () => void
+        }
+      | undefined,
+    mapRenderCount: 0,
+    hideEasternMarkers: false,
+    panTo,
+    moveCamera,
+    map: {
+      getDiv: () => ({ clientWidth: 800, clientHeight: 600 }),
+      panTo,
+      moveCamera,
+    },
+    detachOverlay: vi.fn(),
+  }
+})
+
+vi.mock('./map-runtime-context', () => ({
+  useMapRuntime: () => googleMockState.runtime,
 }))
 
-vi.mock('react-map-gl/maplibre', () => {
-  const mapApi = {
-    project: ([longitude, latitude]: [number, number]) => ({
-      x: (longitude + 74.1) * 4_000,
-      y: (40.9 - latitude) * 2_500,
+vi.mock('./google-projection-overlay', () => ({
+  createGoogleProjectionOverlay: vi.fn(() => ({
+    project: ({ lat, lng }: { lat: number; lng: number }) => ({
+      x: googleMockState.hideEasternMarkers && lng > -73.985 ? 1_200 : (lng + 74.1) * 4_000,
+      y: (40.9 - lat) * 2_500,
     }),
-    getContainer: () => ({ clientWidth: 800, clientHeight: 600 }),
-    easeTo: vi.fn(),
-  }
+    detach: googleMockState.detachOverlay,
+  })),
+}))
 
-  const Map = forwardRef(function MockMap(
-    props: {
-      children?: ReactNode
-      mapStyle?: string
-      onLoad?: (event: { target: typeof mapApi }) => void
-      onError?: (event: { error: Error }) => void
-    },
-    ref,
-  ) {
-    useImperativeHandle(ref, () => mapApi)
-    useEffect(() => {
-      if (mapMockState.shouldError) {
-        props.onError?.({ error: new Error('Style request failed') })
-      } else {
-        props.onLoad?.({ target: mapApi })
-      }
-      // The map lifecycle only fires once in this focused mock.
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [])
-
-    return (
-      <div data-testid="map" data-map-style={props.mapStyle}>
-        {props.children}
-      </div>
-    )
-  })
-
-  function Marker({ children, style }: { children?: ReactNode; style?: React.CSSProperties }) {
-    return (
-      <div data-testid="map-marker" style={style}>
-        {children}
-      </div>
-    )
-  }
-
-  function NavigationControl() {
-    return <div data-testid="navigation-control" />
-  }
-
-  return { Map, Marker, NavigationControl }
-})
+vi.mock('@vis.gl/react-google-maps', () => ({
+  Map: (props: {
+    children?: ReactNode
+    mapId?: string
+    onIdle?: () => void
+  }) => {
+    googleMockState.mapProps = props
+    googleMockState.mapRenderCount += 1
+    return <div data-testid="google-map">{props.children}</div>
+  },
+  AdvancedMarker: ({
+    children,
+    position,
+    zIndex,
+  }: {
+    children?: ReactNode
+    position: { lat: number; lng: number }
+    zIndex?: number
+  }) => (
+    <div
+      data-testid="advanced-marker"
+      data-position={`${position.lat},${position.lng}`}
+      style={{ zIndex }}
+    >
+      {children}
+    </div>
+  ),
+  useMap: () => googleMockState.map,
+}))
 
 import { JobMap } from './job-map'
 
@@ -103,28 +116,38 @@ const defaultProps: ComponentProps<typeof JobMap> = {
   onHighlightCompany: vi.fn(),
 }
 
-afterEach(() => {
-  mapMockState.shouldError = false
+async function settleGoogleMap() {
+  await act(async () => {
+    googleMockState.mapProps?.onIdle?.()
+  })
+}
+
+beforeEach(() => {
+  googleMockState.runtime = { status: 'ready', testMode: true }
+  googleMockState.mapProps = undefined
+  googleMockState.mapRenderCount = 0
+  googleMockState.hideEasternMarkers = false
+  googleMockState.panTo.mockClear()
+  googleMockState.moveCamera.mockClear()
+  googleMockState.detachOverlay.mockClear()
 })
 
 describe('JobMap', () => {
-  it('uses the approved map style and renders accessible logo/count markers', async () => {
+  it('renders a deterministic zero-network test map with accessible markers and legend', async () => {
     render(<JobMap {...defaultProps} />)
 
-    expect(screen.getByTestId('map')).toHaveAttribute(
-      'data-map-style',
-      'https://tiles.openfreemap.org/styles/dark',
-    )
+    expect(screen.getByTestId('test-map')).toBeInTheDocument()
+    expect(screen.queryByTestId('google-map')).not.toBeInTheDocument()
+    expect(googleMockState.mapRenderCount).toBe(0)
     expect(
       await screen.findByRole('button', {
         name: 'Acme Labs, 2 open jobs, 123 Broadway, New York, NY',
       }),
     ).toBeInTheDocument()
-    expect(screen.getByText('2')).toBeVisible()
     expect(screen.getByRole('complementary', { name: 'Map legend' })).toBeInTheDocument()
   })
 
-  it('fans exact co-tenants into distinct deterministic offsets after load', async () => {
+  it('fans exact co-tenants into distinct deterministic test-map offsets', async () => {
     render(
       <JobMap
         {...defaultProps}
@@ -145,35 +168,7 @@ describe('JobMap', () => {
     }
   })
 
-  it('shows a designed recoverable state when the map fails', async () => {
-    mapMockState.shouldError = true
-    render(<JobMap {...defaultProps} />)
-
-    const error = await screen.findByRole('alert')
-    expect(error).toHaveTextContent('Map unavailable')
-    expect(error).toHaveTextContent('The job results are still available')
-  })
-
-  it('clears company focus when Escape is pressed on a marker', async () => {
-    const onClearCompany = vi.fn()
-    const onHighlightCompany = vi.fn()
-    render(
-      <JobMap
-        {...defaultProps}
-        selectedCompanyId="acme"
-        onClearCompany={onClearCompany}
-        onHighlightCompany={onHighlightCompany}
-      />,
-    )
-
-    const marker = await screen.findByRole('button', { name: /Acme Labs, 2 open jobs/ })
-    fireEvent.keyDown(marker, { key: 'Escape' })
-
-    expect(onHighlightCompany).toHaveBeenCalledWith(undefined)
-    expect(onClearCompany).toHaveBeenCalledOnce()
-  })
-
-  it('renders and arrow-navigates only markers inside the settled viewport', async () => {
+  it('renders and arrow-navigates only test markers inside the settled viewport', async () => {
     const onHighlightCompany = vi.fn()
     render(
       <JobMap
@@ -196,5 +191,108 @@ describe('JobMap', () => {
 
     await waitFor(() => expect(beta).toHaveFocus())
     expect(onHighlightCompany).toHaveBeenLastCalledWith('beta')
+  })
+
+  it('uses Google Map, mapId, AdvancedMarker, and settled projection in production', async () => {
+    googleMockState.runtime = {
+      status: 'ready',
+      testMode: false,
+      mapId: 'jobs-map-id',
+    }
+    render(<JobMap {...defaultProps} />)
+
+    expect(screen.getByTestId('google-map')).toBeInTheDocument()
+    expect(googleMockState.mapProps?.mapId).toBe('jobs-map-id')
+    expect(screen.queryByRole('button', { name: /Acme Labs/ })).toBeNull()
+
+    await settleGoogleMap()
+
+    expect(await screen.findByRole('button', { name: /Acme Labs, 2 open jobs/ })).toBeVisible()
+    expect(screen.getByTestId('advanced-marker')).toHaveAttribute('data-position', '40.747,-73.987')
+  })
+
+  it('moves marker focus deterministically when a settled camera hides it', async () => {
+    googleMockState.runtime = { status: 'ready', testMode: false, mapId: 'jobs-map-id' }
+    const onHighlightCompany = vi.fn()
+    render(
+      <JobMap
+        {...defaultProps}
+        groups={[
+          makeGroup('acme', 'Acme Labs'),
+          makeGroup('beta', 'Beta Systems', [-73.98, 40.747]),
+        ]}
+        onHighlightCompany={onHighlightCompany}
+      />,
+    )
+    await settleGoogleMap()
+
+    const beta = await screen.findByRole('button', { name: /Beta Systems/ })
+    beta.focus()
+    googleMockState.hideEasternMarkers = true
+    await settleGoogleMap()
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /Acme Labs/ })).toHaveFocus())
+    expect(screen.queryByRole('button', { name: /Beta Systems/ })).toBeNull()
+    expect(onHighlightCompany).toHaveBeenLastCalledWith('acme')
+  })
+
+  it('pans to a selected company and switches to immediate camera movement for reduced motion', async () => {
+    googleMockState.runtime = { status: 'ready', testMode: false, mapId: 'jobs-map-id' }
+    const matchMedia = vi.spyOn(window, 'matchMedia')
+    const { rerender } = render(<JobMap {...defaultProps} selectedCompanyId="acme" />)
+
+    await waitFor(() => {
+      expect(googleMockState.panTo).toHaveBeenCalledWith({ lat: 40.747, lng: -73.987 })
+    })
+
+    matchMedia.mockReturnValue({ matches: true } as MediaQueryList)
+    rerender(
+      <JobMap
+        {...defaultProps}
+        groups={[makeGroup('beta', 'Beta Systems', [-73.98, 40.75])]}
+        selectedCompanyId="beta"
+      />,
+    )
+
+    await waitFor(() => {
+      expect(googleMockState.moveCamera).toHaveBeenCalledWith({
+        center: { lat: 40.75, lng: -73.98 },
+      })
+    })
+    matchMedia.mockRestore()
+  })
+
+  it('clears company focus when Escape is pressed on a marker', async () => {
+    const onClearCompany = vi.fn()
+    const onHighlightCompany = vi.fn()
+    render(
+      <JobMap
+        {...defaultProps}
+        selectedCompanyId="acme"
+        onClearCompany={onClearCompany}
+        onHighlightCompany={onHighlightCompany}
+      />,
+    )
+
+    const marker = await screen.findByRole('button', { name: /Acme Labs, 2 open jobs/ })
+    fireEvent.keyDown(marker, { key: 'Escape' })
+
+    expect(onHighlightCompany).toHaveBeenCalledWith(undefined)
+    expect(onClearCompany).toHaveBeenCalledOnce()
+  })
+
+  it('uses MapError for runtime failures while preserving the map region', () => {
+    googleMockState.runtime = {
+      status: 'error',
+      testMode: false,
+      error: new Error('VITE_GOOGLE_MAPS_API_KEY is required to load Google Maps.'),
+    }
+
+    render(<JobMap {...defaultProps} />)
+
+    expect(screen.getByRole('region', { name: 'Job locations map' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Map unavailable')
+    expect(screen.getByRole('alert')).toHaveTextContent('The job results are still available')
+    expect(screen.queryByTestId('google-map')).not.toBeInTheDocument()
   })
 })
