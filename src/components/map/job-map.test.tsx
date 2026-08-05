@@ -15,6 +15,7 @@ const googleMockState = vi.hoisted(() => {
     mapProps: undefined as
       | {
           children?: ReactNode
+          colorScheme?: string
           mapId?: string
           onIdle?: () => void
         }
@@ -73,9 +74,10 @@ vi.mock('./street-view-controller', () => ({
 }))
 
 vi.mock('@vis.gl/react-google-maps', () => ({
-  ColorScheme: { DARK: 'DARK' },
+  ColorScheme: { LIGHT: 'LIGHT' },
   Map: (props: {
     children?: ReactNode
+    colorScheme?: string
     mapId?: string
     onIdle?: () => void
   }) => {
@@ -387,6 +389,7 @@ describe('JobMap', () => {
 
     expect(screen.getByTestId('google-map')).toBeInTheDocument()
     expect(googleMockState.mapProps?.mapId).toBe('jobs-map-id')
+    expect(googleMockState.mapProps?.colorScheme).toBe('LIGHT')
     expect(screen.queryByRole('button', { name: /Acme Labs/ })).toBeNull()
 
     await settleGoogleMap()

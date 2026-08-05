@@ -550,7 +550,7 @@ function GoogleJobMap({
     <>
       <Map
         mapId={mapId}
-        colorScheme={ColorScheme.DARK}
+        colorScheme={ColorScheme.LIGHT}
         defaultCenter={INITIAL_CENTER}
         defaultZoom={INITIAL_ZOOM}
         minZoom={10.5}

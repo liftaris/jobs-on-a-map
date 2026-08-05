@@ -7,7 +7,7 @@ import type { GoogleMapsConfigResult } from '@/lib/google-maps-config'
 const apiProviderSpy = vi.hoisted(() => vi.fn())
 
 vi.mock('@vis.gl/react-google-maps', () => ({
-  ColorScheme: { DARK: 'DARK' },
+  ColorScheme: { LIGHT: 'LIGHT' },
   APIProvider: (props: {
     apiKey: string
     children?: ReactNode
