@@ -11,9 +11,6 @@ export default defineConfig({
       '@': path.resolve(import.meta.dirname, './src'),
     },
   },
-  optimizeDeps: {
-    exclude: ['maplibre-gl'],
-  },
   build: {
     chunkSizeWarningLimit: 1_000,
   },

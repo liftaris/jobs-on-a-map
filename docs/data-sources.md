@@ -35,6 +35,8 @@ The primary NYC office addresses were hand-curated from public company and build
 
 These are map anchors for the PoC, not claims that a specific employee or team reports to that building. A production dataset needs an address-review workflow, per-record provenance, and recurring revalidation.
 
+Google Maps, Street View, and Photorealistic 3D Tiles are loaded at runtime only. Their imagery is not copied into the static job snapshot, persisted as thumbnails, or treated as evidence that a posting is assigned to the displayed office. The curated coordinates remain the only application-owned office anchor.
+
 ## Freshness contract
 
 The interface always shows the snapshot date. It does not call a stale posting “open” after capture, infer a hybrid schedule, or fabricate salary and department metadata. Canonical source links are the authority for current availability and full details.

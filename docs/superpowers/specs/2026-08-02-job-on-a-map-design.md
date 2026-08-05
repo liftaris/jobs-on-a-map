@@ -37,13 +37,13 @@ The initial snapshot will contain at least 20 companies, at least 100 current op
 
 Use React with Vite and TypeScript. The map renderer owns pan/zoom performance, while the application framework mainly coordinates search, selection, and responsive UI. React has the stronger mapping-wrapper, component, testing, and accessibility ecosystem for this PoC. Solid's fine-grained reactivity is attractive, but it does not remove the dominant WebGL map work and would require more custom integration surface.
 
-### MapLibre with OpenFreeMap over Google Maps for the core PoC
+### Google Maps with selected-office Street View and 3D previews
 
-Use MapLibre GL JS with OpenFreeMap's hosted vector style. MapLibre is a TypeScript/WebGL map renderer.[7] OpenFreeMap offers a keyless public instance with no map-view limit, permits commercial use, and supplies MapLibre-ready styles.[8]
+Use Google Maps JavaScript as the sole production map renderer. Google Advanced Markers host the existing logo/count controls while the application's projection-independent packing algorithm preserves individual company identity instead of hiding dense results behind numbered clusters.[5][6]
 
-Google Maps remains the likely follow-up for commute routing: its Routes API supports transit matrices, and the current Essentials free cap is suitable for careful small-scale testing. However, Dynamic Maps requires a billing-enabled Google project, and current pricing starts after 10,000 free monthly Dynamic Maps loads.[4] Google adds no material advantage to this phase because office coordinates are curated and commute routing is deferred.
+The persistent right pane reuses its one Google map instance for selected-office Street View. A compact focused-company preview and a wider desktop detail preview lazy-load Google's raw Photorealistic 3D Tiles through deck.gl; the API key is sent only in the documented request header, provider attribution remains visible, and only one 3D renderer mounts at a time.[7]
 
-Do not use the public OpenStreetMap raster tile server as application infrastructure. Its policy explicitly describes best-effort availability and possible blocking, and directs applications that cannot meet those constraints to an alternative provider.[13]
+The production runtime requires a billing-enabled, referrer-restricted browser key plus a Google Map ID. Standard unit and browser suites use a deterministic zero-network adapter. Commute routing remains deferred; no distance, travel-time, or transit claim is inferred from the map.
 
 ### Static data over Supabase
 
@@ -114,7 +114,9 @@ Markers are true buttons mirrored by list results. Arrow keys move among visible
 - `data/jobs.ts`: immutable typed snapshot.
 - `data/repository.ts`: query adapter for keyword filtering, company grouping, and result counts.
 - `lib/marker-layout.ts`: pure projection-independent collision grouping and constellation offsets.
-- `components/map/job-map.tsx`: MapLibre lifecycle, camera, and markers.
+- `components/map/job-map.tsx`: Google map lifecycle, camera, packed markers, and Map/Street View mode surface.
+- `components/map/street-view-controller.tsx`: one managed selected-office panorama.
+- `components/three-d/`: lazy Photorealistic 3D Tiles previews, attribution, and camera controls.
 - `components/map/company-marker.tsx`: visual and accessible marker button.
 - `components/search/search-bar.tsx`: controlled keyword query and clear action.
 - `components/jobs/job-list.tsx`: virtualizable result rail and empty state.
@@ -125,7 +127,9 @@ Markers are true buttons mirrored by list results. Arrow keys move among visible
 - `components/layout/mobile-workspace.tsx`: map/list switching and bottom sheets.
 - `store/use-job-search.ts`: URL-backed query and selection state.
 
-Shadcn primitives provide Button, Input, Badge, Card, ScrollArea, Sheet, Drawer, Tabs, Tooltip, and Skeleton behavior. Product-specific map and job components compose those primitives rather than restyling ad hoc controls.
+Shadcn primitives provide Button, Input, Badge, Card, ScrollArea, Sheet, Drawer, and Tooltip behavior. Product-specific map and job components compose those primitives rather than restyling ad hoc controls.
+
+The product uses shadcn's default Slate token palette in light mode. Product-specific `paper` and `ink` aliases bridge older component classes to the Slate semantic tokens; they do not define a second theme.
 
 ## Data model
 
@@ -196,7 +200,7 @@ type Job = {
 - A dense Midtown view remains usable without requiring zoom to identify companies.
 - Desktop and mobile each provide complete search, map, list, selection, related-company-listing, and outbound-application flows.
 - On desktop, opening a card replaces the one-column list rail with an expanded detail sidebar while preserving the map.
-- The app can run from a fresh checkout with documented commands and no map API key.
+- The app can run from a fresh checkout with documented Google credentials; standard automated tests run without credentials or Google requests.
 
 ## Sources
 
@@ -206,7 +210,5 @@ type Job = {
 [4] https://developers.google.com/maps/billing-and-pricing/pricing
 [5] https://developers.google.com/maps/documentation/javascript/advanced-markers/collision-behavior
 [6] https://developers.google.com/maps/documentation/javascript/advanced-markers/accessible-markers
-[7] https://maplibre.org/maplibre-gl-js/docs
-[8] https://openfreemap.org
-[13] https://operations.osmfoundation.org/policies/tiles
+[7] https://developers.google.com/maps/documentation/tile/3d-tiles
 [14] https://github.com/jawj/OverlappingMarkerSpiderfier

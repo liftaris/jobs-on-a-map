@@ -52,7 +52,7 @@ Required Google APIs:
 - Maps JavaScript API
 - Map Tiles API
 
-The browser key must be restricted by HTTP referrer and restricted to those APIs. Cloud quotas and budget alerts should cap accidental Map Tiles traffic. The Google Map ID supplies the cloud-styled dark vector map; it is not used by the raw 3D tile renderer.
+The browser key must be restricted by HTTP referrer and restricted to those APIs. Cloud quotas and budget alerts should cap accidental Map Tiles traffic. The Google Map ID supplies the light vector map; it is not used by the raw 3D tile renderer.
 
 No key values may be logged, committed, copied into screenshots, or included in test artifacts.
 
@@ -196,12 +196,12 @@ The `view=map|list` mobile URL state remains separate from the desktop `map|stre
 
 ## Visual direction
 
-Extend the established JOAM system rather than importing Google-demo styling:
+Use shadcn's default Slate theme in light mode rather than importing Google-demo styling:
 
-- Navy/teal application shell and warm paper detail rail remain.
-- The Google cloud map style should stay low-saturation and dark enough for cyan marker/count accents.
+- The application shell, result rail, and detail surfaces use Slate semantic tokens.
+- The Google map explicitly requests its light color scheme.
 - Compact 3D preview is a cropped architectural aperture, not another generic card.
-- Expanded preview receives the same paper/ink framing and radius scale as the detail sidebar.
+- Expanded preview receives the same Slate framing and radius scale as the detail sidebar.
 - Google controls and attribution remain legible; avoid custom chrome that imitates or obscures them.
 - No salary, experience, or description UI is added merely because it appears in the lo-fi drawing.
 

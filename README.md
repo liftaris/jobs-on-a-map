@@ -12,9 +12,11 @@ A responsive map-first browser for technology jobs at physical NYC offices. The 
 - Synchronized map, list, company focus, and job details.
 - One-column desktop cards with an expanded in-place detail sidebar.
 - Other company listings attached to the same NYC office anchor.
+- Google Maps with selected-office Street View.
+- Lazy Photorealistic 3D Tiles previews for the focused company and expanded desktop job detail.
 - Complete desktop and mobile flows.
 - Canonical source links and visible snapshot freshness.
-- No login, backend, database, or map API key.
+- No login, backend, or database.
 
 The static snapshot was captured on **2026-08-02**. See [`docs/data-sources.md`](docs/data-sources.md) for provenance and freshness limits.
 
@@ -22,8 +24,9 @@ The static snapshot was captured on **2026-08-02**. See [`docs/data-sources.md`]
 
 - Vite + React 19 + TypeScript
 - Tailwind CSS 4
-- shadcn/ui primitives
-- MapLibre GL JS + OpenFreeMap vector tiles
+- shadcn/ui primitives with the default Slate theme in light mode
+- Google Maps JavaScript API + Street View
+- deck.gl + Google Photorealistic 3D Tiles
 - Vitest + Testing Library
 - Playwright + axe-core
 
@@ -31,10 +34,18 @@ The static snapshot was captured on **2026-08-02**. See [`docs/data-sources.md`]
 
 ```bash
 bun install
+cp .env.example .env.local
 bun run dev
 ```
 
-Open the URL printed by Vite. No environment variables are required.
+Fill these browser-restricted values in `.env.local` before starting the production map runtime:
+
+```dotenv
+VITE_GOOGLE_MAPS_API_KEY=...
+VITE_GOOGLE_MAPS_ID=...
+```
+
+The Google Cloud project must have billing, Maps JavaScript API, and Map Tiles API enabled. Restrict the key by HTTP referrer and to those two APIs. Standard Vitest and Playwright runs use the explicit zero-network map adapter and do not require credentials or issue Google requests.
 
 ## Quality commands
 
@@ -44,6 +55,12 @@ bun run typecheck
 bun run test:run
 bun run test:e2e
 bun run build
+```
+
+With restricted Google credentials configured, run the explicit billable live smoke test separately:
+
+```bash
+bun run test:google-live
 ```
 
 Playwright's Chromium runtime is required once per machine:
@@ -58,7 +75,8 @@ bunx playwright install chromium
 - `src/data/repository.ts`: pure keyword search and company grouping.
 - `src/lib/marker-layout.ts`: deterministic screen-space collision layout.
 - `src/hooks/use-job-search.ts`: URL-backed product state.
-- `src/components/map/`: MapLibre lifecycle and accessible company markers.
+- `src/components/map/`: Google map, selected-office Street View, test adapter, and accessible company markers.
+- `src/components/three-d/`: lazy raw Photorealistic 3D Tiles previews, camera controls, attribution, and local error handling.
 - `src/components/jobs/`: result cards, company groups, empty state, and details.
 - `src/components/layout/`: separate desktop and mobile compositions, including the persistent desktop map/detail split.
 - `src/components/ui/`: shadcn-owned primitive source.

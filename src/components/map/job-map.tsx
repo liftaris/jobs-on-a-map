@@ -1,4 +1,4 @@
-import { AdvancedMarker, Map, useMap } from '@vis.gl/react-google-maps'
+import { AdvancedMarker, ColorScheme, Map, useMap } from '@vis.gl/react-google-maps'
 import {
   useCallback,
   useEffect,
@@ -550,7 +550,7 @@ function GoogleJobMap({
     <>
       <Map
         mapId={mapId}
-        colorScheme="LIGHT"
+        colorScheme={ColorScheme.DARK}
         defaultCenter={INITIAL_CENTER}
         defaultZoom={INITIAL_ZOOM}
         minZoom={10.5}

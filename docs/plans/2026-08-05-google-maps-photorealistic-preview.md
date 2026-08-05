@@ -676,7 +676,7 @@ Confirm only one 3D preview renderer is present and no repeated tile/panorama co
 
 Review fresh screenshots for:
 
-- Google dark map fitting JOAM tokens
+- Google light map fitting the default shadcn Slate tokens
 - compact 3D aperture beside focused company identity
 - expanded 16:9 3D preview under detail header
 - visible Google attribution
