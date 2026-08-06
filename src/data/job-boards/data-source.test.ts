@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { BoardConfig, Company, CompanyRegistryEntry, Job } from '../types'
 import type { BoardCache, BoardSnapshot } from './types'
 import {
+  BOARD_REQUEST_TIMEOUT_MS,
   createBrowserJobDataSource,
   type JobDataState,
 } from './data-source'
@@ -198,91 +199,110 @@ describe('browser job data source', () => {
   })
 
   it('isolates stale and missing failures, and emits total error when every missing board fails', async () => {
-    const registry = [
-      createRegistryEntry('stale', { provider: 'greenhouse', boardToken: 'stale-board' }),
-      createRegistryEntry('current', { provider: 'ashby', boardName: 'current-board' }),
-      createRegistryEntry('missing', { provider: 'lever', site: 'missing-board' }),
-    ] as const
-    const staleSnapshot = createSnapshot(registry[0], '2026-08-06T05:00:00.000Z', [
-      { suffix: 'cached', title: 'Cached Engineer' },
-    ])
-    const currentSnapshot = createSnapshot(registry[1], '2026-08-06T12:00:00.000Z', [
-      { suffix: 'live', title: 'Live Designer' },
-    ])
-    const staleError = new Error('stale refresh failed')
-    staleError.name = 'AbortError'
-    const missingError = new Error('missing fetch failed')
-    const fetchBoard = vi.fn<FetchBoard>((_config, company) => {
-      if (company.id === 'stale') return Promise.reject(staleError)
-      if (company.id === 'current') return Promise.resolve(currentSnapshot)
-      return Promise.reject(missingError)
-    })
-    const states: JobDataState[] = []
-    const source = createBrowserJobDataSource({
-      registry,
-      cache: createMemoryCache([staleSnapshot]),
-      fetchBoard,
-      now: () => new Date('2026-08-06T12:00:00.000Z'),
-    })
+    vi.useFakeTimers()
+    try {
+      const registry = [
+        createRegistryEntry('stale', { provider: 'greenhouse', boardToken: 'stale-board' }),
+        createRegistryEntry('current', { provider: 'greenhouse', boardToken: 'current-board' }),
+        createRegistryEntry('missing', { provider: 'lever', site: 'missing-board' }),
+      ] as const
+      const staleSnapshot = createSnapshot(registry[0], '2026-08-06T05:00:00.000Z', [
+        { suffix: 'cached', title: 'Cached Engineer' },
+      ])
+      const currentSnapshot = createSnapshot(registry[1], '2026-08-06T12:00:00.000Z', [
+        { suffix: 'live', title: 'Live Designer' },
+      ])
+      const staleFetchStarted = deferred<void>()
+      const missingError = new Error('missing fetch failed')
+      missingError.name = 'AbortError'
+      const fetchBoard = vi.fn<FetchBoard>((_config, company) => {
+        if (company.id === 'stale') {
+          staleFetchStarted.resolve(undefined)
+          return new Promise<BoardSnapshot>(() => undefined)
+        }
+        if (company.id === 'current') return Promise.resolve(currentSnapshot)
+        return Promise.reject(missingError)
+      })
+      const states: JobDataState[] = []
+      const source = createBrowserJobDataSource({
+        registry,
+        cache: createMemoryCache([staleSnapshot]),
+        fetchBoard,
+        now: () => new Date('2026-08-06T12:00:00.000Z'),
+      })
 
-    await source.load(new AbortController().signal, (state) => states.push(state))
+      const load = source.load(new AbortController().signal, (state) => states.push(state))
+      await staleFetchStarted.promise
+      await vi.advanceTimersByTimeAsync(BOARD_REQUEST_TIMEOUT_MS)
+      await load
 
-    expect(states).toHaveLength(1)
-    const ready = readyState(states[0])
-    expect(ready.dataset.companies.map((company) => company.id)).toEqual(['stale', 'current'])
-    expect(ready.dataset.jobs.map((job) => job.id)).toEqual([
-      'greenhouse:stale-board:cached',
-      'ashby:current-board:live',
-    ])
-    expect(ready.staleBoardIds).toEqual(['greenhouse:stale-board'])
-    expect(ready.errors).toEqual([
-      {
-        companyId: 'stale',
-        provider: 'greenhouse',
-        boardId: 'stale-board',
-        phase: 'fetch',
-        error: staleError,
-      },
-      {
-        companyId: 'missing',
-        provider: 'lever',
-        boardId: 'missing-board',
-        phase: 'fetch',
-        error: missingError,
-      },
-    ])
-
-    const allMissingError = new Error('only missing board failed')
-    const allMissingStates: JobDataState[] = []
-    const allMissingSource = createBrowserJobDataSource({
-      registry: [
-        createRegistryEntry('only-missing', {
+      expect(states).toHaveLength(1)
+      const ready = readyState(states[0])
+      expect(ready.dataset.companies.map((company) => company.id)).toEqual(['stale', 'current'])
+      expect(ready.dataset.jobs.map((job) => job.id)).toEqual([
+        'greenhouse:stale-board:cached',
+        'greenhouse:current-board:live',
+      ])
+      expect(ready.staleBoardIds).toEqual(['greenhouse:stale-board'])
+      expect(
+        ready.errors.map(({ error, ...boardFailure }) => ({
+          ...boardFailure,
+          error: { name: error.name, message: error.message },
+        })),
+      ).toEqual([
+        {
+          companyId: 'stale',
           provider: 'greenhouse',
-          boardToken: 'only-missing-board',
-        }),
-      ],
-      cache: createMemoryCache(),
-      fetchBoard: vi.fn<FetchBoard>(() => Promise.reject(allMissingError)),
-      now: () => new Date('2026-08-06T12:00:00.000Z'),
-    })
-
-    await allMissingSource.load(new AbortController().signal, (state) =>
-      allMissingStates.push(state),
-    )
-
-    expect(allMissingStates).toEqual([
-      {
-        status: 'error',
-        errors: [
-          {
-            companyId: 'only-missing',
-            provider: 'greenhouse',
-            boardId: 'only-missing-board',
-            phase: 'fetch',
-            error: allMissingError,
+          boardId: 'stale-board',
+          phase: 'fetch',
+          error: {
+            name: 'Error',
+            message: `Job-board request timed out after ${BOARD_REQUEST_TIMEOUT_MS} ms`,
           },
+        },
+        {
+          companyId: 'missing',
+          provider: 'lever',
+          boardId: 'missing-board',
+          phase: 'fetch',
+          error: { name: 'AbortError', message: missingError.message },
+        },
+      ])
+
+      const allMissingError = new Error('only missing board failed')
+      const allMissingStates: JobDataState[] = []
+      const allMissingSource = createBrowserJobDataSource({
+        registry: [
+          createRegistryEntry('only-missing', {
+            provider: 'greenhouse',
+            boardToken: 'only-missing-board',
+          }),
         ],
-      },
-    ])
+        cache: createMemoryCache(),
+        fetchBoard: vi.fn<FetchBoard>(() => Promise.reject(allMissingError)),
+        now: () => new Date('2026-08-06T12:00:00.000Z'),
+      })
+
+      await allMissingSource.load(new AbortController().signal, (state) =>
+        allMissingStates.push(state),
+      )
+
+      expect(allMissingStates).toEqual([
+        {
+          status: 'error',
+          errors: [
+            {
+              companyId: 'only-missing',
+              provider: 'greenhouse',
+              boardId: 'only-missing-board',
+              phase: 'fetch',
+              error: allMissingError,
+            },
+          ],
+        },
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

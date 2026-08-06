@@ -229,7 +229,7 @@ type Dataset = {
 - Component tests for search, clear, empty state, marker/list selection synchronization, keyboard actions, and mobile view switching.
 - Browser tests at desktop and mobile widths for first render, search, marker focus, list navigation, sheets, and external links.
 - Accessibility checks for names, roles, focus order, contrast, touch size, and reduced motion.
-- Standard Vitest and Playwright suites use explicit deterministic test sources and make no map or job-board network requests. The opt-in billable Google-live smoke test uses live map and job-board data.
+- Standard Vitest and Playwright suites use explicit deterministic test sources and make no map or job-board network requests. The opt-in billable Google-live smoke test uses production Google Maps and Aerial View adapters with deterministic fixture jobs and makes no job-board provider requests.
 - Production build, lint, typecheck, unit tests, and browser smoke tests must all pass before delivery.
 
 ## Acceptance criteria
@@ -244,7 +244,7 @@ type Dataset = {
 - Desktop and mobile each provide complete search, map, list, selection, related-company-listing, and outbound-application flows.
 - On desktop, opening a card replaces the one-column list rail with an expanded detail sidebar while preserving the map.
 - The app requires no job-data key, backend, or database. The production map runtime uses documented Google credentials.
-- Standard automated tests run without credentials, Google requests, or job-board provider requests. The Google-live smoke test remains explicit, opt-in, and billable.
+- Standard automated tests run without credentials, Google requests, or job-board provider requests. The Google-live smoke test remains explicit, opt-in, and billable because it uses production Google Maps and Aerial View adapters; its jobs remain deterministic fixtures.
 - A same-origin Cloudflare Worker or Pages Function and shared cache remain deferred and unimplemented.
 
 ## Sources

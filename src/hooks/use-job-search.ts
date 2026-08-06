@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createJobRepository } from '@/data/repository'
 import type { Dataset, Job } from '@/data/types'
 import { parseUrlState, serializeUrlState, type MobileView } from '@/lib/url-state'
@@ -18,7 +18,35 @@ export function useJobSearch(dataset: Dataset) {
   const companyFocusReturnRef = useRef<HTMLElement | null>(null)
   const jobFocusReturnRef = useRef<HTMLElement | null>(null)
   const jobFocusReturnIdRef = useRef<string | null>(null)
+  const jobFocusFrameRef = useRef<number | undefined>(undefined)
   const previousFilterRef = useRef({ query, companyId })
+
+  const restoreSelectedJobFocus = useCallback((previousSelectedJobId: string | undefined) => {
+    const focusTarget = jobFocusReturnRef.current
+    if (jobFocusFrameRef.current !== undefined) {
+      window.cancelAnimationFrame(jobFocusFrameRef.current)
+    }
+
+    jobFocusFrameRef.current = window.requestAnimationFrame(() => {
+      jobFocusFrameRef.current = undefined
+      if (focusTarget?.isConnected) {
+        focusTarget.focus()
+        return
+      }
+
+      const triggers = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-job-trigger-id]'),
+      )
+      const previousTrigger = triggers.find(
+        (trigger) => trigger.dataset.jobTriggerId === previousSelectedJobId,
+      )
+      const searchInput = document.querySelector<HTMLElement>(
+        '[aria-label="Search job titles or companies"]',
+      )
+      const nextFocusTarget = previousTrigger ?? triggers[0] ?? searchInput
+      nextFocusTarget?.focus()
+    })
+  }, [])
 
   const jobs = useMemo(
     () => repository.search({ query, companyId }),
@@ -69,13 +97,23 @@ export function useJobSearch(dataset: Dataset) {
       previousFilter.query !== query || previousFilter.companyId !== companyId
     previousFilterRef.current = { query, companyId }
 
-    setSelectedJobId((currentJobId) => {
-      if (!currentJobId) return currentJobId
-      if (!dataset.jobs.some((job) => job.id === currentJobId)) return undefined
-      if (filterChanged && !jobs.some((job) => job.id === currentJobId)) return undefined
-      return currentJobId
-    })
-  }, [companyId, dataset.jobs, jobs, query])
+    if (!selectedJobId) return
+    const removedFromDataset = !dataset.jobs.some((job) => job.id === selectedJobId)
+    const removedByFilter = filterChanged && !jobs.some((job) => job.id === selectedJobId)
+    if (!removedFromDataset && !removedByFilter) return
+
+    setSelectedJobId(undefined)
+    restoreSelectedJobFocus(selectedJobId)
+  }, [companyId, dataset.jobs, jobs, query, restoreSelectedJobFocus, selectedJobId])
+
+  useEffect(
+    () => () => {
+      if (jobFocusFrameRef.current !== undefined) {
+        window.cancelAnimationFrame(jobFocusFrameRef.current)
+      }
+    },
+    [],
+  )
 
   function selectCompany(nextCompanyId: string): void {
     if (document.activeElement instanceof HTMLElement) {
@@ -109,18 +147,8 @@ export function useJobSearch(dataset: Dataset) {
   }
 
   function clearSelectedJob(): void {
-    const focusTarget = jobFocusReturnRef.current
     setSelectedJobId(undefined)
-    window.requestAnimationFrame(() => {
-      if (focusTarget?.isConnected) {
-        focusTarget.focus()
-        return
-      }
-      const trigger = document.querySelector<HTMLElement>(
-        `[data-job-trigger-id="${jobFocusReturnIdRef.current ?? ''}"]`,
-      )
-      trigger?.focus()
-    })
+    restoreSelectedJobFocus(jobFocusReturnIdRef.current ?? selectedJobId)
   }
 
   return {

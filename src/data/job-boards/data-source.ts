@@ -4,6 +4,7 @@ import type { BoardCache, BoardProvider, BoardSnapshot } from './types'
 import { assertBoardSnapshot } from './validation'
 
 export const SIX_HOURS_MS = 6 * 60 * 60 * 1_000
+export const BOARD_REQUEST_TIMEOUT_MS = 15_000
 
 const LEVER_REQUEST_INTERVAL_MS = 1_000
 
@@ -110,6 +111,10 @@ function createAbortError(): Error {
   return error
 }
 
+function createBoardRequestTimeoutError(): Error {
+  return new Error(`Job-board request timed out after ${BOARD_REQUEST_TIMEOUT_MS} ms`)
+}
+
 function delayWithAbort(milliseconds: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.reject(createAbortError())
 
@@ -211,6 +216,52 @@ export function createBrowserJobDataSource({
 
   const boards = registry.map(toConfiguredBoard)
 
+  const fetchBoardWithDeadline = async (
+    board: ConfiguredBoard,
+    signal: AbortSignal,
+  ): Promise<BoardSnapshot> => {
+    const childController = new AbortController()
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    let handleOuterAbort: () => void = () => undefined
+    type FetchResult =
+      | { status: 'fulfilled'; value: BoardSnapshot }
+      | { status: 'rejected'; error: unknown }
+
+    if (signal.aborted) {
+      childController.abort()
+      throw createAbortError()
+    }
+
+    const operation = Promise.resolve()
+      .then(() => fetchBoard(board.config, board.company, childController.signal))
+      .then<FetchResult, FetchResult>(
+        (value) => ({ status: 'fulfilled', value }),
+        (error: unknown) => ({ status: 'rejected', error }),
+      )
+    const timeoutResult = new Promise<FetchResult>((resolve) => {
+      timeout = setTimeout(() => {
+        resolve({ status: 'rejected', error: createBoardRequestTimeoutError() })
+        childController.abort()
+      }, BOARD_REQUEST_TIMEOUT_MS)
+    })
+    const outerAbortResult = new Promise<FetchResult>((resolve) => {
+      handleOuterAbort = () => {
+        resolve({ status: 'rejected', error: createAbortError() })
+        childController.abort()
+      }
+      signal.addEventListener('abort', handleOuterAbort, { once: true })
+    })
+
+    try {
+      const result = await Promise.race([operation, timeoutResult, outerAbortResult])
+      if (result.status === 'rejected') throw result.error
+      return result.value
+    } finally {
+      if (timeout !== undefined) clearTimeout(timeout)
+      signal.removeEventListener('abort', handleOuterAbort)
+    }
+  }
+
   return {
     async load(signal, emit) {
       if (signal.aborted) return
@@ -290,7 +341,7 @@ export function createBrowserJobDataSource({
       const refresh = async (board: ConfiguredBoard): Promise<void> => {
         let snapshot: BoardSnapshot
         try {
-          const value = await fetchBoard(board.config, board.company, signal)
+          const value = await fetchBoardWithDeadline(board, signal)
           if (signal.aborted) {
             aborted = true
             return

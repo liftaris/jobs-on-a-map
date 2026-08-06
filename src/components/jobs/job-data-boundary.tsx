@@ -29,7 +29,7 @@ export function JobDataNotice({ state }: { state: ReadyJobDataState }) {
       {messages.length > 0 ? (
         <div
           role="alert"
-          className="max-h-20 min-w-0 overflow-y-auto rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-xs text-destructive"
+          className="max-h-20 min-w-0 overflow-y-auto rounded-md border border-destructive/30 bg-card px-2 py-1 text-xs text-destructive"
         >
           <ul className="list-disc space-y-0.5 pl-4">
             {messages.map((message, index) => (

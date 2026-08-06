@@ -15,7 +15,7 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   webServer: {
-    command: '/home/kaio/.bun/bin/bun run dev -- --host 127.0.0.1 --port 4174 --strictPort',
+    command: 'VITE_JOB_DATA_TEST_MODE=1 /home/kaio/.bun/bin/bun run dev -- --host 127.0.0.1 --port 4174 --strictPort',
     url: 'http://127.0.0.1:4174',
     reuseExistingServer: false,
     timeout: 120_000,

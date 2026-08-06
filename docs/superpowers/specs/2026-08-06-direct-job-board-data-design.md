@@ -124,12 +124,15 @@ On application start:
 1. Read configured board entries from Cache Storage.
 2. Validate every cached envelope before use. Delete malformed or wrong-version entries.
 3. If an entry is younger than six hours, use it and make no request.
-4. If an entry is six hours old or older, render it immediately and revalidate that board in the background.
-5. If no entry exists, fetch that board before declaring initial job-data loading complete.
-6. Replace only the successfully refreshed board entry and recompute the aggregate dataset.
-7. Keep deterministic company order from the registry and deterministic title order within each company.
+4. If every configured board has a valid cache entry, render the aggregate immediately; revalidate stale entries in the background.
+5. If any board has no valid cache entry, keep the initial loading state while all stale-revalidation and missing-board fetch queues settle. Cached snapshots still contribute to the aggregate produced afterward.
+6. Emit the aggregate ready or partial state after those initial queues settle, or total error when no board can contribute data.
+7. Replace only the successfully refreshed board entry and recompute the aggregate dataset.
+8. Keep deterministic company order from the registry and deterministic title order within each company.
 
 Requests are serialized per provider host. Lever requests observe at least one second between calls. Abort outstanding requests when the data source is disposed.
+
+The six-hour TTL is evaluated only when a load starts on application mount or retry. An open page does not schedule an in-page timer to revalidate automatically when cached data crosses the TTL.
 
 Cache Storage is preferred over `localStorage` because Ashby board responses can be large, and over IndexedDB because the PoC does not need queries, migrations, or transactions. Storing normalized snapshots avoids persisting Ashby descriptions and reduces cache size.
 
@@ -152,7 +155,8 @@ The aggregate freshness shown by the product is conservative: use the oldest `fe
 
 - **Cold start:** Keep the application shell visible, show an explicit job-data loading state, and render the workspace after all never-cached board requests settle.
 - **Warm fresh start:** Render cached data without network activity.
-- **Warm stale start:** Render cached data immediately, mark it stale while revalidation runs, then update successful boards in place.
+- **Warm stale start with complete cache coverage:** Render cached data immediately, mark stale boards while revalidation runs, then update successful boards in place.
+- **Warm mixed start with any uncached board:** Keep the initial loading state until every initial stale-revalidation and missing-board fetch queue settles, then emit the aggregate ready or partial state.
 - **Board refresh failure with cache:** Keep that board's cached jobs and report the board as stale.
 - **Board failure without cache:** Omit that board's jobs, retain successful boards, and surface a partial-data warning.
 - **All boards unavailable without cache:** Render a dedicated job-data error state with the original actionable errors and a retry action.
@@ -175,7 +179,7 @@ Testing is deliberately narrow and contract-driven.
 1. A parameterized adapter suite uses one minimal inert fixture per provider to prove stable ID, company association, conservative NYC filtering, canonical URL choice, and omission of unsupported metadata.
 2. Focused cache tests prove:
    - a fresh entry returns data without fetching;
-   - a stale entry returns immediately and is replaced only after successful revalidation;
+   - stale entries return immediately when every configured board has cache and are replaced only after successful revalidation;
    - a failed revalidation retains stale data, while an uncached failure produces partial/error state.
 3. Existing repository and component tests receive a small deterministic dataset through the new boundary.
 
@@ -195,8 +199,8 @@ Implementation must update:
 - A fresh local checkout starts JOAM without a job-data API key or checked-in production jobs snapshot.
 - The current 20-company registry loads from documented Greenhouse boards and produces eligible NYC jobs with canonical provider URLs.
 - Greenhouse, Ashby, and Lever adapters share one normalized contract.
-- Fresh board cache entries trigger no provider requests for six hours.
-- Stale cache entries render immediately and revalidate without discarding data on failure.
+- On each application load or retry, board cache entries younger than six hours trigger no provider request; no in-page TTL timer runs afterward.
+- Stale cache entries render immediately only when every configured board has cache; if any board is uncached, the initial aggregate waits for all stale-revalidation and missing-board queues to settle. Failed revalidation does not discard cached data.
 - A never-cached provider failure yields truthful partial or total-error UI rather than fabricated fallback jobs.
 - Cached data contains no full descriptions or unneeded provider payload fields.
 - The UI no longer claims it is showing a static snapshot.

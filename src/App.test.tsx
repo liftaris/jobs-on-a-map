@@ -22,7 +22,7 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve }
 }
 
-function readyState(): JobDataState {
+function readyState(): Extract<JobDataState, { status: 'ready' }> {
   return {
     status: 'ready',
     dataset: testDataset,
@@ -59,6 +59,28 @@ function createDeferredSource() {
       emitState(readyState())
       finished.resolve(undefined)
       return finished.promise
+    },
+  }
+}
+
+function createUpdatingReadySource() {
+  let emitState: ((state: JobDataState) => void) | undefined
+
+  return {
+    source: {
+      load(signal, emit) {
+        emitState = (state) => {
+          if (!signal.aborted) emit(state)
+        }
+        emitState(readyState())
+        return new Promise<void>((resolve) => {
+          signal.addEventListener('abort', () => resolve(), { once: true })
+        })
+      },
+    } satisfies JobDataSource,
+    emitReady(state: Extract<JobDataState, { status: 'ready' }>) {
+      if (!emitState) throw new Error('Updating source has not started')
+      emitState(state)
     },
   }
 }
@@ -146,7 +168,8 @@ describe('App', () => {
     const user = userEvent.setup()
     setDesktop(true)
     window.history.replaceState(null, '', '/?q=Large%20Enterprise')
-    render(<App jobDataSource={createReadySource()} />)
+    const controlled = createUpdatingReadySource()
+    render(<App jobDataSource={controlled.source} />)
 
     await user.click(
       await screen.findByRole('button', { name: 'Account Executive, Large Enterprise' }),
@@ -157,6 +180,25 @@ describe('App', () => {
       screen.getByRole('heading', { name: 'Account Executive, Mid-Enterprise' }),
     ).toBeInTheDocument()
     expect(screen.getByRole('complementary', { name: 'Job details' })).toBeInTheDocument()
+
+    await act(async () => {
+      controlled.emitReady({
+        ...readyState(),
+        dataset: {
+          ...testDataset,
+          jobs: testDataset.jobs.filter(
+            (job) => job.id !== 'klaviyo-account-executive-mid-enterprise',
+          ),
+        },
+      })
+    })
+
+    expect(screen.queryByRole('complementary', { name: 'Job details' })).not.toBeInTheDocument()
+    const remainingTrigger = screen.getByRole('button', {
+      name: 'Account Executive, Large Enterprise',
+    })
+    await waitFor(() => expect(remainingTrigger).toHaveFocus())
+    expect(document.body).not.toHaveFocus()
   })
 
   it('resolves the semantic loading state into the normal application', async () => {

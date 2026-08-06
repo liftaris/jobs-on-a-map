@@ -71,7 +71,7 @@ With restricted Google credentials configured, run the explicit opt-in, billable
 bun run test:google-live
 ```
 
-The Google-live test uses the production map adapter and live job-board data. Playwright's Chromium runtime is required once per machine:
+The Google-live test uses production Google Maps and Aerial View adapters with deterministic fixture jobs, so it remains billable while making no job-board provider requests. Playwright's Chromium runtime is required once per machine:
 
 ```bash
 bunx playwright install chromium
