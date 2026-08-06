@@ -32,8 +32,12 @@ function PreviewGraphic({ label, compact = false }: { label: string; compact?: b
       }`}
     >
       <div className="absolute inset-x-0 bottom-0 h-2/3 bg-[linear-gradient(135deg,transparent_28%,color-mix(in_oklab,var(--primary)_28%,transparent)_28%_34%,transparent_34%_48%,color-mix(in_oklab,var(--primary)_18%,transparent)_48%_55%,transparent_55%)]" />
-      <span className="relative m-3 rounded-md bg-background/90 px-2 py-1 font-mono text-[9px] tracking-[0.08em] text-foreground uppercase ring-1 ring-border">
-        {label}
+      <span
+        className={`relative rounded-md bg-background/90 font-mono text-[9px] tracking-[0.08em] text-foreground uppercase ring-1 ring-border ${
+          compact ? 'm-2 px-1.5 py-1' : 'm-3 px-2 py-1'
+        }`}
+      >
+        {compact ? '3D' : label}
       </span>
     </div>
   )

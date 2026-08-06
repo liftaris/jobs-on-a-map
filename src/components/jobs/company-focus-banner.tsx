@@ -64,9 +64,10 @@ export function CompanyFocusBanner({
         ) : null}
         <Button
           aria-label={`Show all companies instead of ${company.name}`}
-          className="shrink-0"
+          title="Show all companies"
+          className="shrink-0 bg-background/75 shadow-sm backdrop-blur-sm"
           size="icon-sm"
-          variant="ghost"
+          variant="outline"
           onClick={onClear}
         >
           <XIcon data-icon="inline-start" aria-hidden="true" />
