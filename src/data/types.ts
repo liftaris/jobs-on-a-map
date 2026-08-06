@@ -39,6 +39,7 @@ export type Job = {
   title: string
   locationLabel: string
   team?: string
+  department?: string
   workplaceType: WorkplaceType
   salary?: Salary
   source: JobSource

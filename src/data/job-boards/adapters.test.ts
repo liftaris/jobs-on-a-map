@@ -1,0 +1,198 @@
+import { describe, expect, it } from 'vitest'
+import type { Company } from '../types'
+import { parseAshbyBoard } from './ashby'
+import { parseGreenhouseBoard } from './greenhouse'
+import { parseLeverBoard } from './lever'
+
+const company: Company = {
+  id: 'fixture-company',
+  name: 'Fixture Company',
+  domain: 'fixture.test',
+  logoPath: '/logos/fixture-company.png',
+  office: {
+    label: 'NYC office',
+    address: '123 Test Street, New York, NY 10001',
+    latitude: 40.75,
+    longitude: -73.99,
+  },
+}
+
+const fetchedAt = '2026-08-06T15:04:05.000Z'
+
+const greenhouseConfig = { provider: 'greenhouse', boardToken: 'fixture-board' } as const
+const greenhousePayload = {
+  jobs: [
+    {
+      id: 101,
+      title: 'Greenhouse Engineer',
+      absolute_url: 'https://boards.greenhouse.io/fixture/jobs/101?source=contract',
+      location: { name: 'New York, New York, United States' },
+      first_published: '2026-08-01T09:30:00-04:00',
+      content: '<p>Not part of the normalized contract.</p>',
+    },
+    {
+      id: 102,
+      title: 'Remote Greenhouse Engineer',
+      absolute_url: 'https://boards.greenhouse.io/fixture/jobs/102',
+      location: { name: 'Remote - US' },
+    },
+  ],
+}
+
+const ashbyConfig = { provider: 'ashby', boardName: 'fixture-board' } as const
+const ashbyPayload = {
+  jobs: [
+    {
+      id: 'job-1',
+      title: 'Ashby Designer',
+      jobUrl: 'https://jobs.ashbyhq.com/fixture/job-1?source=contract',
+      location: 'Remote - US',
+      secondaryLocations: [
+        { location: 'Manhattan, New York' },
+        { location: 'Toronto, Canada' },
+      ],
+      isListed: true,
+      workplaceType: 'Hybrid',
+      publishedAt: '2026-08-02T14:00:00.000Z',
+      team: 'Product Design',
+      department: 'Product',
+      descriptionHtml: '<p>Not part of the normalized contract.</p>',
+      compensation: { summary: '$1' },
+    },
+    {
+      id: 'job-2',
+      title: 'Remote Ashby Designer',
+      jobUrl: 'https://jobs.ashbyhq.com/fixture/job-2',
+      location: 'Remote - US',
+      secondaryLocations: [],
+      isListed: true,
+      workplaceType: 'Remote',
+    },
+    {
+      id: 'job-3',
+      title: 'Unlisted Ashby Designer',
+      jobUrl: 'https://jobs.ashbyhq.com/fixture/job-3',
+      location: 'NYC',
+      secondaryLocations: [],
+      isListed: false,
+      workplaceType: 'OnSite',
+    },
+  ],
+}
+
+const leverConfig = { provider: 'lever', site: 'fixture-board' } as const
+const leverPayload = [
+  {
+    id: 'job-1',
+    text: 'Lever Analyst',
+    hostedUrl: 'https://jobs.lever.co/fixture/job-1?source=contract',
+    categories: {
+      location: 'Remote - US',
+      allLocations: ['Remote - US', 'New York, NY'],
+      team: 'Analytics',
+      department: 'Operations',
+    },
+    workplaceType: 'on-site',
+    createdAt: 1_786_032_000_000,
+    descriptionPlain: 'Not part of the normalized contract.',
+    salaryRange: { min: 1, max: 2 },
+  },
+  {
+    id: 'job-2',
+    text: 'Remote Lever Analyst',
+    hostedUrl: 'https://jobs.lever.co/fixture/job-2',
+    categories: {
+      location: 'Remote - US',
+      allLocations: ['Remote - US'],
+    },
+    workplaceType: 'remote',
+  },
+]
+
+const cases = [
+  {
+    provider: 'greenhouse',
+    boardId: greenhouseConfig.boardToken,
+    providerJobId: '101',
+    canonicalUrl: 'https://boards.greenhouse.io/fixture/jobs/101?source=contract',
+    locationLabel: 'New York, New York, United States',
+    workplaceType: 'unknown',
+    team: undefined,
+    department: undefined,
+    publishedAt: '2026-08-01T09:30:00-04:00',
+    parse: () => parseGreenhouseBoard(greenhousePayload, greenhouseConfig, company, fetchedAt),
+    parseMalformed: () => parseGreenhouseBoard(null, greenhouseConfig, company, fetchedAt),
+  },
+  {
+    provider: 'ashby',
+    boardId: ashbyConfig.boardName,
+    providerJobId: 'job-1',
+    canonicalUrl: 'https://jobs.ashbyhq.com/fixture/job-1?source=contract',
+    locationLabel: 'Manhattan, New York',
+    workplaceType: 'hybrid',
+    team: 'Product Design',
+    department: 'Product',
+    publishedAt: '2026-08-02T14:00:00.000Z',
+    parse: () => parseAshbyBoard(ashbyPayload, ashbyConfig, company, fetchedAt),
+    parseMalformed: () => parseAshbyBoard(null, ashbyConfig, company, fetchedAt),
+  },
+  {
+    provider: 'lever',
+    boardId: leverConfig.site,
+    providerJobId: 'job-1',
+    canonicalUrl: 'https://jobs.lever.co/fixture/job-1?source=contract',
+    locationLabel: 'New York, NY',
+    workplaceType: 'onsite',
+    team: 'Analytics',
+    department: 'Operations',
+    publishedAt: undefined,
+    parse: () => parseLeverBoard(leverPayload, leverConfig, company, fetchedAt),
+    parseMalformed: () => parseLeverBoard(null, leverConfig, company, fetchedAt),
+  },
+] as const
+
+describe('job-board adapter contract', () => {
+  it.each(cases)('$provider normalizes one eligible job', (contractCase) => {
+    const snapshot = contractCase.parse()
+
+    expect(snapshot).toMatchObject({
+      cacheKey: `${contractCase.provider}:${contractCase.boardId}`,
+      companyId: company.id,
+      provider: contractCase.provider,
+      fetchedAt,
+    })
+    expect(snapshot.jobs).toHaveLength(1)
+
+    const job = snapshot.jobs[0]
+    expect(job).toMatchObject({
+      id: `${contractCase.provider}:${contractCase.boardId}:${contractCase.providerJobId}`,
+      companyId: company.id,
+      source: contractCase.provider,
+      sourceUrl: contractCase.canonicalUrl,
+      locationLabel: contractCase.locationLabel,
+      capturedAt: '2026-08-06',
+      workplaceType: contractCase.workplaceType,
+    })
+
+    for (const key of ['team', 'department'] as const) {
+      const expectedValue = contractCase[key]
+      if (expectedValue === undefined) {
+        expect(job).not.toHaveProperty(key)
+      } else {
+        expect(job).toHaveProperty(key, expectedValue)
+      }
+    }
+
+    if (contractCase.publishedAt === undefined) {
+      expect(job).not.toHaveProperty('publishedAt')
+    } else {
+      expect(job).toHaveProperty('publishedAt', contractCase.publishedAt)
+    }
+
+    expect(job).not.toHaveProperty('salary')
+    expect(job).not.toHaveProperty('description')
+    expect(job).not.toHaveProperty('descriptionHtml')
+    expect(job).not.toHaveProperty('descriptionPlain')
+    expect(contractCase.parseMalformed).toThrow()
+  })
+})

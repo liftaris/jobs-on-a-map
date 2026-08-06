@@ -1,0 +1,104 @@
+import type { Company, Job } from '../types'
+import { findEligibleNycLocation } from './location'
+import type { BoardAdapter, BoardSnapshot, GreenhouseBoardConfig } from './types'
+import {
+  dateOnlyFromIso,
+  expectArray,
+  expectFullIsoTimestamp,
+  expectHttpsUrl,
+  expectNumericId,
+  expectOptionalTimestamp,
+  expectRecord,
+  expectString,
+} from './validation'
+
+const PROVIDER = 'greenhouse'
+
+export function parseGreenhouseBoard(
+  value: unknown,
+  config: GreenhouseBoardConfig,
+  company: Company,
+  fetchedAt: string,
+): BoardSnapshot {
+  const boardToken = expectString(config.boardToken, 'Greenhouse board token')
+  const companyId = expectString(company.id, 'Company id')
+  const normalizedFetchedAt = expectFullIsoTimestamp(fetchedAt, 'Greenhouse fetchedAt')
+  const capturedAt = dateOnlyFromIso(normalizedFetchedAt, 'Greenhouse fetchedAt')
+  const response = expectRecord(value, 'Greenhouse response')
+  const records = expectArray(response.jobs, 'Greenhouse response jobs')
+  const jobs: Job[] = []
+
+  for (const [index, rawRecord] of records.entries()) {
+    const context = `Greenhouse job ${index}`
+    const record = expectRecord(rawRecord, context)
+    const providerJobId = expectNumericId(record.id, `${context} id`)
+    const title = expectString(record.title, `${context} title`)
+    const sourceUrl = expectHttpsUrl(record.absolute_url, `${context} absolute_url`)
+    const location = expectRecord(record.location, `${context} location`)
+    const locationLabel = expectString(location.name, `${context} location.name`)
+    const publishedAt = expectOptionalTimestamp(
+      record.first_published,
+      `${context} first_published`,
+    )
+    const eligibleLocation = findEligibleNycLocation([locationLabel])
+
+    if (eligibleLocation === undefined) continue
+
+    const job: Job = {
+      id: `${PROVIDER}:${boardToken}:${providerJobId}`,
+      companyId,
+      title,
+      locationLabel: eligibleLocation,
+      workplaceType: 'unknown',
+      source: PROVIDER,
+      sourceUrl,
+      capturedAt,
+    }
+    if (publishedAt !== undefined) job.publishedAt = publishedAt
+    jobs.push(job)
+  }
+
+  return {
+    cacheKey: `${PROVIDER}:${boardToken}`,
+    companyId,
+    provider: PROVIDER,
+    fetchedAt: normalizedFetchedAt,
+    jobs,
+  }
+}
+
+export async function fetchGreenhouseBoard(
+  config: GreenhouseBoardConfig,
+  company: Company,
+  signal: AbortSignal,
+): Promise<BoardSnapshot> {
+  const boardToken = expectString(config.boardToken, 'Greenhouse board token')
+  const response = await fetch(
+    `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(boardToken)}/jobs`,
+    { signal },
+  )
+
+  if (!response.ok) {
+    throw new Error(
+      `Greenhouse board fetch failed for ${company.name} (${company.id}): HTTP ${response.status}`,
+    )
+  }
+
+  let value: unknown
+  try {
+    value = await response.json()
+  } catch (cause) {
+    throw new Error(`Greenhouse board returned invalid JSON for ${company.name} (${company.id})`, {
+      cause,
+    })
+  }
+
+  const fetchedAt = new Date().toISOString()
+  return parseGreenhouseBoard(value, config, company, fetchedAt)
+}
+
+export const greenhouseAdapter: BoardAdapter<GreenhouseBoardConfig> = {
+  provider: PROVIDER,
+  parseBoard: parseGreenhouseBoard,
+  fetchBoard: fetchGreenhouseBoard,
+}

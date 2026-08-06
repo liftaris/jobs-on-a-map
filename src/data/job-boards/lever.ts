@@ -1,0 +1,128 @@
+import type { Company, Job, WorkplaceType } from '../types'
+import { findEligibleNycLocation } from './location'
+import type { BoardAdapter, BoardSnapshot, LeverBoardConfig } from './types'
+import {
+  dateOnlyFromIso,
+  expectArray,
+  expectFullIsoTimestamp,
+  expectHttpsUrl,
+  expectOptionalString,
+  expectRecord,
+  expectString,
+  expectStringId,
+} from './validation'
+
+const PROVIDER = 'lever'
+
+function mapWorkplaceType(value: unknown, context: string): WorkplaceType {
+  const workplaceType = expectOptionalString(value, context)
+  switch (workplaceType) {
+    case 'on-site':
+      return 'onsite'
+    case 'remote':
+      return 'remote'
+    case 'hybrid':
+      return 'hybrid'
+    case 'unspecified':
+    default:
+      return 'unknown'
+  }
+}
+
+export function parseLeverBoard(
+  value: unknown,
+  config: LeverBoardConfig,
+  company: Company,
+  fetchedAt: string,
+): BoardSnapshot {
+  const site = expectString(config.site, 'Lever site')
+  const companyId = expectString(company.id, 'Company id')
+  const normalizedFetchedAt = expectFullIsoTimestamp(fetchedAt, 'Lever fetchedAt')
+  const capturedAt = dateOnlyFromIso(normalizedFetchedAt, 'Lever fetchedAt')
+  const records = expectArray(value, 'Lever response')
+  const jobs: Job[] = []
+
+  for (const [index, rawRecord] of records.entries()) {
+    const context = `Lever job ${index}`
+    const record = expectRecord(rawRecord, context)
+    const providerJobId = expectStringId(record.id, `${context} id`)
+    const title = expectString(record.text, `${context} text`)
+    const sourceUrl = expectHttpsUrl(record.hostedUrl, `${context} hostedUrl`)
+    const categories = expectRecord(record.categories, `${context} categories`)
+    const primaryLocation = expectString(categories.location, `${context} categories.location`)
+    const rawAllLocations = expectArray(
+      categories.allLocations,
+      `${context} categories.allLocations`,
+    )
+    const allLocations = rawAllLocations.map((location, locationIndex) =>
+      expectString(location, `${context} categories.allLocations[${locationIndex}]`),
+    )
+    const workplaceType = mapWorkplaceType(record.workplaceType, `${context} workplaceType`)
+    const team = expectOptionalString(categories.team, `${context} categories.team`)
+    const department = expectOptionalString(
+      categories.department,
+      `${context} categories.department`,
+    )
+    const eligibleLocation = findEligibleNycLocation([primaryLocation, ...allLocations])
+
+    if (eligibleLocation === undefined) continue
+
+    const job: Job = {
+      id: `${PROVIDER}:${site}:${providerJobId}`,
+      companyId,
+      title,
+      locationLabel: eligibleLocation,
+      workplaceType,
+      source: PROVIDER,
+      sourceUrl,
+      capturedAt,
+    }
+    if (team !== undefined) job.team = team
+    if (department !== undefined) job.department = department
+    jobs.push(job)
+  }
+
+  return {
+    cacheKey: `${PROVIDER}:${site}`,
+    companyId,
+    provider: PROVIDER,
+    fetchedAt: normalizedFetchedAt,
+    jobs,
+  }
+}
+
+export async function fetchLeverBoard(
+  config: LeverBoardConfig,
+  company: Company,
+  signal: AbortSignal,
+): Promise<BoardSnapshot> {
+  const site = expectString(config.site, 'Lever site')
+  const response = await fetch(
+    `https://api.lever.co/v0/postings/${encodeURIComponent(site)}?mode=json`,
+    { signal },
+  )
+
+  if (!response.ok) {
+    throw new Error(
+      `Lever board fetch failed for ${company.name} (${company.id}): HTTP ${response.status}`,
+    )
+  }
+
+  let value: unknown
+  try {
+    value = await response.json()
+  } catch (cause) {
+    throw new Error(`Lever board returned invalid JSON for ${company.name} (${company.id})`, {
+      cause,
+    })
+  }
+
+  const fetchedAt = new Date().toISOString()
+  return parseLeverBoard(value, config, company, fetchedAt)
+}
+
+export const leverAdapter: BoardAdapter<LeverBoardConfig> = {
+  provider: PROVIDER,
+  parseBoard: parseLeverBoard,
+  fetchBoard: fetchLeverBoard,
+}
