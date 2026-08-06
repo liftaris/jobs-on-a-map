@@ -20,7 +20,7 @@ export function RelatedJobList({ jobs, onSelectJob }: RelatedJobListProps) {
   return (
     <section aria-labelledby="related-jobs-title" className="flex min-w-0 flex-col gap-3">
       <h3 id="related-jobs-title" className="text-sm font-semibold text-foreground">
-        Other jobs at this location
+        Other jobs
       </h3>
       <ul className="divide-y divide-border/70 border-y border-border/70">
         {jobs.map((job) => (

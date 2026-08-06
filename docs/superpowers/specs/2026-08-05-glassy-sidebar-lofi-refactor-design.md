@@ -130,7 +130,7 @@ Order:
 4. job title
 5. office address and publication metadata
 6. canonical posting action
-7. related listings at the office address
+7. related company listings
 
 The Aerial View surface stays directly beneath company identity, matching the lo-fi's expanded architectural preview seam while preserving the surrounding hierarchy. Active video fills the slot without an app-owned caption row.
 

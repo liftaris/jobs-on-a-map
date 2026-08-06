@@ -140,7 +140,7 @@ test.describe('job map workflow', () => {
     await expect(detailFocusTarget).toBeFocused()
     await expect(page.getByLabel('Company office map')).toBeVisible()
     await expect(
-      page.getByRole('heading', { name: 'Other jobs at this location' }),
+      page.getByRole('heading', { name: 'Other jobs' }),
     ).toBeVisible()
     const aerialView = page.locator('[data-aerial-view-root]')
     await expect(aerialView).toHaveCount(1)

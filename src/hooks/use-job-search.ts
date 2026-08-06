@@ -102,7 +102,6 @@ export function useJobSearch() {
   }
 
   return {
-    capturedAt: dataset.capturedAt,
     query,
     setQuery,
     companyId,

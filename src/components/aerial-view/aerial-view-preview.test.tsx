@@ -164,6 +164,9 @@ describe('AerialViewPreview', () => {
     expect(video).toHaveAttribute('autoplay')
     expect(video).toHaveProperty('muted', true)
     expect(video).not.toHaveAttribute('loop')
+    const root = getRoot(container)
+    expect(root.children).toHaveLength(1)
+    expect(root.firstElementChild).toBe(video)
     expect(
       screen.queryByText(
         `Photorealistic aerial view of ${company.office.address} provided by Google Maps.`,

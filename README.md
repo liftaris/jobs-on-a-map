@@ -16,7 +16,7 @@ A responsive map-first browser for technology jobs at physical NYC offices. The 
 - One lazy compact Photorealistic 3D Tiles preview for the focused company.
 - Google Aerial View API flyovers in expanded desktop job details.
 - Complete desktop and mobile flows.
-- Canonical source links and visible snapshot freshness.
+- Canonical source links for current posting details.
 - No login, backend, or database.
 
 The static snapshot was captured on **2026-08-02**. See [`docs/data-sources.md`](docs/data-sources.md) for provenance and freshness limits.

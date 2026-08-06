@@ -74,7 +74,7 @@ describe('App', () => {
     expect(
       screen.getByRole('heading', { name: 'Account Executive, Large Enterprise' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Other jobs at this location' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Other jobs' })).toBeInTheDocument()
     expect(screen.getByTestId('job-map')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /Account Executive, Mid-Enterprise/ }))

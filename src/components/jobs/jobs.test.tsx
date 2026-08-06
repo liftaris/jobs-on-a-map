@@ -231,7 +231,7 @@ describe('job browsing components', () => {
       />,
     )
 
-    expect(screen.getByRole('heading', { name: 'Other jobs at this location' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Other jobs' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: new RegExp(relatedJob.title) })).toBeInTheDocument()
     expect(
       screen.queryByText(`${company.name} roles attached to ${company.office.address}`),
@@ -364,7 +364,7 @@ describe('job browsing components', () => {
       job.sourceUrl,
     )
     expect(
-      within(detail).getByRole('heading', { name: 'Other jobs at this location' }),
+      within(detail).getByRole('heading', { name: 'Other jobs' }),
     ).toBeInTheDocument()
   })
 

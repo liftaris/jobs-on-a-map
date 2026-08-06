@@ -39,4 +39,4 @@ Google Maps, Street View, Photorealistic 3D Tiles, and Aerial View are loaded at
 
 ## Freshness contract
 
-The interface always shows the snapshot date. It does not call a stale posting “open” after capture, infer a hybrid schedule, or fabricate salary and department metadata. Canonical source links are the authority for current availability and full details.
+The interface does not call a posting “open” beyond the capture date, infer a hybrid schedule, or fabricate salary and department metadata. Canonical source links are the authority for current availability and full details.

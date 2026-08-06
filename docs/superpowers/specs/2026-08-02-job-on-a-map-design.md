@@ -65,11 +65,11 @@ A full-height application shell has three horizontal bands:
 2. A search/control bar.
 3. A two-pane workspace: a one-column results/detail rail and a persistent map on the right.
 
-The results rail scrolls independently. The map remains spatially stable. Hovering or focusing a job emphasizes its company marker. Selecting a marker scrolls the first matching job into view and applies a temporary company focus that the user can clear. Selecting a job card replaces the list rail with an expanded detail sidebar rather than covering the map. The sidebar has a back action, company identity, office address, publication date, a canonical posting link, and the selected company's other NYC listings at the same office address.
+The results rail scrolls independently. The map remains spatially stable. Hovering or focusing a job emphasizes its company marker. Selecting a marker scrolls the first matching job into view and applies a temporary company focus that the user can clear. Selecting a job card replaces the list rail with an expanded detail sidebar rather than covering the map. The sidebar has a back action, company identity, office address, publication date, a canonical posting link, and the selected company's other NYC listings.
 
 ### Mobile
 
-The header and search remain fixed. A Map/List segmented control switches between two full-height primary views; neither is a reduced desktop panel. Selecting a map marker opens a compact bottom sheet with company identity, office address, job count, and a “View jobs” action that switches to the filtered list. The selected job opens a detail sheet with office address, publication date, a canonical-source action, and the company's other NYC listings at the same office address.
+The header and search remain fixed. A Map/List segmented control switches between two full-height primary views; neither is a reduced desktop panel. Selecting a map marker opens a compact bottom sheet with company identity, office address, job count, and a “View jobs” action that switches to the filtered list. The selected job opens a detail sheet with office address, publication date, a canonical-source action, and the company's other NYC listings.
 
 ## Visual direction
 
