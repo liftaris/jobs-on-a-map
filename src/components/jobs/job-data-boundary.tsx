@@ -23,7 +23,7 @@ export function JobDataNotice({ state }: { state: ReadyJobDataState }) {
           aria-live="polite"
           className="min-w-0 truncate font-mono text-[9px] text-muted-foreground"
         >
-          Updating cached board data
+          Using cached board data
         </span>
       ) : null}
       {messages.length > 0 ? (

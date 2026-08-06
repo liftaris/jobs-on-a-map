@@ -7,19 +7,24 @@ import {
 import { Button } from '@/components/ui/button'
 import type { Company, Job } from '@/data/types'
 
-function postingAge(publishedAt: string | undefined, capturedAt: string): string {
-  if (!publishedAt) return 'Date unavailable'
+type PostingAge = {
+  label: string
+  dateTime?: string
+}
+
+function postingAge(publishedAt: string | undefined, capturedAt: string): PostingAge {
+  if (!publishedAt) return { label: 'Date unavailable' }
   const published = new Date(publishedAt)
   const captured = new Date(`${capturedAt}T23:59:59Z`)
   if (Number.isNaN(published.getTime()) || Number.isNaN(captured.getTime())) {
-    return 'Date unavailable'
+    return { label: 'Date unavailable' }
   }
 
   const days = Math.max(0, Math.floor((captured.getTime() - published.getTime()) / 86_400_000))
-  if (days === 0) return 'Today'
-  if (days < 7) return `${days}d`
-  if (days < 35) return `${Math.floor(days / 7)}w`
-  return `${Math.floor(days / 30)}mo`
+  if (days === 0) return { label: 'Today', dateTime: publishedAt }
+  if (days < 7) return { label: `${days}d`, dateTime: publishedAt }
+  if (days < 35) return { label: `${Math.floor(days / 7)}w`, dateTime: publishedAt }
+  return { label: `${Math.floor(days / 30)}mo`, dateTime: publishedAt }
 }
 
 export type JobCardProps = {
@@ -30,6 +35,8 @@ export type JobCardProps = {
 }
 
 export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
+  const age = postingAge(job.publishedAt, job.capturedAt)
+
   return (
     <article
       data-job-row={job.id}
@@ -58,13 +65,20 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
             {job.title}
           </button>
         </h3>
-        <time
-          dateTime={job.publishedAt ?? job.capturedAt}
-          className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-muted-foreground"
-        >
-          <Clock3Icon aria-hidden="true" className="size-3.5" />
-          {postingAge(job.publishedAt, job.capturedAt)}
-        </time>
+        {age.dateTime ? (
+          <time
+            dateTime={age.dateTime}
+            className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-muted-foreground"
+          >
+            <Clock3Icon aria-hidden="true" className="size-3.5" />
+            {age.label}
+          </time>
+        ) : (
+          <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-muted-foreground">
+            <Clock3Icon aria-hidden="true" className="size-3.5" />
+            {age.label}
+          </span>
+        )}
       </div>
 
       <dl className="mt-2 grid min-w-0 gap-1 text-xs text-muted-foreground">
