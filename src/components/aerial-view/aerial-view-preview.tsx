@@ -59,7 +59,9 @@ function ActivePreview({ company, result }: {
       <video
         aria-label={`Google Aerial View video of ${company.office.address}`}
         className="min-h-0 w-full flex-1 bg-ink object-cover"
+        autoPlay
         controls
+        muted
         playsInline
         preload="metadata"
         src={result.videoUri}

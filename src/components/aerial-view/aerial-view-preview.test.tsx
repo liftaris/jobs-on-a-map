@@ -161,7 +161,8 @@ describe('AerialViewPreview', () => {
     expect(video).toHaveAttribute('preload', 'metadata')
     expect(video).toHaveAttribute('src', videoUri)
     expect(video).toHaveAttribute('poster', posterUri)
-    expect(video).not.toHaveAttribute('autoplay')
+    expect(video).toHaveAttribute('autoplay')
+    expect(video).toHaveProperty('muted', true)
     expect(video).not.toHaveAttribute('loop')
     expect(
       screen.getByText(

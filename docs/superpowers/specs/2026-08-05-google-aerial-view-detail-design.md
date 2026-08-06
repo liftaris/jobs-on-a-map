@@ -95,7 +95,7 @@ The active state renders a native 16:9 `<video>` with:
 - the returned landscape image as `poster` when present;
 - a concise accessible label and visible attribution/description identifying it as a Google Aerial View of the curated office address.
 
-The video does not autoplay. This avoids motion before consent, avoids reduced-motion ambiguity, and gives native keyboard and assistive-technology controls without a custom player.
+The video autoplays muted and inline while retaining native controls. Muting is required for reliable browser autoplay, including mobile browsers. Playback does not loop; users can pause or replay it with the native keyboard and assistive-technology controls.
 
 Loading and non-active states retain the same 16:9 geometry, use an announced status or alert, and leave the rest of the job detail rail fully usable. Request errors offer one explicit Retry button. Processing, unavailable, and provider-declared failed states do not poll or retry automatically.
 

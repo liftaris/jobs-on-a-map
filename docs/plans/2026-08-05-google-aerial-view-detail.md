@@ -129,7 +129,7 @@ type AerialViewPreviewProps = {
 }
 ```
 
-It reads `googleMapsConfig`, creates one `AbortController` per office/retry attempt, and renders `data-aerial-view-root` around all states. Native video does not autoplay. Errors and status cards use existing shadcn `Button` and semantic Slate tokens.
+It reads `googleMapsConfig`, creates one `AbortController` per office/retry attempt, and renders `data-aerial-view-root` around all states. Per the 2026-08-06 implementation override, native video autoplays muted and inline, retains controls, and does not loop. Errors and status cards use existing shadcn `Button` and semantic Slate tokens.
 
 **Step 4: Verify green**
 
