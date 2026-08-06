@@ -38,10 +38,6 @@ test('loads one live Google map, compact photorealistic preview, selected-office
   await expect(page.getByRole('button', { name: /Exit (the )?Street View/i })).toBeVisible({
     timeout: 30_000,
   })
-  await page.waitForTimeout(3_000)
-
-  await page.screenshot({ path: 'artifacts/joam-google-live.png', fullPage: true })
-
   await page.getByRole('button', { name: 'Map' }).click()
   await page.getByRole('button', { name: 'Account Executive, Large Enterprise' }).click()
   const aerialView = page.locator('[data-aerial-view-root]')
