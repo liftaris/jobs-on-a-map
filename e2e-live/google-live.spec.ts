@@ -14,7 +14,7 @@ test('loads one live Google map, compact photorealistic preview, selected-office
   await page.goto('/?q=Klaviyo')
   await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 30_000 })
 
-  const marker = page.getByRole('button', { name: /Klaviyo, .*open jobs/i })
+  const marker = page.getByRole('button', { name: /^Klaviyo, \d+ open jobs,/i })
   await expect(marker).toBeVisible({ timeout: 30_000 })
   await marker.click()
 
