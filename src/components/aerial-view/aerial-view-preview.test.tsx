@@ -1,0 +1,324 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { Company } from '@/data/types'
+
+import type { AerialViewLookupResult } from './aerial-view-client'
+
+type LookupArguments = {
+  address: string
+  apiKey: string
+  signal: AbortSignal
+}
+
+type RuntimeConfig =
+  | {
+      status: 'ready'
+      config:
+        | { apiKey: string; mapId: string; testMode: false }
+        | { apiKey?: string; mapId?: string; testMode: true }
+    }
+  | { status: 'error'; error: Error }
+
+const lookupAerialViewMock = vi.hoisted(() =>
+  vi.fn<(arguments_: LookupArguments) => Promise<AerialViewLookupResult>>(),
+)
+
+const runtimeConfigState = vi.hoisted(() => ({
+  value: {
+    status: 'ready',
+    config: {
+      apiKey: 'aerial-view-test-key',
+      mapId: 'aerial-view-test-map-id',
+      testMode: false,
+    },
+  } as RuntimeConfig,
+}))
+
+vi.mock('./aerial-view-client', () => ({
+  lookupAerialView: lookupAerialViewMock,
+}))
+
+vi.mock('@/lib/google-maps-config', () => ({
+  get googleMapsConfig() {
+    return runtimeConfigState.value
+  },
+}))
+
+import { AerialViewPreview } from './aerial-view-preview'
+
+const company: Company = {
+  id: 'acme-labs',
+  name: 'Acme Labs',
+  domain: 'acme.example',
+  logoPath: '/logos/acme-labs.png',
+  office: {
+    label: 'Manhattan HQ',
+    address: '123 Broadway, New York, NY',
+    latitude: 40.747,
+    longitude: -73.987,
+  },
+}
+
+const videoUri =
+  'https://aerialview.googleapis.com/media/office.mp4?Expires=123&Signature=fake-video'
+const posterUri =
+  'https://aerialview.googleapis.com/media/office.jpg?Expires=123&Signature=fake-poster'
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+
+  return { promise, resolve, reject }
+}
+
+function getRoot(container: HTMLElement) {
+  const root = container.querySelector('[data-aerial-view-root]')
+  expect(root).not.toBeNull()
+  return root as HTMLElement
+}
+
+beforeEach(() => {
+  lookupAerialViewMock.mockReset()
+  runtimeConfigState.value = {
+    status: 'ready',
+    config: {
+      apiKey: 'aerial-view-test-key',
+      mapId: 'aerial-view-test-map-id',
+      testMode: false,
+    },
+  }
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('AerialViewPreview', () => {
+  it('renders a stable announced loading state and starts exactly one office lookup', () => {
+    const lookup = deferred<AerialViewLookupResult>()
+    lookupAerialViewMock.mockReturnValue(lookup.promise)
+
+    const { container } = render(<AerialViewPreview company={company} />)
+
+    expect(getRoot(container)).toHaveClass('w-full', 'aspect-video')
+    expect(screen.getByRole('status')).toHaveTextContent(/^Loading Aerial View…$/)
+    expect(lookupAerialViewMock).toHaveBeenCalledTimes(1)
+    expect(lookupAerialViewMock).toHaveBeenCalledWith({
+      address: company.office.address,
+      apiKey: 'aerial-view-test-key',
+      signal: expect.any(AbortSignal),
+    })
+  })
+
+  it('renders one accessible native video with signed media only in attributes', async () => {
+    const consoleSpies = [
+      vi.spyOn(console, 'log').mockImplementation(() => undefined),
+      vi.spyOn(console, 'info').mockImplementation(() => undefined),
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined),
+      vi.spyOn(console, 'error').mockImplementation(() => undefined),
+    ]
+    lookupAerialViewMock.mockResolvedValue({
+      status: 'active',
+      videoUri,
+      posterUri,
+    })
+
+    const { container } = render(<AerialViewPreview company={company} />)
+    const video = await screen.findByLabelText(
+      `Google Aerial View video of ${company.office.address}`,
+    )
+
+    expect(video.tagName).toBe('VIDEO')
+    expect(container.querySelectorAll('video')).toHaveLength(1)
+    expect(video).toHaveAttribute('controls')
+    expect(video).toHaveAttribute('playsinline')
+    expect(video).toHaveAttribute('preload', 'metadata')
+    expect(video).toHaveAttribute('src', videoUri)
+    expect(video).toHaveAttribute('poster', posterUri)
+    expect(video).not.toHaveAttribute('autoplay')
+    expect(video).not.toHaveAttribute('loop')
+    expect(
+      screen.getByText(
+        `Photorealistic aerial view of ${company.office.address} provided by Google Maps.`,
+      ),
+    ).toBeVisible()
+    expect(screen.getByText('Google')).toBeVisible()
+
+    expect(document.body.textContent).not.toContain(videoUri)
+    expect(document.body.textContent).not.toContain(posterUri)
+    expect(document.body.textContent).not.toContain('aerial-view-test-key')
+    expect(document.body.innerHTML).not.toContain('aerial-view-test-key')
+    for (const spy of consoleSpies) {
+      const calls = JSON.stringify(spy.mock.calls)
+      expect(calls).not.toContain(videoUri)
+      expect(calls).not.toContain(posterUri)
+      expect(calls).not.toContain('aerial-view-test-key')
+    }
+  })
+
+  it('omits the poster attribute when the active result has no poster', async () => {
+    lookupAerialViewMock.mockResolvedValue({ status: 'active', videoUri })
+
+    render(<AerialViewPreview company={company} />)
+
+    const video = await screen.findByLabelText(
+      `Google Aerial View video of ${company.office.address}`,
+    )
+    expect(video).not.toHaveAttribute('poster')
+  })
+
+  it.each([
+    ['processing', 'Aerial View is still processing for this office anchor.'],
+    ['unavailable', 'Aerial View unavailable for this office anchor.'],
+    ['failed', 'Aerial View could not be generated for this office anchor.'],
+  ] as const)('renders the exact %s state without polling', async (status, message) => {
+    lookupAerialViewMock.mockResolvedValue({ status })
+
+    const { container } = render(<AerialViewPreview company={company} />)
+
+    expect(await screen.findByText(message)).toBeVisible()
+    expect(getRoot(container)).toHaveClass('w-full', 'aspect-video')
+    expect(lookupAerialViewMock).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    'Aerial View request was rejected.',
+    'Google Aerial View returned a malformed response.',
+  ])('renders the raw normalized client error in a local alert: %s', async (message) => {
+    lookupAerialViewMock.mockRejectedValue(new Error(message))
+
+    render(<AerialViewPreview company={company} />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(screen.getByRole('button', { name: 'Retry Aerial View' })).toBeVisible()
+  })
+
+  it('retries a request error exactly once with a new abort signal', async () => {
+    const user = userEvent.setup()
+    const retryLookup = deferred<AerialViewLookupResult>()
+    lookupAerialViewMock
+      .mockRejectedValueOnce(new Error('Aerial View request was rejected.'))
+      .mockReturnValueOnce(retryLookup.promise)
+
+    render(<AerialViewPreview company={company} />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Aerial View request was rejected.',
+    )
+    const firstSignal = lookupAerialViewMock.mock.calls[0]![0].signal
+
+    await user.click(screen.getByRole('button', { name: 'Retry Aerial View' }))
+
+    await waitFor(() => expect(lookupAerialViewMock).toHaveBeenCalledTimes(2))
+    expect(firstSignal.aborted).toBe(true)
+    const secondSignal = lookupAerialViewMock.mock.calls[1]![0].signal
+    expect(secondSignal).not.toBe(firstSignal)
+    expect(secondSignal.aborted).toBe(false)
+    expect(screen.getByRole('status')).toHaveTextContent(/^Loading Aerial View…$/)
+  })
+
+  it('aborts the in-flight lookup on unmount without surfacing AbortError', async () => {
+    const lookup = deferred<AerialViewLookupResult>()
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    lookupAerialViewMock.mockReturnValue(lookup.promise)
+
+    const { unmount } = render(<AerialViewPreview company={company} />)
+    const signal = lookupAerialViewMock.mock.calls[0]![0].signal
+
+    unmount()
+    expect(signal.aborted).toBe(true)
+
+    lookup.reject(new DOMException('The operation was aborted.', 'AbortError'))
+    await Promise.resolve()
+    expect(consoleError).not.toHaveBeenCalled()
+  })
+
+  it('aborts on company change and ignores stale results from the previous office', async () => {
+    const firstLookup = deferred<AerialViewLookupResult>()
+    const secondLookup = deferred<AerialViewLookupResult>()
+    lookupAerialViewMock
+      .mockReturnValueOnce(firstLookup.promise)
+      .mockReturnValueOnce(secondLookup.promise)
+    const nextCompany: Company = {
+      ...company,
+      id: 'beta-labs',
+      name: 'Beta Labs',
+      office: {
+        ...company.office,
+        address: '500 Market Street, San Francisco, CA',
+      },
+    }
+
+    const { rerender } = render(<AerialViewPreview company={company} />)
+    const firstSignal = lookupAerialViewMock.mock.calls[0]![0].signal
+
+    rerender(<AerialViewPreview company={nextCompany} />)
+
+    expect(firstSignal.aborted).toBe(true)
+    expect(lookupAerialViewMock).toHaveBeenCalledTimes(2)
+    expect(lookupAerialViewMock.mock.calls[1]![0].address).toBe(nextCompany.office.address)
+
+    secondLookup.resolve({ status: 'processing' })
+    expect(
+      await screen.findByText('Aerial View is still processing for this office anchor.'),
+    ).toBeVisible()
+
+    firstLookup.resolve({ status: 'active', videoUri, posterUri })
+    await Promise.resolve()
+    expect(
+      screen.queryByLabelText(`Google Aerial View video of ${company.office.address}`),
+    ).not.toBeInTheDocument()
+  })
+
+  it('keeps the loading state when the client rejects with a native AbortError', async () => {
+    lookupAerialViewMock.mockRejectedValue(
+      new DOMException('The operation was aborted.', 'AbortError'),
+    )
+
+    render(<AerialViewPreview company={company} />)
+
+    await waitFor(() => expect(lookupAerialViewMock).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('status')).toHaveTextContent(/^Loading Aerial View…$/)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps configuration errors local with corrective context and no client call', () => {
+    const configurationError = new Error('Aerial View API runtime configuration is unavailable.')
+    runtimeConfigState.value = { status: 'error', error: configurationError }
+
+    const { container } = render(<AerialViewPreview company={company} />)
+
+    expect(getRoot(container)).toHaveClass('w-full', 'aspect-video')
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent(configurationError.message)
+    expect(alert).toHaveTextContent('Check the Google Maps runtime configuration')
+    expect(screen.queryByRole('button', { name: 'Retry Aerial View' })).not.toBeInTheDocument()
+    expect(lookupAerialViewMock).not.toHaveBeenCalled()
+  })
+
+  it('renders a deterministic aspect-video placeholder in explicit test mode with zero network', () => {
+    runtimeConfigState.value = {
+      status: 'ready',
+      config: {
+        apiKey: 'must-not-be-used',
+        mapId: 'must-not-be-used',
+        testMode: true,
+      },
+    }
+
+    const { container } = render(<AerialViewPreview company={company} />)
+
+    expect(getRoot(container)).toHaveClass('w-full', 'aspect-video')
+    const placeholder = screen.getByTestId('aerial-view-test-placeholder')
+    expect(placeholder).toHaveClass('w-full', 'aspect-video')
+    expect(placeholder).toHaveTextContent(`Aerial View test preview for ${company.name}`)
+    expect(lookupAerialViewMock).not.toHaveBeenCalled()
+    expect(document.body.textContent).not.toContain('must-not-be-used')
+  })
+})
