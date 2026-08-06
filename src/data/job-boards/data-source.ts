@@ -1,0 +1,334 @@
+import type { Company, CompanyRegistryEntry, Dataset, Job } from '../types'
+import { fetchBoard as defaultFetchBoard, getBoardIdentity } from './adapters'
+import type { BoardCache, BoardProvider, BoardSnapshot } from './types'
+import { assertBoardSnapshot } from './validation'
+
+export const SIX_HOURS_MS = 6 * 60 * 60 * 1_000
+
+const LEVER_REQUEST_INTERVAL_MS = 1_000
+
+export type BoardError = {
+  companyId: string
+  provider: BoardProvider
+  boardId: string
+  phase: 'cache-read' | 'fetch' | 'cache-write'
+  error: Error
+}
+
+export type JobDataState =
+  | { status: 'loading' }
+  | { status: 'ready'; dataset: Dataset; staleBoardIds: string[]; errors: BoardError[] }
+  | { status: 'error'; errors: BoardError[] }
+
+export type JobDataSource = {
+  load(signal: AbortSignal, emit: (state: JobDataState) => void): Promise<void>
+}
+
+type FetchBoard = typeof defaultFetchBoard
+type Delay = (milliseconds: number, signal: AbortSignal) => Promise<void>
+
+type BrowserJobDataSourceOptions = {
+  registry: readonly CompanyRegistryEntry[]
+  cache: BoardCache
+  fetchBoard?: FetchBoard
+  now?: () => Date
+  delay?: Delay
+}
+
+type ConfiguredBoard = {
+  index: number
+  entry: CompanyRegistryEntry
+  company: Company
+  provider: BoardProvider
+  boardId: string
+  cacheKey: string
+}
+
+type CacheReadResult = {
+  board: ConfiguredBoard
+  kind: 'fresh' | 'stale' | 'missing' | 'aborted'
+  snapshot?: BoardSnapshot
+  error?: BoardError
+}
+
+type IndexedBoardError = {
+  index: number
+  error: BoardError
+}
+
+const PHASE_ORDER: Record<BoardError['phase'], number> = {
+  'cache-read': 0,
+  fetch: 1,
+  'cache-write': 2,
+}
+
+function toCompany(entry: CompanyRegistryEntry): Company {
+  return {
+    id: entry.id,
+    name: entry.name,
+    domain: entry.domain,
+    logoPath: entry.logoPath,
+    office: entry.office,
+  }
+}
+
+function toConfiguredBoard(entry: CompanyRegistryEntry, index: number): ConfiguredBoard {
+  const identity = getBoardIdentity(entry.board)
+  return {
+    index,
+    entry,
+    company: toCompany(entry),
+    provider: entry.board.provider,
+    ...identity,
+  }
+}
+
+function isFresh(snapshot: BoardSnapshot, loadTime: number): boolean {
+  const age = loadTime - Date.parse(snapshot.fetchedAt)
+  return age >= 0 && age < SIX_HOURS_MS
+}
+
+function normalizeError(error: unknown): Error {
+  return error instanceof Error ? error : new Error('Unknown job-board error')
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError'
+}
+
+function createAbortError(): Error {
+  const error = new Error('Aborted')
+  error.name = 'AbortError'
+  return error
+}
+
+function delayWithAbort(milliseconds: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(createAbortError())
+
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      signal.removeEventListener('abort', handleAbort)
+      resolve()
+    }, milliseconds)
+
+    function handleAbort() {
+      clearTimeout(timeout)
+      reject(createAbortError())
+    }
+
+    signal.addEventListener('abort', handleAbort, { once: true })
+  })
+}
+
+function assertConfiguredSnapshot(value: unknown, board: ConfiguredBoard): BoardSnapshot {
+  const snapshot = assertBoardSnapshot(value)
+  if (
+    snapshot.cacheKey !== board.cacheKey ||
+    snapshot.companyId !== board.company.id ||
+    snapshot.provider !== board.provider
+  ) {
+    throw new Error('Normalized board snapshot does not match its configured board')
+  }
+  return snapshot
+}
+
+function boardError(
+  board: ConfiguredBoard,
+  phase: BoardError['phase'],
+  error: unknown,
+): BoardError {
+  return {
+    companyId: board.company.id,
+    provider: board.provider,
+    boardId: board.boardId,
+    phase,
+    error: normalizeError(error),
+  }
+}
+
+function compareJobs(left: Job, right: Job): number {
+  return left.title.localeCompare(right.title) || left.id.localeCompare(right.id)
+}
+
+function aggregateDataset(
+  boards: readonly ConfiguredBoard[],
+  snapshots: ReadonlyMap<number, BoardSnapshot>,
+): Dataset | undefined {
+  const contributingBoards = boards.flatMap((board) => {
+    const snapshot = snapshots.get(board.index)
+    return snapshot === undefined ? [] : [{ board, snapshot }]
+  })
+  if (contributingBoards.length === 0) return undefined
+
+  let oldestFetchedAt = contributingBoards[0].snapshot.fetchedAt
+  const companies: Company[] = []
+  const jobs: Job[] = []
+
+  for (const { board, snapshot } of contributingBoards) {
+    if (snapshot.fetchedAt < oldestFetchedAt) oldestFetchedAt = snapshot.fetchedAt
+    companies.push(board.company)
+    jobs.push(...snapshot.jobs.toSorted(compareJobs))
+  }
+
+  return {
+    capturedAt: oldestFetchedAt.slice(0, 10),
+    companies,
+    jobs,
+  }
+}
+
+function sortedErrors(errors: readonly IndexedBoardError[]): BoardError[] {
+  return errors
+    .toSorted(
+      (left, right) =>
+        left.index - right.index || PHASE_ORDER[left.error.phase] - PHASE_ORDER[right.error.phase],
+    )
+    .map(({ error }) => error)
+}
+
+export function createBrowserJobDataSource({
+  registry,
+  cache,
+  fetchBoard = defaultFetchBoard,
+  now = () => new Date(),
+  delay = delayWithAbort,
+}: BrowserJobDataSourceOptions): JobDataSource {
+  const boards = registry.map(toConfiguredBoard)
+
+  return {
+    async load(signal, emit) {
+      if (signal.aborted) return
+
+      const loadTime = now().getTime()
+      const reads = await Promise.all(
+        boards.map(async (board): Promise<CacheReadResult> => {
+          try {
+            const value = await cache.read(board.cacheKey)
+            if (signal.aborted) return { board, kind: 'aborted' }
+            if (value === undefined) return { board, kind: 'missing' }
+
+            const snapshot = assertConfiguredSnapshot(value, board)
+            return {
+              board,
+              kind: isFresh(snapshot, loadTime) ? 'fresh' : 'stale',
+              snapshot,
+            }
+          } catch (error) {
+            if (signal.aborted || isAbortError(error)) return { board, kind: 'aborted' }
+            return {
+              board,
+              kind: 'missing',
+              error: boardError(board, 'cache-read', error),
+            }
+          }
+        }),
+      )
+
+      if (signal.aborted || reads.some((read) => read.kind === 'aborted')) return
+
+      const snapshots = new Map<number, BoardSnapshot>()
+      const errors: IndexedBoardError[] = []
+      for (const read of reads) {
+        if (read.snapshot !== undefined) snapshots.set(read.board.index, read.snapshot)
+        if (read.error !== undefined) errors.push({ index: read.board.index, error: read.error })
+      }
+
+      const missingBoards = reads
+        .filter((read) => read.kind === 'missing')
+        .map((read) => read.board)
+      const staleBoards = reads.filter((read) => read.kind === 'stale').map((read) => read.board)
+
+      const emitSettledState = () => {
+        const orderedErrors = sortedErrors(errors)
+        const dataset = aggregateDataset(boards, snapshots)
+        if (dataset === undefined) {
+          emit({ status: 'error', errors: orderedErrors })
+          return
+        }
+
+        const staleBoardIds = boards.flatMap((board) => {
+          const snapshot = snapshots.get(board.index)
+          return snapshot !== undefined && !isFresh(snapshot, loadTime) ? [board.cacheKey] : []
+        })
+        emit({ status: 'ready', dataset, staleBoardIds, errors: orderedErrors })
+      }
+
+      if (missingBoards.length === 0) {
+        emitSettledState()
+        if (staleBoards.length === 0) return
+      }
+
+      const refreshBoards = [...staleBoards, ...missingBoards].toSorted(
+        (left, right) => left.index - right.index,
+      )
+      let aborted = false
+
+      const recordError = (
+        board: ConfiguredBoard,
+        phase: BoardError['phase'],
+        error: unknown,
+      ) => {
+        errors.push({ index: board.index, error: boardError(board, phase, error) })
+      }
+
+      const refresh = async (board: ConfiguredBoard): Promise<void> => {
+        let snapshot: BoardSnapshot
+        try {
+          const value = await fetchBoard(board.entry.board, board.company, signal)
+          if (signal.aborted) {
+            aborted = true
+            return
+          }
+          snapshot = assertConfiguredSnapshot(value, board)
+        } catch (error) {
+          if (signal.aborted || isAbortError(error)) {
+            aborted = true
+            return
+          }
+          recordError(board, 'fetch', error)
+          return
+        }
+
+        snapshots.set(board.index, snapshot)
+        try {
+          await cache.write(snapshot)
+        } catch (error) {
+          if (signal.aborted || isAbortError(error)) {
+            aborted = true
+            return
+          }
+          recordError(board, 'cache-write', error)
+        }
+      }
+
+      const runQueue = async (provider: BoardProvider): Promise<void> => {
+        const queue = refreshBoards.filter((board) => board.provider === provider)
+        for (const [queueIndex, board] of queue.entries()) {
+          if (aborted || signal.aborted) return
+
+          if (provider === 'lever' && queueIndex > 0) {
+            try {
+              await delay(LEVER_REQUEST_INTERVAL_MS, signal)
+            } catch (error) {
+              if (signal.aborted || isAbortError(error)) {
+                aborted = true
+                return
+              }
+              recordError(board, 'fetch', error)
+              continue
+            }
+          }
+
+          await refresh(board)
+        }
+      }
+
+      await Promise.all(
+        (['greenhouse', 'ashby', 'lever'] as const).map((provider) => runQueue(provider)),
+      )
+      if (aborted || signal.aborted) return
+
+      emitSettledState()
+    },
+  }
+}
