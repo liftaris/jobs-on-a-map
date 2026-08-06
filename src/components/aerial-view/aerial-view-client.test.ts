@@ -1,0 +1,183 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { lookupAerialView } from './aerial-view-client'
+
+const address = '1600 Amphitheatre Pkwy, Mountain View, CA 94043'
+const apiKey = 'test-key'
+const highVideoUri =
+  'https://aerialview.googleapis.com/media/high.mp4?Expires=123&Signature=fake-high'
+const mediumVideoUri =
+  'https://aerialview.googleapis.com/media/medium.mp4?Expires=123&Signature=fake-medium'
+const lowVideoUri =
+  'https://aerialview.googleapis.com/media/low.mp4?Expires=123&Signature=fake-low'
+const posterUri =
+  'https://aerialview.googleapis.com/media/poster.jpg?Expires=123&Signature=fake-poster'
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+describe('lookupAerialView', () => {
+  let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>
+  let signal: AbortSignal
+
+  beforeEach(() => {
+    fetchMock = vi.fn<typeof fetch>()
+    vi.stubGlobal('fetch', fetchMock)
+    signal = new AbortController().signal
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('sends one abortable GET lookup with only the encoded address in the URL and the key in a header', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ state: 'PROCESSING' }))
+
+    await lookupAerialView({ address, apiKey, signal })
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [input, init] = fetchMock.mock.calls[0]!
+    const requestUrl = new URL(input instanceof Request ? input.url : input.toString())
+    const requestHeaders = new Headers(init?.headers)
+
+    expect(requestUrl.origin).toBe('https://aerialview.googleapis.com')
+    expect(requestUrl.pathname).toBe('/v1/videos:lookupVideo')
+    expect([...requestUrl.searchParams.entries()]).toEqual([['address', address]])
+    expect(requestUrl.href).not.toContain(apiKey)
+    expect(init?.method).toBe('GET')
+    expect(requestHeaders.get('X-Goog-Api-Key')).toBe(apiKey)
+    expect(init?.signal).toBe(signal)
+  })
+
+  it('prefers MP4_HIGH landscape media and uses IMAGE landscape media as the poster', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({
+      state: 'ACTIVE',
+      uris: {
+        MP4_LOW: { landscapeUri: lowVideoUri },
+        MP4_MEDIUM: { landscapeUri: mediumVideoUri },
+        MP4_HIGH: {
+          landscapeUri: highVideoUri,
+          portraitUri: 'https://aerialview.googleapis.com/media/high-portrait.mp4',
+        },
+        IMAGE: {
+          landscapeUri: posterUri,
+          portraitUri: 'https://aerialview.googleapis.com/media/poster-portrait.jpg',
+        },
+      },
+    }))
+
+    await expect(lookupAerialView({ address, apiKey, signal })).resolves.toEqual({
+      status: 'active',
+      videoUri: highVideoUri,
+      posterUri,
+    })
+  })
+
+  it('falls back to MP4_MEDIUM landscape media when MP4_HIGH is absent', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({
+      state: 'ACTIVE',
+      uris: {
+        MP4_MEDIUM: { landscapeUri: mediumVideoUri },
+        MP4_LOW: { landscapeUri: lowVideoUri },
+      },
+    }))
+
+    await expect(lookupAerialView({ address, apiKey, signal })).resolves.toEqual({
+      status: 'active',
+      videoUri: mediumVideoUri,
+    })
+  })
+
+  it('falls back to MP4_LOW landscape media when higher MP4 variants are absent', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({
+      state: 'ACTIVE',
+      uris: {
+        MP4_LOW: { landscapeUri: lowVideoUri },
+      },
+    }))
+
+    await expect(lookupAerialView({ address, apiKey, signal })).resolves.toEqual({
+      status: 'active',
+      videoUri: lowVideoUri,
+    })
+  })
+
+  it.each([
+    ['PROCESSING', { status: 'processing' }],
+    ['FAILED', { status: 'failed' }],
+  ] as const)('maps %s to an explicit result without another request', async (state, expected) => {
+    fetchMock.mockResolvedValue(jsonResponse({ state }))
+
+    await expect(lookupAerialView({ address, apiKey, signal })).resolves.toEqual(expected)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('maps a 404 lookup response to unavailable', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 404 }))
+
+    await expect(lookupAerialView({ address, apiKey, signal })).resolves.toEqual({
+      status: 'unavailable',
+    })
+  })
+
+  it('retains an actionable provider JSON error message for non-404 failures', async () => {
+    const providerMessage = 'Aerial View API is not enabled for this project.'
+    fetchMock.mockResolvedValue(jsonResponse({
+      error: {
+        code: 403,
+        message: providerMessage,
+        status: 'PERMISSION_DENIED',
+      },
+    }, 403))
+
+    const error = await lookupAerialView({ address, apiKey, signal }).catch(
+      (reason: unknown) => reason,
+    )
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toBe(providerMessage)
+    expect((error as Error).message).not.toContain(apiKey)
+  })
+
+  it('rejects malformed ACTIVE responses without leaking the key or signed media URLs', async () => {
+    const hlsUri =
+      'https://aerialview.googleapis.com/media/video.m3u8?Expires=123&Signature=fake-hls'
+    const dashUri =
+      'https://aerialview.googleapis.com/media/video.mpd?Expires=123&Signature=fake-dash'
+    fetchMock.mockResolvedValue(jsonResponse({
+      state: 'ACTIVE',
+      uris: {
+        MP4_HIGH: {
+          portraitUri: 'https://aerialview.googleapis.com/media/high-portrait.mp4',
+        },
+        HLS: { landscapeUri: hlsUri },
+        DASH: { landscapeUri: dashUri },
+        IMAGE: { landscapeUri: posterUri },
+      },
+    }))
+
+    const error = await lookupAerialView({ address, apiKey, signal }).catch(
+      (reason: unknown) => reason,
+    )
+
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toBe(
+      'Google Aerial View returned an ACTIVE response without a supported landscape MP4 URI.',
+    )
+    expect((error as Error).message).not.toContain(apiKey)
+    expect((error as Error).message).not.toContain(hlsUri)
+    expect((error as Error).message).not.toContain(dashUri)
+    expect((error as Error).message).not.toContain(posterUri)
+  })
+
+  it('does not cache repeated lookups for the same address', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse({ state: 'PROCESSING' }))
+
+    await lookupAerialView({ address, apiKey, signal })
+    await lookupAerialView({ address, apiKey, signal })
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+})
