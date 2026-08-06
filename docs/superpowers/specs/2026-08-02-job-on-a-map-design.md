@@ -19,7 +19,7 @@ The runtime uses a curated registry of 20 companies, with one primary Manhattan 
 - Selecting a marker filters and focuses the list on that company.
 - Selecting a result exposes useful metadata and a direct link to the canonical posting.
 - Direct anonymous browser loading through Greenhouse, Ashby, and Lever adapters. The current 20-company registry is Greenhouse-backed.
-- A six-hour per-board browser cache with stale-while-revalidate behavior.
+- A per-board browser cache that evaluates a six-hour TTL when job data loads on app mount or retry, with stale-while-revalidate behavior.
 - Building-aware handling when multiple companies occupy the same address.
 - Loading, partial-data, stale-data, total job-data failure, empty, and map-unavailable states.
 - Keyboard navigation, visible focus, reduced-motion behavior, and touch targets.
@@ -31,7 +31,7 @@ The runtime uses a curated registry of 20 companies, with one primary Manhattan 
 - Building/tower search.
 - Department, salary, seniority, and other advanced filters.
 - Authentication, saved jobs, alerts, applications, or user profiles.
-- A scheduled or server-side collector, shared cache, same-origin Cloudflare Worker, or Pages Function. The browser already revalidates each board automatically after six hours.
+- A scheduled or server-side collector, shared cache, same-origin Cloudflare Worker, or Pages Function. The browser instead evaluates each board's six-hour TTL when job data next loads on app mount or retry; no in-page timer refreshes an already-open page.
 - Five-borough registry coverage. The schema supports it, but the curated office anchors and eligibility boundary remain Manhattan-focused.
 
 ## Technical decisions
@@ -52,7 +52,7 @@ The production runtime requires a billing-enabled, referrer-restricted browser k
 
 ### Curated registry and direct board data instead of Supabase
 
-Use a typed checked-in company registry plus a direct browser job-data source, not Supabase. The PoC has no auth, writes, personalization, server filtering, backend, or database. A remote database would add credentials and deployment setup without providing a user-facing capability. Provider results are normalized behind one data boundary and stored per board in browser Cache Storage for six hours. The pure repository receives the current dataset, so search, map, and job components do not depend on provider payloads.
+Use a typed checked-in company registry plus a direct browser job-data source, not Supabase. The PoC has no auth, writes, personalization, server filtering, backend, or database. A remote database would add credentials and deployment setup without providing a user-facing capability. Provider results are normalized behind one data boundary, stored per board in browser Cache Storage, and evaluated against a six-hour TTL when job data loads on app mount or retry. The pure repository receives the current dataset, so search, map, and job components do not depend on provider payloads.
 
 ### Public ATS endpoints for runtime acquisition
 
@@ -60,7 +60,7 @@ Load reviewed company boards from documented anonymous Greenhouse, Ashby, and Le
 
 ### Browser cache and Cloudflare traffic boundary
 
-Use versioned browser Cache Storage entries per board. A fresh entry is reused without a provider request for six hours. A stale entry renders immediately and revalidates in the background; a failed refresh never replaces valid cached data. Cache Storage is per visitor, so direct browser requests are acceptable for local use and a low-traffic static Cloudflare Pages deployment only. Before meaningful public traffic, provider fetching should move behind a same-origin Cloudflare Worker or Pages Function with a shared cache. That server boundary and shared cache are deferred and are not implemented in this PoC.
+Use versioned browser Cache Storage entries per board. A fresh entry is reused without a provider request when the data source loads within six hours of its fetch. A stale entry revalidates during the next load or retry. It renders immediately only when no configured board is missing cache; otherwise initial loading waits for uncached-board network work to settle before emitting the aggregate state. A failed refresh never replaces valid cached data. Cache Storage is per visitor, so direct browser requests are acceptable for local use and a low-traffic static Cloudflare Pages deployment only. Before meaningful public traffic, provider fetching should move behind a same-origin Cloudflare Worker or Pages Function with a shared cache. That server boundary and shared cache are deferred and are not implemented in this PoC.
 
 ## Information architecture
 
@@ -204,7 +204,7 @@ type Dataset = {
 
 1. Read and validate the versioned Cache Storage entry for each reviewed registry board.
 2. Reuse entries younger than six hours without network activity.
-3. Render stale entries immediately and revalidate them in the background; fetch never-cached boards before initial loading settles.
+3. On a load or retry, revalidate entries six hours old or older. Render cached stale entries immediately only when every configured board has cache; if any board is uncached, keep initial loading pending until missing-board network work settles.
 4. Aggregate successful and valid cached boards in registry order. Surface a partial warning when an uncached board fails, or a total error with retry when no board contributes data.
 5. Pass the current normalized dataset into the pure repository and `useJobSearch`.
 6. Parse `q`, `company`, and `view` from the URL.
@@ -236,7 +236,7 @@ type Dataset = {
 
 - The curated 20-company registry loads its current Greenhouse boards through the direct anonymous browser data source. Ashby and Lever remain supported adapter options for reviewed future entries.
 - Every registry company has a curated Manhattan office anchor, local logo asset or monogram fallback, and reviewed board identifier. No fixed opening count or per-company opening minimum is asserted against changing provider inventory.
-- Fresh per-board cache entries make no provider request for six hours; stale entries render immediately and revalidate without losing valid cached data on failure.
+- On app mount or retry, fresh per-board cache entries under six hours old make no provider request; stale entries revalidate. Stale snapshots render immediately only when every configured board has cache, and valid cached data remains available if refresh fails.
 - A never-cached board failure produces truthful partial or total-error behavior rather than fallback listings.
 - Search updates both list and marker counts immediately.
 - No conventional anonymous numbered cluster is used.

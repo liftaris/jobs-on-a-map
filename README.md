@@ -7,7 +7,7 @@ A responsive map-first browser for technology jobs at physical NYC offices. The 
 - A curated registry of 20 selected technology companies, each with one Manhattan office anchor and a reviewed public job-board identifier.
 - Current NYC-eligible listings loaded in the browser from documented anonymous job-board APIs.
 - Provider-neutral adapters for Greenhouse, Ashby, and Lever. The current production registry is entirely Greenhouse-backed.
-- A six-hour per-board browser cache with stale-while-revalidate behavior.
+- A per-board browser cache that evaluates a six-hour TTL when job data loads on app mount or retry, with stale-while-revalidate behavior.
 - Explicit loading, partial-data, stale-data, and total-error states with retry support.
 - Company-logo markers with live result counts.
 - Collision fan-out for dense office areas and exact building co-tenants.
@@ -103,4 +103,4 @@ Before meaningful public traffic, provider fetching should move behind a same-or
 
 Commute estimates, office-attendance schedules, building search, saved jobs, advanced filters, and five-borough coverage are deferred. Unknown salary, team, and policy data is omitted rather than inferred.
 
-There is no scheduled or server-side collector and no shared cache yet. The browser automatically revalidates each board after six hours and keeps valid stale data when a refresh fails.
+There is no scheduled or server-side collector and no shared cache yet. The browser evaluates each board's six-hour TTL when job data next loads on app mount or retry; it does not schedule an in-page refresh when an already-open page crosses that age. Valid stale data is kept when a refresh fails.

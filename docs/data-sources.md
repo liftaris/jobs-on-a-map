@@ -58,11 +58,11 @@ Some Greenhouse custom boards were observed returning an HTTP `absolute_url` tha
 
 ## Browser cache and freshness
 
-The production data source uses browser Cache Storage directly, without a service worker. It stores one versioned, normalized JSON snapshot per board for six hours. Cached values contain only JOAM's normalized fields. Raw provider payloads and full descriptions are discarded before persistence.
+The production data source uses browser Cache Storage directly, without a service worker. It stores one versioned, normalized JSON snapshot per board and evaluates each snapshot against a six-hour TTL when job data loads on app mount or retry. Cached values contain only JOAM's normalized fields. Raw provider payloads and full descriptions are discarded before persistence.
 
 - **Cold start:** Boards without cache entries are fetched before initial loading settles. Successful boards remain usable if another board fails.
-- **Fresh cache:** A board younger than six hours renders without a provider request.
-- **Stale cache:** A board six hours old or older renders immediately while that board revalidates in the background.
+- **Fresh cache:** On a load or retry, a board younger than six hours renders without a provider request.
+- **Stale cache:** On a load or retry, a board six hours old or older revalidates during that load. Its cached snapshot renders immediately only when every configured board has a cache entry; if any board is uncached, initial loading waits for missing-board network work to settle before emitting the aggregate state.
 - **Refresh failure with cache:** Valid cached jobs remain visible and the board is reported as stale.
 - **Failure without cache:** That board is omitted, successful boards remain visible, and the interface reports partial data.
 - **Total failure without cache:** The interface shows a job-data error with a retry action.
