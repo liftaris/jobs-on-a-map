@@ -1,5 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Company } from '@/data/types'
@@ -100,7 +101,7 @@ afterEach(() => {
 })
 
 describe('AerialViewPreview', () => {
-  it('renders a stable announced loading state and starts exactly one office lookup', () => {
+  it('renders a stable announced loading state and starts exactly one office lookup', async () => {
     const lookup = deferred<AerialViewLookupResult>()
     lookupAerialViewMock.mockReturnValue(lookup.promise)
 
@@ -108,12 +109,31 @@ describe('AerialViewPreview', () => {
 
     expect(getRoot(container)).toHaveClass('w-full', 'aspect-video')
     expect(screen.getByRole('status')).toHaveTextContent(/^Loading Aerial View…$/)
-    expect(lookupAerialViewMock).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(lookupAerialViewMock).toHaveBeenCalledTimes(1))
     expect(lookupAerialViewMock).toHaveBeenCalledWith({
       address: company.office.address,
       apiKey: 'aerial-view-test-key',
       signal: expect.any(AbortSignal),
     })
+  })
+
+  it('starts exactly one office lookup in StrictMode with the surviving signal', async () => {
+    const lookup = deferred<AerialViewLookupResult>()
+    lookupAerialViewMock.mockReturnValue(lookup.promise)
+
+    render(
+      <StrictMode>
+        <AerialViewPreview company={company} />
+      </StrictMode>,
+    )
+
+    await waitFor(() => expect(lookupAerialViewMock).toHaveBeenCalledTimes(1))
+    expect(lookupAerialViewMock).toHaveBeenCalledWith({
+      address: company.office.address,
+      apiKey: 'aerial-view-test-key',
+      signal: expect.any(AbortSignal),
+    })
+    expect(lookupAerialViewMock.mock.calls[0]![0].signal.aborted).toBe(false)
   })
 
   it('renders one accessible native video with signed media only in attributes', async () => {
@@ -182,7 +202,9 @@ describe('AerialViewPreview', () => {
 
     const { container } = render(<AerialViewPreview company={company} />)
 
-    expect(await screen.findByText(message)).toBeVisible()
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe(message))
+    const statusRegion = screen.getByRole('status')
+    expect(statusRegion).toBeVisible()
     expect(getRoot(container)).toHaveClass('w-full', 'aspect-video')
     expect(lookupAerialViewMock).toHaveBeenCalledTimes(1)
   })
@@ -229,6 +251,7 @@ describe('AerialViewPreview', () => {
     lookupAerialViewMock.mockReturnValue(lookup.promise)
 
     const { unmount } = render(<AerialViewPreview company={company} />)
+    await waitFor(() => expect(lookupAerialViewMock).toHaveBeenCalledTimes(1))
     const signal = lookupAerialViewMock.mock.calls[0]![0].signal
 
     unmount()
@@ -255,25 +278,71 @@ describe('AerialViewPreview', () => {
       },
     }
 
-    const { rerender } = render(<AerialViewPreview company={company} />)
+    const { container, rerender } = render(<AerialViewPreview company={company} />)
+    await waitFor(() => expect(lookupAerialViewMock).toHaveBeenCalledTimes(1))
     const firstSignal = lookupAerialViewMock.mock.calls[0]![0].signal
 
     rerender(<AerialViewPreview company={nextCompany} />)
 
     expect(firstSignal.aborted).toBe(true)
-    expect(lookupAerialViewMock).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(lookupAerialViewMock).toHaveBeenCalledTimes(2))
     expect(lookupAerialViewMock.mock.calls[1]![0].address).toBe(nextCompany.office.address)
 
     secondLookup.resolve({ status: 'processing' })
-    expect(
-      await screen.findByText('Aerial View is still processing for this office anchor.'),
-    ).toBeVisible()
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(
+        /^Aerial View is still processing for this office anchor\.$/,
+      ),
+    )
+
+    await act(async () => {
+      firstLookup.resolve({ status: 'active', videoUri, posterUri })
+      await firstLookup.promise
+    })
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /^Aerial View is still processing for this office anchor\.$/,
+    )
+    expect(container.querySelector('video')).not.toBeInTheDocument()
+    expect(container.innerHTML).not.toContain(videoUri)
+  })
+
+  it('never presents active media from the previous company as the next office', async () => {
+    const firstLookup = deferred<AerialViewLookupResult>()
+    const secondLookup = deferred<AerialViewLookupResult>()
+    const nextVideoUri =
+      'https://aerialview.googleapis.com/media/beta-office.mp4?Expires=456&Signature=fake-video'
+    lookupAerialViewMock
+      .mockReturnValueOnce(firstLookup.promise)
+      .mockReturnValueOnce(secondLookup.promise)
+    const nextCompany: Company = {
+      ...company,
+      id: 'beta-labs',
+      name: 'Beta Labs',
+      office: {
+        ...company.office,
+        address: '500 Market Street, San Francisco, CA',
+      },
+    }
+
+    const { container, rerender } = render(<AerialViewPreview company={company} />)
+    await waitFor(() => expect(lookupAerialViewMock).toHaveBeenCalledTimes(1))
 
     firstLookup.resolve({ status: 'active', videoUri, posterUri })
-    await Promise.resolve()
     expect(
-      screen.queryByLabelText(`Google Aerial View video of ${company.office.address}`),
-    ).not.toBeInTheDocument()
+      await screen.findByLabelText(`Google Aerial View video of ${company.office.address}`),
+    ).toHaveAttribute('src', videoUri)
+
+    rerender(<AerialViewPreview company={nextCompany} />)
+
+    expect(screen.getByRole('status')).toHaveTextContent(/^Loading Aerial View…$/)
+    expect(container.querySelector('video')).not.toBeInTheDocument()
+    expect(container.innerHTML).not.toContain(videoUri)
+
+    await waitFor(() => expect(lookupAerialViewMock).toHaveBeenCalledTimes(2))
+    secondLookup.resolve({ status: 'active', videoUri: nextVideoUri })
+    expect(
+      await screen.findByLabelText(`Google Aerial View video of ${nextCompany.office.address}`),
+    ).toHaveAttribute('src', nextVideoUri)
   })
 
   it('keeps the loading state when the client rejects with a native AbortError', async () => {

@@ -13,10 +13,15 @@ export type AerialViewPreviewProps = {
   company: Company
 }
 
-type PreviewState =
+type PreviewResult =
   | { status: 'loading' }
   | AerialViewLookupResult
   | { status: 'error'; error: Error }
+
+type PreviewState = {
+  requestIdentity: string
+  result: PreviewResult
+}
 
 function isAbortError(error: unknown) {
   return (
@@ -31,10 +36,10 @@ function normalizeError(error: unknown) {
   return error instanceof Error ? error : new Error(String(error))
 }
 
-function StateMessage({ children, announced = false }: { children: ReactNode; announced?: boolean }) {
+function StateMessage({ children }: { children: ReactNode }) {
   return (
     <div
-      role={announced ? 'status' : undefined}
+      role="status"
       className="flex h-full items-center justify-center bg-muted p-6 text-center text-sm font-medium text-muted-foreground"
     >
       {children}
@@ -103,7 +108,11 @@ function ConfigurationError({ error }: { error: Error }) {
 
 export function AerialViewPreview({ company }: AerialViewPreviewProps) {
   const [attempt, setAttempt] = useState(0)
-  const [previewState, setPreviewState] = useState<PreviewState>({ status: 'loading' })
+  const requestIdentity = JSON.stringify([company.id, company.office.address, attempt])
+  const [previewState, setPreviewState] = useState<PreviewState>({
+    requestIdentity,
+    result: { status: 'loading' },
+  })
   const runtimeConfig = googleMapsConfig
   const productionApiKey =
     runtimeConfig.status === 'ready' && !runtimeConfig.config.testMode
@@ -114,27 +123,39 @@ export function AerialViewPreview({ company }: AerialViewPreviewProps) {
     if (!productionApiKey) return
 
     const controller = new AbortController()
-    setPreviewState({ status: 'loading' })
+    setPreviewState({ requestIdentity, result: { status: 'loading' } })
 
-    void lookupAerialView({
-      address: company.office.address,
-      apiKey: productionApiKey,
-      signal: controller.signal,
-    }).then(
-      (result) => {
-        if (!controller.signal.aborted) {
-          setPreviewState(result)
-        }
-      },
-      (error: unknown) => {
-        if (!controller.signal.aborted && !isAbortError(error)) {
-          setPreviewState({ status: 'error', error: normalizeError(error) })
-        }
-      },
-    )
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return
+
+      void lookupAerialView({
+        address: company.office.address,
+        apiKey: productionApiKey,
+        signal: controller.signal,
+      }).then(
+        (result) => {
+          if (!controller.signal.aborted) {
+            setPreviewState({ requestIdentity, result })
+          }
+        },
+        (error: unknown) => {
+          if (!controller.signal.aborted && !isAbortError(error)) {
+            setPreviewState({
+              requestIdentity,
+              result: { status: 'error', error: normalizeError(error) },
+            })
+          }
+        },
+      )
+    })
 
     return () => controller.abort()
-  }, [attempt, company.id, company.office.address, productionApiKey])
+  }, [company.office.address, productionApiKey, requestIdentity])
+
+  const result: PreviewResult =
+    previewState.requestIdentity === requestIdentity
+      ? previewState.result
+      : { status: 'loading' }
 
   let content: ReactNode
   if (runtimeConfig.status === 'error') {
@@ -148,20 +169,20 @@ export function AerialViewPreview({ company }: AerialViewPreviewProps) {
         Aerial View test preview for {company.name}
       </div>
     )
-  } else if (previewState.status === 'loading') {
-    content = <StateMessage announced>Loading Aerial View…</StateMessage>
-  } else if (previewState.status === 'active') {
-    content = <ActivePreview company={company} result={previewState} />
-  } else if (previewState.status === 'processing') {
+  } else if (result.status === 'loading') {
+    content = <StateMessage>Loading Aerial View…</StateMessage>
+  } else if (result.status === 'active') {
+    content = <ActivePreview company={company} result={result} />
+  } else if (result.status === 'processing') {
     content = <StateMessage>Aerial View is still processing for this office anchor.</StateMessage>
-  } else if (previewState.status === 'unavailable') {
+  } else if (result.status === 'unavailable') {
     content = <StateMessage>Aerial View unavailable for this office anchor.</StateMessage>
-  } else if (previewState.status === 'failed') {
+  } else if (result.status === 'failed') {
     content = <StateMessage>Aerial View could not be generated for this office anchor.</StateMessage>
   } else {
     content = (
       <RequestError
-        error={previewState.error}
+        error={result.error}
         onRetry={() => setAttempt((currentAttempt) => currentAttempt + 1)}
       />
     )
