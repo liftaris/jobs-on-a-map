@@ -57,7 +57,6 @@ export function CompanyFocusBanner({
           <div className="w-20 shrink-0">
             <PhotorealisticBuildingPreview
               company={company}
-              variant="compact"
               onActivate={() => openStreetView(company.id)}
             />
           </div>

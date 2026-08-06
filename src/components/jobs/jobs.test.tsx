@@ -229,9 +229,8 @@ describe('job browsing components', () => {
     expect(screen.getByRole('status')).toHaveTextContent(`street-view:${company.id}`)
   })
 
-  it('opens the selected company Street View from the expanded 3D detail preview', async () => {
-    const user = userEvent.setup()
-    render(
+  it('renders one deterministic Aerial View without expanded 3D or Street View in desktop details', () => {
+    const { container } = render(
       <OfficeViewProvider>
         <DesktopJobDetailPanel
           job={job}
@@ -240,15 +239,21 @@ describe('job browsing components', () => {
           onBack={vi.fn()}
           onSelectRelatedJob={vi.fn()}
         />
-        <OfficeViewStatus />
       </OfficeViewProvider>,
     )
+    const detail = container.querySelector<HTMLElement>('[data-job-detail-focus]')!
 
-    await user.click(screen.getByRole('button', { name: 'Open Street View' }))
-    expect(screen.getByRole('status')).toHaveTextContent(`street-view:${company.id}`)
+    expect(detail.querySelectorAll('[data-aerial-view-root]')).toHaveLength(1)
+    expect(detail.querySelectorAll('[data-3d-preview-root="expanded"]')).toHaveLength(0)
+    expect(within(detail).getByTestId('aerial-view-test-placeholder')).toHaveTextContent(
+      `Aerial View test preview for ${company.name}`,
+    )
+    expect(
+      within(detail).queryByRole('button', { name: 'Open Street View' }),
+    ).not.toBeInTheDocument()
   })
 
-  it('orders desktop detail identity before the expanded preview and job title', () => {
+  it('orders desktop detail identity before the Aerial View and job title', () => {
     const { container } = render(
       <OfficeViewProvider>
         <DesktopJobDetailPanel
@@ -261,7 +266,7 @@ describe('job browsing components', () => {
       </OfficeViewProvider>,
     )
     const identity = container.querySelector<HTMLElement>('[data-detail-company-identity]')!
-    const preview = container.querySelector<HTMLElement>('[data-3d-preview-root="expanded"]')!
+    const preview = container.querySelector<HTMLElement>('[data-aerial-view-root]')!
     const title = screen.getByRole('heading', { name: job.title })
 
     expect(identity.compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()

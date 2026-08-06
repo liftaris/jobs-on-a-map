@@ -169,12 +169,12 @@ describe('PhotorealisticBuildingPreview', () => {
     render(
       <PhotorealisticBuildingPreview
         company={company}
-        variant="compact"
         onActivate={onActivate}
       />,
     )
 
     expect(screen.getByTestId('3d-preview-fallback')).toBeVisible()
+    expect(screen.getByTestId('3d-preview-fallback')).toHaveClass('h-20')
     expect(screen.queryByTestId('deckgl-renderer')).not.toBeInTheDocument()
     expect(deckMockState.moduleLoads).toBe(0)
     expect(deckMockState.deckProps).toHaveLength(0)
@@ -195,6 +195,14 @@ describe('PhotorealisticBuildingPreview', () => {
     expect(screen.getByTestId('3d-canvas-surface')).toHaveClass('pointer-events-none')
     expect(screen.getByTestId('3d-canvas-surface')).toHaveClass('min-h-20')
     expect(latestDeckProps().controller).toBe(false)
+    expect(latestDeckProps().viewState).toMatchObject({
+      longitude: company.office.longitude,
+      latitude: company.office.latitude,
+      zoom: 14.75,
+      bearing: -25,
+      pitch: 50,
+    })
+    expect(latestDeckProps()).not.toHaveProperty('onViewStateChange')
     expect(latestDeckProps().useDevicePixels).toBe(1.5)
 
     expect(layerProps.data).toBe(GOOGLE_PHOTOREALISTIC_3D_TILES_ROOT_URL)
@@ -217,62 +225,24 @@ describe('PhotorealisticBuildingPreview', () => {
     }
   })
 
-  it('supports pointer interaction, keyboard orbit/zoom, reset, and Street View when expanded', async () => {
-    const user = userEvent.setup()
-    const onActivate = vi.fn()
-
-    render(
-      <PhotorealisticBuildingPreview
-        company={company}
-        variant="expanded"
-        onActivate={onActivate}
-      />,
+  it('renders only one compact root without expanded interaction controls', async () => {
+    const { container } = render(
+      <PhotorealisticBuildingPreview company={company} onActivate={vi.fn()} />,
     )
+
+    expect(container.querySelectorAll('[data-3d-preview-root="compact"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-3d-preview-root="expanded"]')).toHaveLength(0)
+
     revealPreview()
+    await screen.findByTestId('deckgl-renderer')
 
-    const region = await screen.findByRole('region', {
-      name: 'Interactive 3D view of Acme Labs at 123 Broadway, New York, NY',
-    })
-    expect(region.querySelector('.aspect-video')).not.toBeNull()
-    expect(screen.getByTestId('3d-canvas-surface')).toHaveClass('pointer-events-auto')
-    expect(latestDeckProps().controller).toMatchObject({
-      dragMode: 'rotate',
-      dragPan: true,
-      dragRotate: true,
-      inertia: false,
-      keyboard: false,
-      touchRotate: true,
-    })
-
-    const initialViewState = latestDeckProps().viewState as {
-      bearing: number
-      pitch: number
-      zoom: number
+    expect(
+      screen.queryByRole('region', { name: /Interactive 3D view/i }),
+    ).not.toBeInTheDocument()
+    for (const name of ['Zoom in', 'Zoom out', 'Reset 3D view', 'Open Street View']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
-
-    fireEvent.keyDown(region, { key: 'ArrowRight' })
-    expect((latestDeckProps().viewState as { bearing: number }).bearing).toBe(
-      initialViewState.bearing + 15,
-    )
-
-    fireEvent.keyDown(region, { key: 'ArrowUp' })
-    expect((latestDeckProps().viewState as { pitch: number }).pitch).toBe(
-      initialViewState.pitch + 5,
-    )
-
-    fireEvent.keyDown(region, { key: '+' })
-    expect((latestDeckProps().viewState as { zoom: number }).zoom).toBe(
-      initialViewState.zoom + 0.5,
-    )
-
-    await user.click(screen.getByRole('button', { name: 'Zoom out' }))
-    expect((latestDeckProps().viewState as { zoom: number }).zoom).toBe(initialViewState.zoom)
-
-    await user.click(screen.getByRole('button', { name: 'Reset 3D view' }))
-    expect(latestDeckProps().viewState).toMatchObject(initialViewState)
-
-    await user.click(screen.getByRole('button', { name: 'Open Street View' }))
-    expect(onActivate).toHaveBeenCalledOnce()
+    expect(screen.queryByText(/Use arrow keys to orbit/i)).not.toBeInTheDocument()
   })
 
   it('uses a deterministic zero-network placeholder in test mode without rendering Deck', () => {
@@ -292,21 +262,22 @@ describe('PhotorealisticBuildingPreview', () => {
     render(
       <PhotorealisticBuildingPreview
         company={company}
-        variant="expanded"
         onActivate={onActivate}
       />,
     )
     revealPreview()
 
     expect(screen.getByTestId('3d-preview-test-placeholder')).toBeVisible()
-    expect(screen.getByTestId('3d-preview-test-placeholder')).toHaveClass('aspect-video')
+    expect(screen.getByTestId('3d-preview-test-placeholder')).toHaveClass('h-20')
     expect(screen.queryByTestId('deckgl-renderer')).not.toBeInTheDocument()
     expect(deckMockState.moduleLoads).toBe(moduleLoadsBeforeRender)
     expect(deckMockState.deckProps).toHaveLength(0)
     expect(deckMockState.layerProps).toHaveLength(0)
     expect(fetchSpy).not.toHaveBeenCalled()
     expect(document.body.innerHTML).not.toContain('must-not-be-used')
-    fireEvent.click(screen.getByRole('button', { name: 'Open Street View' }))
+    fireEvent.click(screen.getByRole('button', {
+      name: 'Explore 3D view of Acme Labs at 123 Broadway, New York, NY',
+    }))
     expect(onActivate).toHaveBeenCalledOnce()
   })
 
@@ -318,7 +289,6 @@ describe('PhotorealisticBuildingPreview', () => {
     render(
       <PhotorealisticBuildingPreview
         company={company}
-        variant="compact"
         onActivate={vi.fn()}
       />,
     )
@@ -333,7 +303,6 @@ describe('PhotorealisticBuildingPreview', () => {
     render(
       <PhotorealisticBuildingPreview
         company={company}
-        variant="expanded"
         onActivate={vi.fn()}
       />,
     )
@@ -361,14 +330,13 @@ describe('PhotorealisticBuildingPreview', () => {
     expect(attribution).not.toHaveTextContent('<a')
   })
 
-  it('keeps raw tile errors local and retries with onActivate without duplicating renderers', async () => {
+  it('keeps raw tile and Deck errors local and retries without activation or duplicate renderers', async () => {
     const user = userEvent.setup()
     const onActivate = vi.fn()
 
     render(
       <PhotorealisticBuildingPreview
         company={company}
-        variant="expanded"
         onActivate={onActivate}
       />,
     )
@@ -392,12 +360,31 @@ describe('PhotorealisticBuildingPreview', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('503 raw tile failure')
     expect(screen.queryByTestId('deckgl-renderer')).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Retry 3D preview' }))
+    await user.click(screen.getByRole('button', { name: 'Retry 3D preview for Acme Labs' }))
 
     await waitFor(() => expect(screen.getByTestId('deckgl-renderer')).toBeVisible())
     expect(onActivate).not.toHaveBeenCalled()
     expect(deckMockState.layerProps).toHaveLength(2)
     expect(deckMockState.deckProps).toHaveLength(2)
     expect(latestLayerProps().id).not.toBe(firstLayerProps.id)
+    expect(screen.getAllByTestId('deckgl-renderer')).toHaveLength(1)
+
+    const secondLayerProps = latestLayerProps()
+    act(() => {
+      const onError = latestDeckProps().onError as (error: unknown) => void
+      onError(new Error('WebGL raw Deck failure'))
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent('WebGL raw Deck failure')
+    expect(screen.queryByTestId('deckgl-renderer')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Retry 3D preview for Acme Labs' }))
+
+    await waitFor(() => expect(screen.getByTestId('deckgl-renderer')).toBeVisible())
+    expect(onActivate).not.toHaveBeenCalled()
+    expect(deckMockState.layerProps).toHaveLength(3)
+    expect(deckMockState.deckProps).toHaveLength(3)
+    expect(latestLayerProps().id).not.toBe(secondLayerProps.id)
+    expect(screen.getAllByTestId('deckgl-renderer')).toHaveLength(1)
   })
 })

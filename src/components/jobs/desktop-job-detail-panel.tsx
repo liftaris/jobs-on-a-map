@@ -7,12 +7,11 @@ import {
   MapPinIcon,
 } from 'lucide-react'
 import { useEffect, useRef } from 'react'
+import { AerialViewPreview } from '@/components/aerial-view'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { useOfficeView } from '@/components/map/office-view-context'
-import { PhotorealisticBuildingPreview } from '@/components/three-d'
 import type { Company, Job } from '@/data/types'
 import { RelatedJobList } from './related-job-list'
 
@@ -49,7 +48,6 @@ export function DesktopJobDetailPanel({
   onBack,
   onSelectRelatedJob,
 }: DesktopJobDetailPanelProps) {
-  const { openStreetView } = useOfficeView()
   const detailRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -83,11 +81,7 @@ export function DesktopJobDetailPanel({
           </div>
         </header>
 
-        <PhotorealisticBuildingPreview
-          company={company}
-          variant="expanded"
-          onActivate={() => openStreetView(company.id)}
-        />
+        <AerialViewPreview company={company} />
 
         <header className="flex flex-col gap-3">
           <h2
