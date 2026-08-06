@@ -210,6 +210,7 @@ describe('browser job data source', () => {
       { suffix: 'live', title: 'Live Designer' },
     ])
     const staleError = new Error('stale refresh failed')
+    staleError.name = 'AbortError'
     const missingError = new Error('missing fetch failed')
     const fetchBoard = vi.fn<FetchBoard>((_config, company) => {
       if (company.id === 'stale') return Promise.reject(staleError)

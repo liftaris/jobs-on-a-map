@@ -1,4 +1,4 @@
-import type { Company, CompanyRegistryEntry, Dataset, Job } from '../types'
+import type { BoardConfig, Company, CompanyRegistryEntry, Dataset, Job } from '../types'
 import { fetchBoard as defaultFetchBoard, getBoardIdentity } from './adapters'
 import type { BoardCache, BoardProvider, BoardSnapshot } from './types'
 import { assertBoardSnapshot } from './validation'
@@ -37,7 +37,7 @@ type BrowserJobDataSourceOptions = {
 
 type ConfiguredBoard = {
   index: number
-  entry: CompanyRegistryEntry
+  config: BoardConfig
   company: Company
   provider: BoardProvider
   boardId: string
@@ -68,17 +68,29 @@ function toCompany(entry: CompanyRegistryEntry): Company {
     name: entry.name,
     domain: entry.domain,
     logoPath: entry.logoPath,
-    office: entry.office,
+    office: { ...entry.office },
+  }
+}
+
+function cloneBoardConfig(config: BoardConfig): BoardConfig {
+  switch (config.provider) {
+    case 'greenhouse':
+      return { provider: config.provider, boardToken: config.boardToken }
+    case 'ashby':
+      return { provider: config.provider, boardName: config.boardName }
+    case 'lever':
+      return { provider: config.provider, site: config.site }
   }
 }
 
 function toConfiguredBoard(entry: CompanyRegistryEntry, index: number): ConfiguredBoard {
-  const identity = getBoardIdentity(entry.board)
+  const config = cloneBoardConfig(entry.board)
+  const identity = getBoardIdentity(config)
   return {
     index,
-    entry,
+    config,
     company: toCompany(entry),
-    provider: entry.board.provider,
+    provider: config.provider,
     ...identity,
   }
 }
@@ -90,10 +102,6 @@ function isFresh(snapshot: BoardSnapshot, loadTime: number): boolean {
 
 function normalizeError(error: unknown): Error {
   return error instanceof Error ? error : new Error('Unknown job-board error')
-}
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === 'AbortError'
 }
 
 function createAbortError(): Error {
@@ -146,8 +154,14 @@ function boardError(
   }
 }
 
+function compareCodeUnits(left: string, right: string): number {
+  if (left < right) return -1
+  if (left > right) return 1
+  return 0
+}
+
 function compareJobs(left: Job, right: Job): number {
-  return left.title.localeCompare(right.title) || left.id.localeCompare(right.id)
+  return compareCodeUnits(left.title, right.title) || compareCodeUnits(left.id, right.id)
 }
 
 function aggregateDataset(
@@ -193,6 +207,8 @@ export function createBrowserJobDataSource({
   now = () => new Date(),
   delay = delayWithAbort,
 }: BrowserJobDataSourceOptions): JobDataSource {
+  if (registry.length === 0) throw new Error('Job-board registry must not be empty')
+
   const boards = registry.map(toConfiguredBoard)
 
   return {
@@ -214,7 +230,7 @@ export function createBrowserJobDataSource({
               snapshot,
             }
           } catch (error) {
-            if (signal.aborted || isAbortError(error)) return { board, kind: 'aborted' }
+            if (signal.aborted) return { board, kind: 'aborted' }
             return {
               board,
               kind: 'missing',
@@ -274,14 +290,14 @@ export function createBrowserJobDataSource({
       const refresh = async (board: ConfiguredBoard): Promise<void> => {
         let snapshot: BoardSnapshot
         try {
-          const value = await fetchBoard(board.entry.board, board.company, signal)
+          const value = await fetchBoard(board.config, board.company, signal)
           if (signal.aborted) {
             aborted = true
             return
           }
           snapshot = assertConfiguredSnapshot(value, board)
         } catch (error) {
-          if (signal.aborted || isAbortError(error)) {
+          if (signal.aborted) {
             aborted = true
             return
           }
@@ -294,7 +310,7 @@ export function createBrowserJobDataSource({
         try {
           await cache.write(snapshot)
         } catch (error) {
-          if (signal.aborted || isAbortError(error)) {
+          if (signal.aborted) {
             aborted = true
             return
           }
@@ -311,7 +327,7 @@ export function createBrowserJobDataSource({
             try {
               await delay(LEVER_REQUEST_INTERVAL_MS, signal)
             } catch (error) {
-              if (signal.aborted || isAbortError(error)) {
+              if (signal.aborted) {
                 aborted = true
                 return
               }
