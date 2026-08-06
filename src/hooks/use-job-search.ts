@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { dataset } from '@/data/jobs'
 import { createJobRepository } from '@/data/repository'
-import type { Job } from '@/data/types'
+import type { Dataset, Job } from '@/data/types'
 import { parseUrlState, serializeUrlState, type MobileView } from '@/lib/url-state'
 
-const repository = createJobRepository(dataset)
-
-export function useJobSearch() {
+export function useJobSearch(dataset: Dataset) {
+  const repository = useMemo(() => createJobRepository(dataset), [dataset])
   const initialState = useMemo(() => parseUrlState(window.location.search), [])
   const [query, setQuery] = useState(initialState.query)
   const [companyId, setCompanyId] = useState<string | undefined>(() =>
@@ -20,12 +18,16 @@ export function useJobSearch() {
   const companyFocusReturnRef = useRef<HTMLElement | null>(null)
   const jobFocusReturnRef = useRef<HTMLElement | null>(null)
   const jobFocusReturnIdRef = useRef<string | null>(null)
+  const previousFilterRef = useRef({ query, companyId })
 
-  const jobs = useMemo(() => repository.search({ query, companyId }), [query, companyId])
-  const groups = useMemo(() => repository.groupByCompany(jobs), [jobs])
+  const jobs = useMemo(
+    () => repository.search({ query, companyId }),
+    [companyId, query, repository],
+  )
+  const groups = useMemo(() => repository.groupByCompany(jobs), [jobs, repository])
   const selectedJob = useMemo(
     () => dataset.jobs.find((job) => job.id === selectedJobId),
-    [selectedJobId],
+    [dataset.jobs, selectedJobId],
   )
   const selectedJobCompany = selectedJob ? repository.getCompany(selectedJob.companyId) : undefined
   const selectedCompanyJobs = useMemo(
@@ -37,7 +39,7 @@ export function useJobSearch() {
             )
             .toSorted((left, right) => left.title.localeCompare(right.title))
         : [],
-    [selectedJob],
+    [dataset.jobs, selectedJob],
   )
   const selectedCompany = companyId ? repository.getCompany(companyId) : undefined
 
@@ -48,12 +50,32 @@ export function useJobSearch() {
   }, [query, companyId, view])
 
   useEffect(() => {
-    setSelectedJobId((currentJobId) =>
-      currentJobId && !jobs.some((job) => job.id === currentJobId)
+    if (companyId && !repository.getCompany(companyId)) {
+      setCompanyId(undefined)
+      setHighlightedCompanyId(undefined)
+      return
+    }
+
+    setHighlightedCompanyId((currentCompanyId) =>
+      currentCompanyId && !repository.getCompany(currentCompanyId)
         ? undefined
-        : currentJobId,
+        : currentCompanyId,
     )
-  }, [jobs])
+  }, [companyId, repository])
+
+  useEffect(() => {
+    const previousFilter = previousFilterRef.current
+    const filterChanged =
+      previousFilter.query !== query || previousFilter.companyId !== companyId
+    previousFilterRef.current = { query, companyId }
+
+    setSelectedJobId((currentJobId) => {
+      if (!currentJobId) return currentJobId
+      if (!dataset.jobs.some((job) => job.id === currentJobId)) return undefined
+      if (filterChanged && !jobs.some((job) => job.id === currentJobId)) return undefined
+      return currentJobId
+    })
+  }, [companyId, dataset.jobs, jobs, query])
 
   function selectCompany(nextCompanyId: string): void {
     if (document.activeElement instanceof HTMLElement) {

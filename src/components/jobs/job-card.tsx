@@ -8,10 +8,12 @@ import { Button } from '@/components/ui/button'
 import type { Company, Job } from '@/data/types'
 
 function postingAge(publishedAt: string | undefined, capturedAt: string): string {
-  if (!publishedAt) return 'Snapshot'
+  if (!publishedAt) return 'Date unavailable'
   const published = new Date(publishedAt)
   const captured = new Date(`${capturedAt}T23:59:59Z`)
-  if (Number.isNaN(published.getTime()) || Number.isNaN(captured.getTime())) return 'Snapshot'
+  if (Number.isNaN(published.getTime()) || Number.isNaN(captured.getTime())) {
+    return 'Date unavailable'
+  }
 
   const days = Math.max(0, Math.floor((captured.getTime() - published.getTime()) / 86_400_000))
   if (days === 0) return 'Today'

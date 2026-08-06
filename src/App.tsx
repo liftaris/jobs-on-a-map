@@ -1,13 +1,20 @@
+import { JobDataBoundary, JobDataNotice, type ReadyJobDataState } from '@/components/jobs/job-data-boundary'
 import { JobDetailSheet } from '@/components/jobs/job-detail-sheet'
 import { AppHeader } from '@/components/layout/app-header'
 import { DesktopWorkspace } from '@/components/layout/desktop-workspace'
 import { MobileWorkspace } from '@/components/layout/mobile-workspace'
 import { SearchBar } from '@/components/search/search-bar'
+import type { JobDataSource } from '@/data/job-boards/data-source'
+import { useJobData } from '@/hooks/use-job-data'
 import { useJobSearch } from '@/hooks/use-job-search'
 import { useMediaQuery } from '@/hooks/use-media-query'
 
-export default function App() {
-  const search = useJobSearch()
+export type AppProps = {
+  jobDataSource: JobDataSource
+}
+
+function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
+  const search = useJobSearch(jobDataState.dataset)
   const isDesktop = useMediaQuery('(min-width: 1024px)')
 
   const resetSearch = () => {
@@ -36,7 +43,7 @@ export default function App() {
       <AppHeader />
       <section
         aria-label="Search controls"
-        className="flex min-h-16 items-center gap-3 border-b border-border bg-background px-4 py-2 lg:px-6"
+        className="flex min-h-16 flex-wrap items-center gap-3 border-b border-border bg-background px-4 py-2 lg:flex-nowrap lg:px-6"
       >
         <SearchBar
           query={search.query}
@@ -44,6 +51,7 @@ export default function App() {
           resultCount={search.jobs.length}
           companyCount={search.groups.length}
         />
+        <JobDataNotice state={jobDataState} />
         <span className="sr-only" aria-live="polite">
           {search.jobs.length} jobs at {search.groups.length} companies
         </span>
@@ -69,5 +77,15 @@ export default function App() {
         />
       ) : null}
     </div>
+  )
+}
+
+export default function App({ jobDataSource }: AppProps) {
+  const { state, retry } = useJobData(jobDataSource)
+
+  return (
+    <JobDataBoundary state={state} retry={retry}>
+      {state.status === 'ready' ? <ReadyApp jobDataState={state} /> : null}
+    </JobDataBoundary>
   )
 }

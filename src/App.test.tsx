@@ -1,11 +1,67 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BoardError, JobDataSource, JobDataState } from '@/data/job-boards/data-source'
+import { testDataset } from '@/test/fixtures/job-dataset'
 import App from './App'
 
 vi.mock('@/components/map/job-map', () => ({
   JobMap: () => <div data-testid="job-map">Map</div>,
 }))
+
+type Deferred<T> = {
+  promise: Promise<T>
+  resolve(value: T): void
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise
+  })
+  return { promise, resolve }
+}
+
+function readyState(): JobDataState {
+  return {
+    status: 'ready',
+    dataset: testDataset,
+    staleBoardIds: [],
+    errors: [],
+  }
+}
+
+function createReadySource(): JobDataSource {
+  return {
+    load(signal, emit) {
+      if (!signal.aborted) emit(readyState())
+      return Promise.resolve()
+    },
+  }
+}
+
+function createDeferredSource() {
+  const started = deferred<void>()
+  const finished = deferred<void>()
+  let emitState: ((state: JobDataState) => void) | undefined
+
+  return {
+    source: {
+      load(_signal, emit) {
+        emitState = emit
+        started.resolve(undefined)
+        return finished.promise
+      },
+    } satisfies JobDataSource,
+    started: started.promise,
+    emitReady() {
+      if (!emitState) throw new Error('Deferred source has not started')
+      emitState(readyState())
+      finished.resolve(undefined)
+      return finished.promise
+    },
+  }
+}
 
 function setDesktop(matches: boolean) {
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
@@ -26,24 +82,18 @@ describe('App', () => {
     window.history.replaceState(null, '', '/?q=Klaviyo')
   })
 
-  it('renders only the monogram and product name in the header', () => {
-    render(<App />)
+  it('renders a focused search result and updates the URL', async () => {
+    const user = userEvent.setup()
+    render(<App jobDataSource={createReadySource()} />)
 
+    const search = await screen.findByLabelText('Search job titles or companies')
     const heading = screen.getByRole('heading', { name: 'Job on a Map' })
     const header = heading.closest('header')
     expect(header).toHaveTextContent(/^JM\s*Job on a Map$/)
     expect(screen.queryByText('Static snapshot')).not.toBeInTheDocument()
-  })
-
-  it('renders a focused static search result and updates the URL', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-
-    expect(screen.getByRole('heading', { name: 'Job on a Map' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Search job titles or companies')).toHaveValue('Klaviyo')
+    expect(search).toHaveValue('Klaviyo')
     expect(screen.getAllByText('Klaviyo').length).toBeGreaterThan(0)
 
-    const search = screen.getByLabelText('Search job titles or companies')
     await user.clear(search)
     await user.type(search, 'Algolia')
     expect(window.location.search).toContain('q=Algolia')
@@ -52,8 +102,8 @@ describe('App', () => {
 
   it('switches to the mobile map view', async () => {
     const user = userEvent.setup()
-    render(<App />)
-    await user.click(screen.getByRole('radio', { name: 'Show office map' }))
+    render(<App jobDataSource={createReadySource()} />)
+    await user.click(await screen.findByRole('radio', { name: 'Show office map' }))
     expect(screen.getByTestId('job-map')).toBeInTheDocument()
     expect(window.location.search).toContain('view=map')
   })
@@ -61,9 +111,9 @@ describe('App', () => {
   it('replaces the one-column desktop list with job details and related listings', async () => {
     const user = userEvent.setup()
     setDesktop(true)
-    const { container } = render(<App />)
+    const { container } = render(<App jobDataSource={createReadySource()} />)
 
-    const initialJobTrigger = screen.getByRole('button', {
+    const initialJobTrigger = await screen.findByRole('button', {
       name: 'Account Executive, Large Enterprise',
     })
     await user.click(initialJobTrigger)
@@ -96,10 +146,10 @@ describe('App', () => {
     const user = userEvent.setup()
     setDesktop(true)
     window.history.replaceState(null, '', '/?q=Large%20Enterprise')
-    render(<App />)
+    render(<App jobDataSource={createReadySource()} />)
 
     await user.click(
-      screen.getByRole('button', { name: 'Account Executive, Large Enterprise' }),
+      await screen.findByRole('button', { name: 'Account Executive, Large Enterprise' }),
     )
     await user.click(screen.getByRole('button', { name: /Account Executive, Mid-Enterprise/ }))
 
@@ -107,5 +157,48 @@ describe('App', () => {
       screen.getByRole('heading', { name: 'Account Executive, Mid-Enterprise' }),
     ).toBeInTheDocument()
     expect(screen.getByRole('complementary', { name: 'Job details' })).toBeInTheDocument()
+  })
+
+  it('resolves the semantic loading state into the normal application', async () => {
+    const controlled = createDeferredSource()
+    render(<App jobDataSource={controlled.source} />)
+
+    expect(screen.getByRole('status')).toBeInTheDocument()
+    await controlled.started
+    await act(async () => {
+      await controlled.emitReady()
+    })
+
+    expect(await screen.findByLabelText('Search job titles or companies')).toBeInTheDocument()
+  })
+
+  it('retries a total board error and renders the recovered dataset', async () => {
+    const user = userEvent.setup()
+    const failure = new Error('Squarespace public board request failed')
+    const boardError: BoardError = {
+      companyId: 'squarespace',
+      provider: 'greenhouse',
+      boardId: 'squarespace',
+      phase: 'fetch',
+      error: failure,
+    }
+    let attempt = 0
+    const source: JobDataSource = {
+      load: vi.fn((signal, emit) => {
+        attempt += 1
+        if (!signal.aborted) {
+          emit(attempt === 1 ? { status: 'error', errors: [boardError] } : readyState())
+        }
+        return Promise.resolve()
+      }),
+    }
+
+    render(<App jobDataSource={source} />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(failure.message)
+    await user.click(screen.getByRole('button', { name: /retry/i }))
+
+    expect(await screen.findByLabelText('Search job titles or companies')).toBeInTheDocument()
+    expect(source.load).toHaveBeenCalledTimes(2)
   })
 })
