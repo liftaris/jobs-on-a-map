@@ -14,6 +14,23 @@ import {
 
 const PROVIDER = 'greenhouse'
 
+function normalizeSourceUrl(value: unknown, context: string): string {
+  const sourceUrl = expectString(value, context)
+  let protocol: string
+
+  try {
+    protocol = new URL(sourceUrl).protocol
+  } catch {
+    throw new Error(`${context} must be a valid URL`)
+  }
+
+  if (protocol === 'https:') return expectHttpsUrl(sourceUrl, context)
+  if (protocol !== 'http:') throw new Error(`${context} must be an HTTP or HTTPS URL`)
+
+  // Some Greenhouse custom boards return HTTP canonicals that redirect protocol-only to HTTPS.
+  return expectHttpsUrl(sourceUrl.replace(/^http:/i, 'https:'), context)
+}
+
 export function parseGreenhouseBoard(
   value: unknown,
   config: GreenhouseBoardConfig,
@@ -33,7 +50,7 @@ export function parseGreenhouseBoard(
     const record = expectRecord(rawRecord, context)
     const providerJobId = expectNumericId(record.id, `${context} id`)
     const title = expectString(record.title, `${context} title`)
-    const sourceUrl = expectHttpsUrl(record.absolute_url, `${context} absolute_url`)
+    const sourceUrl = normalizeSourceUrl(record.absolute_url, `${context} absolute_url`)
     const location = expectRecord(record.location, `${context} location`)
     const locationLabel = expectString(location.name, `${context} location.name`)
     const publishedAt = expectOptionalTimestamp(

@@ -18,6 +18,7 @@ function mapWorkplaceType(value: unknown, context: string): WorkplaceType {
   const workplaceType = expectOptionalString(value, context)
   switch (workplaceType) {
     case 'on-site':
+    case 'onsite':
       return 'onsite'
     case 'remote':
       return 'remote'
@@ -49,7 +50,10 @@ export function parseLeverBoard(
     const title = expectString(record.text, `${context} text`)
     const sourceUrl = expectHttpsUrl(record.hostedUrl, `${context} hostedUrl`)
     const categories = expectRecord(record.categories, `${context} categories`)
-    const primaryLocation = expectString(categories.location, `${context} categories.location`)
+    const primaryLocation = expectOptionalString(
+      categories.location,
+      `${context} categories.location`,
+    )
     const rawAllLocations = expectArray(
       categories.allLocations,
       `${context} categories.allLocations`,
@@ -63,7 +67,9 @@ export function parseLeverBoard(
       categories.department,
       `${context} categories.department`,
     )
-    const eligibleLocation = findEligibleNycLocation([primaryLocation, ...allLocations])
+    const locationCandidates =
+      primaryLocation === undefined ? allLocations : [primaryLocation, ...allLocations]
+    const eligibleLocation = findEligibleNycLocation(locationCandidates)
 
     if (eligibleLocation === undefined) continue
 

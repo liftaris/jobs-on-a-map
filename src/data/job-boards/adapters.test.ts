@@ -25,7 +25,7 @@ const greenhousePayload = {
     {
       id: 101,
       title: 'Greenhouse Engineer',
-      absolute_url: 'https://boards.greenhouse.io/fixture/jobs/101?source=contract',
+      absolute_url: 'http://boards.greenhouse.io/fixture/jobs/101?source=contract',
       location: { name: 'New York, New York, United States' },
       first_published: '2026-08-01T09:30:00-04:00',
       content: '<p>Not part of the normalized contract.</p>',
@@ -87,12 +87,12 @@ const leverPayload = [
     text: 'Lever Analyst',
     hostedUrl: 'https://jobs.lever.co/fixture/job-1?source=contract',
     categories: {
-      location: 'Remote - US',
+      location: null,
       allLocations: ['Remote - US', 'New York, NY'],
       team: 'Analytics',
       department: 'Operations',
     },
-    workplaceType: 'on-site',
+    workplaceType: 'onsite',
     createdAt: 1_786_032_000_000,
     descriptionPlain: 'Not part of the normalized contract.',
     salaryRange: { min: 1, max: 2 },
