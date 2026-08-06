@@ -1,7 +1,8 @@
 import { companyRegistry } from '@/data/company-registry'
 import type { Company, Dataset, Job } from '@/data/types'
 
-const FIXTURE_DATE = '2026-01-15T12:00:00.000Z'
+const FIXTURE_CAPTURED_AT = '2026-01-15'
+const FIXTURE_PUBLISHED_AT = '2026-01-15T12:00:00.000Z'
 
 function createFixtureJob(companyId: string, fixtureJobId: string, title: string): Job {
   return {
@@ -12,8 +13,8 @@ function createFixtureJob(companyId: string, fixtureJobId: string, title: string
     workplaceType: 'unknown',
     source: 'greenhouse',
     sourceUrl: `https://example.test/jobs/${companyId}/${fixtureJobId}`,
-    publishedAt: FIXTURE_DATE,
-    capturedAt: FIXTURE_DATE,
+    publishedAt: FIXTURE_PUBLISHED_AT,
+    capturedAt: FIXTURE_CAPTURED_AT,
   }
 }
 
@@ -59,7 +60,7 @@ const jobs: Job[] = [
 ]
 
 export const testDataset: Dataset = {
-  capturedAt: FIXTURE_DATE,
+  capturedAt: FIXTURE_CAPTURED_AT,
   companies,
   jobs,
 }
