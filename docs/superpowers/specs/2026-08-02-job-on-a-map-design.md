@@ -1,10 +1,12 @@
 # Job on a Map PoC Design
 
+> **Data acquisition update, 2026-08-06:** The static acquisition, loading, and freshness decisions from the original version of this document are superseded by [`2026-08-06-direct-job-board-data-design.md`](2026-08-06-direct-job-board-data-design.md). The product, map, visual, and accessibility contracts remain in force. The affected sections below describe the implemented direct job-board runtime.
+
 ## Product goal
 
 Build a polished, genuinely useful map-first browser for current openings at selected NYC technology companies. The PoC proves that real job listings become easier to evaluate when the company's physical office is the primary navigation unit.
 
-The initial snapshot will contain at least 20 companies, at least 100 current openings, and one curated primary Manhattan office per company. Every opening at a selected company is eligible when its posting is NYC-labeled. A role that says only “New York, NY” is attached to that company's primary NYC office.
+The runtime uses a curated registry of 20 companies, with one primary Manhattan office anchor and one reviewed public board identifier per company. It loads NYC-eligible openings directly from anonymous job-board APIs, so the number of visible openings changes with provider inventory and has no fixed product contract. A role is eligible only when its provider-supplied location includes `New York`, `NYC`, or `Manhattan`; an eligible role is attached to the company's office anchor without claiming a verified office assignment.
 
 ## Locked scope
 
@@ -16,9 +18,10 @@ The initial snapshot will contain at least 20 companies, at least 100 current op
 - Keyword search across job title and company name.
 - Selecting a marker filters and focuses the list on that company.
 - Selecting a result exposes useful metadata and a direct link to the canonical posting.
-- A static, checked-in snapshot of real openings from public company job boards.
+- Direct anonymous browser loading through Greenhouse, Ashby, and Lever adapters. The current 20-company registry is Greenhouse-backed.
+- A six-hour per-board browser cache with stale-while-revalidate behavior.
 - Building-aware handling when multiple companies occupy the same address.
-- Loading, empty, and map-unavailable states.
+- Loading, partial-data, stale-data, total job-data failure, empty, and map-unavailable states.
 - Keyboard navigation, visible focus, reduced-motion behavior, and touch targets.
 
 ### Deferred
@@ -28,8 +31,8 @@ The initial snapshot will contain at least 20 companies, at least 100 current op
 - Building/tower search.
 - Department, salary, seniority, and other advanced filters.
 - Authentication, saved jobs, alerts, applications, or user profiles.
-- Automated refresh or a reusable ingestion pipeline.
-- Five-borough dataset coverage. The schema supports it, but the snapshot is Manhattan-focused.
+- A scheduled or server-side collector, shared cache, same-origin Cloudflare Worker, or Pages Function. The browser already revalidates each board automatically after six hours.
+- Five-borough registry coverage. The schema supports it, but the curated office anchors and eligibility boundary remain Manhattan-focused.
 
 ## Technical decisions
 
@@ -47,13 +50,17 @@ The expanded desktop detail seam instead mounts a 16:9 Google Aerial View API su
 
 The production runtime requires a billing-enabled, referrer-restricted browser key plus a Google Map ID, with the Maps JavaScript API, Map Tiles API, and Aerial View API enabled. Standard unit and browser suites use deterministic zero-network map and Aerial View adapters. Commute routing remains deferred; no distance, travel-time, or transit claim is inferred from the map or flyover.
 
-### Static data over Supabase
+### Curated registry and direct board data instead of Supabase
 
-Use a typed checked-in data module, not Supabase. The PoC has no auth, writes, personalization, server filtering, or refresh pipeline. A remote database would add latency, credentials, failure states, and deployment setup while providing no user-facing capability. The data boundary will be a small repository interface so Supabase can replace the static adapter without changing UI components when live updates become necessary.
+Use a typed checked-in company registry plus a direct browser job-data source, not Supabase. The PoC has no auth, writes, personalization, server filtering, backend, or database. A remote database would add credentials and deployment setup without providing a user-facing capability. Provider results are normalized behind one data boundary and stored per board in browser Cache Storage for six hours. The pure repository receives the current dataset, so search, map, and job components do not depend on provider payloads.
 
-### Public ATS endpoints for source acquisition
+### Public ATS endpoints for runtime acquisition
 
-Use the companies' canonical job pages and their documented public board feeds to assemble the one-time snapshot. Greenhouse GET board data is public and requires no authentication.[1] Ashby's public posting endpoint exposes published jobs, workplace type, description, location, and optional compensation.[2] Lever's public Postings API exposes location, team/department, workplace type, salary range, and canonical URLs.[3] The finished dataset is hand-reviewed and checked in; no collector is shipped.
+Load reviewed company boards from documented anonymous Greenhouse, Ashby, and Lever posting endpoints.[1][2][3] The current registry uses Greenhouse for all 20 companies; Ashby and Lever adapters are available for future reviewed entries. Adapters own endpoint construction, response validation, conservative NYC filtering, field mapping, and canonical URL selection. Board identifiers are curated rather than discovered, and the application performs no broad crawl. Raw provider payloads and full descriptions are discarded after normalization. There is no scheduled or server-side collector.
+
+### Browser cache and Cloudflare traffic boundary
+
+Use versioned browser Cache Storage entries per board. A fresh entry is reused without a provider request for six hours. A stale entry renders immediately and revalidates in the background; a failed refresh never replaces valid cached data. Cache Storage is per visitor, so direct browser requests are acceptable for local use and a low-traffic static Cloudflare Pages deployment only. Before meaningful public traffic, provider fetching should move behind a same-origin Cloudflare Worker or Pages Function with a shared cache. That server boundary and shared cache are deferred and are not implemented in this PoC.
 
 ## Information architecture
 
@@ -113,8 +120,9 @@ Markers are true buttons mirrored by list results. Arrow keys move among visible
 
 ## Components and boundaries
 
-- `data/jobs.ts`: immutable typed snapshot.
-- `data/repository.ts`: query adapter for keyword filtering, company grouping, and result counts.
+- `data/company-registry.ts`: curated company identities, board identifiers, logos, and office anchors.
+- `data/job-boards/`: Greenhouse, Ashby, and Lever adapters, normalized validation, per-board browser cache, and the asynchronous data source.
+- `data/repository.ts`: pure query adapter for keyword filtering, company grouping, and result counts over the current dataset.
 - `lib/marker-layout.ts`: pure projection-independent collision grouping and constellation offsets.
 - `components/map/job-map.tsx`: Google map lifecycle, camera, packed markers, and Map/Street View mode surface.
 - `components/map/street-view-controller.tsx`: one managed selected-office panorama.
@@ -128,7 +136,8 @@ Markers are true buttons mirrored by list results. Arrow keys move among visible
 - `components/jobs/job-detail-sheet.tsx`: mobile metadata view, canonical source link, and related listings.
 - `components/layout/desktop-workspace.tsx`: list/detail rail plus persistent map composition.
 - `components/layout/mobile-workspace.tsx`: map/list switching and bottom sheets.
-- `store/use-job-search.ts`: URL-backed query and selection state.
+- `hooks/use-job-data.ts`: loading, ready, stale, partial, error, and retry lifecycle for the browser data source.
+- `hooks/use-job-search.ts`: dataset-backed URL query and selection state.
 
 Shadcn primitives provide Button, Input, Badge, Card, ScrollArea, Sheet, Drawer, and Tooltip behavior. Product-specific map and job components compose those primitives rather than restyling ad hoc controls.
 
@@ -137,6 +146,11 @@ The product uses shadcn's default Slate token palette in light mode. Product-spe
 ## Data model
 
 ```ts
+type BoardConfig =
+  | { provider: "greenhouse"; boardToken: string }
+  | { provider: "ashby"; boardName: string }
+  | { provider: "lever"; site: string }
+
 type Company = {
   id: string
   name: string
@@ -145,10 +159,13 @@ type Company = {
   office: {
     label: string
     address: string
-    building?: string
     latitude: number
     longitude: number
   }
+}
+
+type CompanyRegistryEntry = Company & {
+  board: BoardConfig
 }
 
 type Job = {
@@ -157,53 +174,78 @@ type Job = {
   title: string
   locationLabel: string
   team?: string
-  workplaceType?: "onsite" | "hybrid" | "remote" | "unknown"
+  department?: string
+  workplaceType: "onsite" | "hybrid" | "remote" | "unknown"
   salary?: { min: number; max: number; currency: "USD"; interval: "year" }
   source: "greenhouse" | "ashby" | "lever" | "company"
   sourceUrl: string
   publishedAt?: string
   capturedAt: string
 }
+
+type BoardSnapshot = {
+  cacheKey: string
+  companyId: string
+  provider: "greenhouse" | "ashby" | "lever"
+  fetchedAt: string
+  jobs: Job[]
+}
+
+type Dataset = {
+  capturedAt: string
+  companies: Company[]
+  jobs: Job[]
+}
 ```
 
-`workplaceType` is retained because public ATS feeds already expose it, but no policy filter or schedule claim is shown in this phase. Hybrid days-per-week is a distinct future field and must never be inferred from workplace type.
+`workplaceType` is retained because public ATS feeds already expose it, but no policy filter or schedule claim is shown in this phase. Hybrid days-per-week is a distinct future field and must never be inferred from workplace type. `fetchedAt` is the successful board retrieval time, each job's `capturedAt` is the date derived from that value, and the aggregate dataset date is the oldest retrieval date among boards currently contributing jobs. None of those values proves that a posting remains open; the canonical posting is authoritative.
 
 ## State and data flow
 
-1. Load the static dataset synchronously.
-2. Parse `q`, `company`, and `view` from the URL.
-3. Normalize the keyword and filter title/company with deterministic case-insensitive matching.
-4. Group filtered jobs by company and derive marker counts.
-5. Render markers only for companies with at least one filtered result.
-6. Synchronize hover/focus/selection between the map and list without coupling component internals.
-7. Preserve search and company focus in the URL so refresh and sharing reproduce the view.
+1. Read and validate the versioned Cache Storage entry for each reviewed registry board.
+2. Reuse entries younger than six hours without network activity.
+3. Render stale entries immediately and revalidate them in the background; fetch never-cached boards before initial loading settles.
+4. Aggregate successful and valid cached boards in registry order. Surface a partial warning when an uncached board fails, or a total error with retry when no board contributes data.
+5. Pass the current normalized dataset into the pure repository and `useJobSearch`.
+6. Parse `q`, `company`, and `view` from the URL.
+7. Normalize the keyword, filter title/company with deterministic case-insensitive matching, group jobs by company, and derive marker counts.
+8. Render markers only for companies with at least one filtered result and synchronize hover, focus, and selection between the map and list.
+9. Preserve search and company focus in the URL so refresh and sharing reproduce the view.
 
 ## Error handling
 
 - A map style/network failure shows a designed error panel while the fully functional results list remains available.
 - A missing logo renders a deterministic local monogram, never a broken image.
 - Invalid URL parameters are ignored and replaced on the next state change.
-- Stale source links remain visibly labeled as external; the app does not claim an opening is live beyond the dataset capture date.
+- A failed board refresh retains valid cached data and marks that board stale.
+- A failed never-cached board is omitted while successful boards remain visible with a partial-data warning.
+- If every board is unavailable without cache, the shell shows a dedicated job-data error and retry action.
+- Retrieval and publication dates are labeled conservatively; the app does not claim that a listing is live merely because it was recently fetched.
 - No silent fallback data or fabricated salary, policy, address, or job metadata.
 
 ## Testing
 
-- Unit tests for query normalization, title/company matching, grouping, URL-state parsing, and collision-layout determinism.
+- Unit tests for provider adapters, NYC filtering, six-hour cache behavior, partial and stale failure paths, query normalization, title/company matching, grouping, URL-state parsing, and collision-layout determinism.
 - Component tests for search, clear, empty state, marker/list selection synchronization, keyboard actions, and mobile view switching.
 - Browser tests at desktop and mobile widths for first render, search, marker focus, list navigation, sheets, and external links.
 - Accessibility checks for names, roles, focus order, contrast, touch size, and reduced motion.
+- Standard Vitest and Playwright suites use explicit deterministic test sources and make no map or job-board network requests. The opt-in billable Google-live smoke test uses live map and job-board data.
 - Production build, lint, typecheck, unit tests, and browser smoke tests must all pass before delivery.
 
 ## Acceptance criteria
 
-- At least 20 companies and 100 real NYC openings appear from the checked-in snapshot.
-- Every company has a curated Manhattan office, local logo asset or monogram fallback, and at least one opening.
+- The curated 20-company registry loads its current Greenhouse boards through the direct anonymous browser data source. Ashby and Lever remain supported adapter options for reviewed future entries.
+- Every registry company has a curated Manhattan office anchor, local logo asset or monogram fallback, and reviewed board identifier. No fixed opening count or per-company opening minimum is asserted against changing provider inventory.
+- Fresh per-board cache entries make no provider request for six hours; stale entries render immediately and revalidate without losing valid cached data on failure.
+- A never-cached board failure produces truthful partial or total-error behavior rather than fallback listings.
 - Search updates both list and marker counts immediately.
 - No conventional anonymous numbered cluster is used.
 - A dense Midtown view remains usable without requiring zoom to identify companies.
 - Desktop and mobile each provide complete search, map, list, selection, related-company-listing, and outbound-application flows.
 - On desktop, opening a card replaces the one-column list rail with an expanded detail sidebar while preserving the map.
-- The app can run from a fresh checkout with documented Google credentials; standard automated tests run without credentials or Google requests.
+- The app requires no job-data key, backend, or database. The production map runtime uses documented Google credentials.
+- Standard automated tests run without credentials, Google requests, or job-board provider requests. The Google-live smoke test remains explicit, opt-in, and billable.
+- A same-origin Cloudflare Worker or Pages Function and shared cache remain deferred and unimplemented.
 
 ## Sources
 
