@@ -27,12 +27,6 @@ describe('job repository', () => {
     expect(results.every((job) => job.companyId === 'squarespace')).toBe(true)
   })
 
-  it('applies company focus after keyword matching', () => {
-    const results = repository.search({ query: 'engineer', companyId: 'cockroach-labs' })
-    expect(results.length).toBeGreaterThan(0)
-    expect(results.every((job) => job.companyId === 'cockroach-labs')).toBe(true)
-  })
-
   it('groups results in dataset company order with stable title ordering', () => {
     const groups = repository.groupByCompany(repository.search({ query: '' }))
     expect(groups[0]?.company.id).toBe(testDataset.companies[0]?.id)

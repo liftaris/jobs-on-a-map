@@ -74,7 +74,9 @@ vi.mock('./street-view-controller', () => ({
 }))
 
 vi.mock('@vis.gl/react-google-maps', () => ({
+  AdvancedMarkerAnchorPoint: { BOTTOM: 'BOTTOM', CENTER: 'CENTER' },
   ColorScheme: { LIGHT: 'LIGHT' },
+  RenderingType: { VECTOR: 'VECTOR' },
   Map: (props: {
     children?: ReactNode
     colorScheme?: string
@@ -213,11 +215,16 @@ describe('JobMap', () => {
     expect(screen.queryByText('Marker key')).not.toBeInTheDocument()
   })
 
-  it('switches the zero-network surface with a persistent accessible mode toggle', async () => {
+  it('switches the zero-network surface with the detail-only mode toggle', async () => {
     const user = userEvent.setup()
     render(
       <OfficeViewProvider>
-        <JobMap {...defaultProps} selectedCompanyId="acme" />
+        <JobMap
+          {...defaultProps}
+          detailCompanyId="acme"
+          selectedCompanyId="acme"
+          showViewModeControl
+        />
       </OfficeViewProvider>,
     )
 
@@ -246,7 +253,7 @@ describe('JobMap', () => {
   it('disables Street View actionably until a visible company is selected', () => {
     render(
       <OfficeViewProvider>
-        <JobMap {...defaultProps} />
+        <JobMap {...defaultProps} showViewModeControl />
       </OfficeViewProvider>,
     )
 
@@ -262,7 +269,7 @@ describe('JobMap', () => {
     render(
       <OfficeViewProvider>
         <ExternalStreetViewControl />
-        <JobMap {...defaultProps} />
+        <JobMap {...defaultProps} showViewModeControl />
       </OfficeViewProvider>,
     )
 
@@ -279,7 +286,7 @@ describe('JobMap', () => {
     const user = userEvent.setup()
     const { rerender } = render(
       <OfficeViewProvider>
-        <JobMap {...defaultProps} selectedCompanyId="acme" />
+        <JobMap {...defaultProps} selectedCompanyId="acme" showViewModeControl />
       </OfficeViewProvider>,
     )
 
@@ -288,7 +295,7 @@ describe('JobMap', () => {
 
     rerender(
       <OfficeViewProvider>
-        <JobMap {...defaultProps} groups={[]} />
+        <JobMap {...defaultProps} groups={[]} showViewModeControl />
       </OfficeViewProvider>,
     )
 
@@ -305,7 +312,7 @@ describe('JobMap', () => {
     const user = userEvent.setup()
     render(
       <OfficeViewProvider>
-        <JobMap {...defaultProps} selectedCompanyId="acme" />
+        <JobMap {...defaultProps} selectedCompanyId="acme" showViewModeControl />
       </OfficeViewProvider>,
     )
 
@@ -396,7 +403,9 @@ describe('JobMap', () => {
     await settleGoogleMap()
 
     expect(await screen.findByRole('button', { name: /Acme Labs, 2 open jobs/ })).toBeVisible()
-    expect(screen.getByTestId('advanced-marker')).toHaveAttribute('data-position', '40.747,-73.987')
+    for (const marker of screen.getAllByTestId('advanced-marker')) {
+      expect(marker).toHaveAttribute('data-position', '40.747,-73.987')
+    }
   })
 
   it('keeps CompanyMarker as the sole pointer and focus target inside AdvancedMarker', async () => {
@@ -408,11 +417,13 @@ describe('JobMap', () => {
     const marker = await screen.findByRole('button', { name: /Acme Labs, 2 open jobs/ })
     expect(marker).toHaveClass('pointer-events-auto')
     expect(screen.getAllByRole('button', { name: /Acme Labs/ })).toHaveLength(1)
-    expect(googleMockState.advancedMarkerProps).toHaveLength(1)
-    expect(googleMockState.advancedMarkerProps[0]).not.toHaveProperty('clickable')
-    expect(googleMockState.advancedMarkerProps[0]).not.toHaveProperty('onClick')
-    expect(googleMockState.advancedMarkerProps[0]).not.toHaveProperty('onKeyDown')
-    expect(googleMockState.advancedMarkerProps[0]).not.toHaveProperty('onKeyUp')
+    expect(googleMockState.advancedMarkerProps).toHaveLength(2)
+    for (const markerProps of googleMockState.advancedMarkerProps) {
+      expect(markerProps).not.toHaveProperty('clickable')
+      expect(markerProps).not.toHaveProperty('onClick')
+      expect(markerProps).not.toHaveProperty('onKeyDown')
+      expect(markerProps).not.toHaveProperty('onKeyUp')
+    }
   })
 
   it('invalidates production marker layout when the map div resizes without another idle', async () => {
@@ -469,31 +480,6 @@ describe('JobMap', () => {
     expect(onHighlightCompany).toHaveBeenLastCalledWith('acme')
   })
 
-  it('pans to a selected company and switches to immediate camera movement for reduced motion', async () => {
-    googleMockState.runtime = { status: 'ready', testMode: false, mapId: 'jobs-map-id' }
-    const matchMedia = vi.spyOn(window, 'matchMedia')
-    const { rerender } = render(<JobMap {...defaultProps} selectedCompanyId="acme" />)
-
-    await waitFor(() => {
-      expect(googleMockState.panTo).toHaveBeenCalledWith({ lat: 40.747, lng: -73.987 })
-    })
-
-    matchMedia.mockReturnValue({ matches: true } as MediaQueryList)
-    rerender(
-      <JobMap
-        {...defaultProps}
-        groups={[makeGroup('beta', 'Beta Systems', [-73.98, 40.75])]}
-        selectedCompanyId="beta"
-      />,
-    )
-
-    await waitFor(() => {
-      expect(googleMockState.moveCamera).toHaveBeenCalledWith({
-        center: { lat: 40.75, lng: -73.98 },
-      })
-    })
-    matchMedia.mockRestore()
-  })
 
   it('clears company focus when Escape is pressed on a marker', async () => {
     const onClearCompany = vi.fn()

@@ -40,15 +40,15 @@ The runtime uses a curated registry of 20 companies, with one primary Manhattan 
 
 Use React with Vite and TypeScript. The map renderer owns pan/zoom performance, while the application framework mainly coordinates search, selection, and responsive UI. React has the stronger mapping-wrapper, component, testing, and accessibility ecosystem for this PoC. Solid's fine-grained reactivity is attractive, but it does not remove the dominant WebGL map work and would require more custom integration surface.
 
-### Google Maps with selected-office Street View, compact 3D, and Aerial View
+### Google Maps with selected-office Street View, vector perspective, and Aerial View
 
 Use Google Maps JavaScript as the sole production map renderer. Google Advanced Markers host the existing logo/count controls while the application's projection-independent packing algorithm preserves individual company identity instead of hiding dense results behind numbered clusters.[5][6]
 
-The persistent right pane reuses its one Google map instance for selected-office Street View. One compact focused-company preview lazy-loads Google's raw Photorealistic 3D Tiles through deck.gl with a fixed, non-interactive camera; the API key is sent only in the documented request header and provider attribution remains visible.[7]
+The persistent right pane reuses its one Google map instance for selected-office Street View. In expanded job details, “Zoom to Location” returns that standard roadmap to the selected office and applies a close zoom plus vector-map tilt. This is the ordinary Maps JavaScript vector renderer, not satellite imagery, `Map3D`, deck.gl, or Photorealistic 3D Tiles.[7]
 
 The expanded desktop detail seam instead mounts a 16:9 Google Aerial View API surface for the curated office address.[8] An active flyover uses a native video that autoplays muted and inline, retains controls, and does not loop; processing, unavailable, failed, and request-error results remain explicit statuses in that same slot. There is no expanded 3D fallback, `renderVideo` call, automatic polling, or persistence of Aerial View media or signed URLs.
 
-The production runtime requires a billing-enabled, referrer-restricted browser key plus a Google Map ID, with the Maps JavaScript API, Map Tiles API, and Aerial View API enabled. Standard unit and browser suites use deterministic zero-network map and Aerial View adapters. Commute routing remains deferred; no distance, travel-time, or transit claim is inferred from the map or flyover.
+The production runtime requires a billing-enabled, referrer-restricted browser key plus a vector Google Map ID, with the Maps JavaScript API and Aerial View API enabled. Standard unit and browser suites use deterministic zero-network map and Aerial View adapters. Commute routing remains deferred; no distance, travel-time, or transit claim is inferred from the map or flyover.
 
 ### Curated registry and direct board data instead of Supabase
 
@@ -72,7 +72,7 @@ A full-height application shell has three horizontal bands:
 2. A search/control bar.
 3. A two-pane workspace: a one-column results/detail rail and a persistent map on the right.
 
-The results rail scrolls independently. The map remains spatially stable. Hovering or focusing a job emphasizes its company marker. Selecting a marker scrolls the first matching job into view and applies a temporary company focus that the user can clear. Selecting a job card replaces the list rail with an expanded detail sidebar rather than covering the map. The sidebar has a back action, company identity, office address, publication date, a canonical posting link, and the selected company's other NYC listings.
+The results rail scrolls independently. Each company header sticks to the top of the rail while its jobs remain in view and toggles that company's rows when activated. Up and Down move through visible company headers and primary job actions. The map remains spatially stable. Hovering or focusing a job emphasizes its company marker. Selecting a marker preserves all other search-matching groups, reopens its group when necessary, and scrolls that header into view. Selecting a job card replaces the list rail with an expanded detail sidebar rather than covering the map and pans to its office without reducing the current zoom. The sidebar has a back action, company identity, a “Zoom to Location” action, office address, publication date, a canonical posting link, and the selected company's other NYC listings. Map and Street View mode controls appear only while this expanded detail view is open.
 
 ### Mobile
 
@@ -97,6 +97,7 @@ The geographic entity is a company office, not an individual job. There are only
 
 - 42px logo tile.
 - Attached count tab with the number of matching openings.
+- An inert point at the exact curated office coordinate beneath the identity marker.
 - Selected state expands to show company name.
 - Accessible name: “{Company}, {N} open jobs, {address}.”
 
@@ -106,7 +107,7 @@ Do not replace offices with conventional anonymous numbered circles. On every se
 
 1. Project visible office coordinates into screen pixels.
 2. Detect marker collisions within a deterministic radius.
-3. Keep non-colliding markers at the exact anchor.
+3. Keep non-colliding markers immediately above their exact anchor point.
 4. Fan colliding markers into a compact radial or spiral “constellation” around the group's projected center.
 5. Preserve every company logo and count at the current zoom.
 6. Keep the selected or keyboard-focused marker above the group.
@@ -126,11 +127,10 @@ Markers are true buttons mirrored by list results. Arrow keys move among visible
 - `lib/marker-layout.ts`: pure projection-independent collision grouping and constellation offsets.
 - `components/map/job-map.tsx`: Google map lifecycle, camera, packed markers, and Map/Street View mode surface.
 - `components/map/street-view-controller.tsx`: one managed selected-office panorama.
-- `components/three-d/`: compact-only lazy Photorealistic 3D Tiles preview, attribution, and fixed non-interactive camera.
 - `components/aerial-view/`: Aerial View lookup, native video/status lifecycle, and zero-network test surface.
 - `components/map/company-marker.tsx`: visual and accessible marker button.
 - `components/search/search-bar.tsx`: controlled keyword query and clear action.
-- `components/jobs/job-list.tsx`: virtualizable result rail and empty state.
+- `components/jobs/job-list.tsx`: grouped result rail, sticky/collapsible sections, marker-driven scrolling, keyboard movement, and empty state.
 - `components/jobs/job-card.tsx`: compact listing summary.
 - `components/jobs/desktop-job-detail-panel.tsx`: expanded desktop detail sidebar and related listings.
 - `components/jobs/job-detail-sheet.tsx`: mobile metadata view, canonical source link, and related listings.
@@ -255,6 +255,6 @@ type Dataset = {
 [4] https://developers.google.com/maps/billing-and-pricing/pricing
 [5] https://developers.google.com/maps/documentation/javascript/advanced-markers/collision-behavior
 [6] https://developers.google.com/maps/documentation/javascript/advanced-markers/accessible-markers
-[7] https://developers.google.com/maps/documentation/tile/3d-tiles
+[7] https://developers.google.com/maps/documentation/javascript/vector-map
 [8] https://developers.google.com/maps/documentation/aerial-view/overview
 [14] https://github.com/jawj/OverlappingMarkerSpiderfier

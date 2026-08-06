@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 export type DesktopWorkspaceProps = {
   groups: CompanyWithJobs[]
   selectedCompanyId?: string
+  companyFocusRevision: number
   highlightedCompanyId?: string
   selectedJob?: Job
   selectedJobCompany?: Company
@@ -46,11 +47,10 @@ export function DesktopWorkspace(props: DesktopWorkspaceProps) {
           <JobList
             groups={props.groups}
             selectedCompanyId={props.selectedCompanyId}
-            onClearCompany={props.onClearCompany}
+            companyFocusRevision={props.companyFocusRevision}
             onReset={props.onReset}
             onSelectJob={props.onSelectJob}
             onHighlightCompany={props.onHighlightCompany}
-            showFocusedCompanyPreview
           />
         )}
       </aside>
@@ -58,6 +58,8 @@ export function DesktopWorkspace(props: DesktopWorkspaceProps) {
         <JobMap
           groups={props.groups}
           selectedCompanyId={props.selectedCompanyId}
+          detailCompanyId={props.selectedJobCompany?.id}
+          showViewModeControl={Boolean(props.selectedJob && props.selectedJobCompany)}
           highlightedCompanyId={props.highlightedCompanyId}
           onSelectCompany={props.onSelectCompany}
           onClearCompany={props.onClearCompany}

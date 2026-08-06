@@ -3,9 +3,11 @@ import {
   ArrowUpRightIcon,
   Building2Icon,
   CalendarDaysIcon,
+  MapPinIcon,
 } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { AerialViewPreview } from '@/components/aerial-view'
+import { useOfficeView } from '@/components/map/office-view-context'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -39,6 +41,7 @@ export function DesktopJobDetailPanel({
   onSelectRelatedJob,
 }: DesktopJobDetailPanelProps) {
   const detailRef = useRef<HTMLElement>(null)
+  const { zoomToOffice } = useOfficeView()
 
   useEffect(() => {
     detailRef.current?.focus()
@@ -65,10 +68,19 @@ export function DesktopJobDetailPanel({
               {initials(company.name)}
             </AvatarFallback>
           </Avatar>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <p className="truncate text-base font-semibold text-foreground">{company.name}</p>
             <p className="truncate text-xs text-muted-foreground">{company.domain}</p>
           </div>
+          <Button
+            className="shrink-0"
+            size="sm"
+            variant="outline"
+            onClick={() => zoomToOffice(company.id)}
+          >
+            <MapPinIcon data-icon="inline-start" aria-hidden="true" />
+            Zoom to Location
+          </Button>
         </header>
 
         <AerialViewPreview company={company} />

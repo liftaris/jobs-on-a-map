@@ -88,22 +88,9 @@ test.describe('job map workflow', () => {
     await expect(marker).toBeVisible({ timeout: 20_000 })
     await marker.click()
     const focusedGroup = page.locator('[data-company-group="klaviyo"]')
-    await expect(focusedGroup.getByRole('heading', { name: 'Klaviyo' })).toBeVisible()
-    await expect(page.locator('[data-3d-preview-root]')).toHaveCount(1)
-    await expect(page.locator('[data-3d-preview-root="compact"]')).toBeVisible()
-    await page.getByLabel(/Explore 3D view of Klaviyo/).click()
-    await expect(page.getByTestId('test-street-view')).toContainText(
-      'Street View preview for Klaviyo',
-    )
-    await expect(page.getByRole('button', { name: 'Street View' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
-    await page.getByRole('button', { name: 'Map' }).click()
-    await expect(page.getByTestId('test-map')).toBeVisible()
+    await expect(focusedGroup.getByRole('button', { name: /Klaviyo/ }).first()).toBeVisible()
     await page.screenshot({ path: 'artifacts/joam-desktop.png', fullPage: true })
     await marker.press('Escape')
-    await expect(page.locator('[data-3d-preview-root="compact"]')).toHaveCount(0)
     await expect(page).not.toHaveURL(/company=/)
     await expect(marker).toBeFocused()
 
@@ -149,7 +136,6 @@ test.describe('job map workflow', () => {
       'Aerial View test preview for Klaviyo',
     )
     await expect(page.getByTestId('aerial-view-test-placeholder')).toBeVisible()
-    await expect(page.locator('[data-3d-preview-root]')).toHaveCount(0)
     await expect(
       page.getByRole('button', { name: 'Open Street View', exact: true }),
     ).toHaveCount(0)
@@ -168,36 +154,6 @@ test.describe('job map workflow', () => {
     await expect(jobTitleButton).toBeFocused()
   })
 
-  test('desktop swaps one compact 3D preview for one Aerial View across focus, detail, and back', async ({
-    page,
-  }, testInfo) => {
-    test.skip(
-      testInfo.project.name !== 'desktop-chromium',
-      'Desktop-specific compact 3D/Aerial lifecycle',
-    )
-    await page.goto('/?q=Klaviyo')
-    await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
-
-    await page.getByRole('button', { name: /^Klaviyo, \d+ open jobs,/i }).click()
-    await expect(page.locator('[data-3d-preview-root]')).toHaveCount(1)
-    await expect(page.locator('[data-3d-preview-root="compact"]')).toBeVisible()
-    await expect(page.locator('[data-aerial-view-root]')).toHaveCount(0)
-
-    await page.getByRole('button', { name: 'Account Executive, Large Enterprise' }).click()
-    await expect(page.locator('[data-3d-preview-root]')).toHaveCount(0)
-    await expect(page.locator('[data-aerial-view-root]')).toHaveCount(1)
-    await expect(page.locator('[data-aerial-view-root]')).toBeVisible()
-    await expect(page.getByTestId('aerial-view-test-placeholder')).toHaveText(
-      'Aerial View test preview for Klaviyo',
-    )
-    await expect(page.getByTestId('aerial-view-test-placeholder')).toBeVisible()
-
-    await page.getByRole('button', { name: 'Back to results' }).click()
-    await expect(page.locator('[data-3d-preview-root]')).toHaveCount(1)
-    await expect(page.locator('[data-3d-preview-root="compact"]')).toBeVisible()
-    await expect(page.locator('[data-aerial-view-root]')).toHaveCount(0)
-  })
-
   test('mobile map selection returns to a company job list', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'mobile-chromium', 'Mobile-specific flow')
     await page.goto('/?q=Klaviyo')
@@ -211,7 +167,6 @@ test.describe('job map workflow', () => {
     await expect(page.getByRole('radio', { name: 'Show job list' })).toHaveAttribute('data-state', 'on')
     await expect(page.getByRole('radio', { name: 'Show job list' })).toBeFocused()
     await expect(page.getByText('Klaviyo').first()).toBeVisible()
-    await expect(page.locator('[data-3d-preview-root]')).toHaveCount(0)
 
     await page.screenshot({ path: 'artifacts/joam-mobile.png', fullPage: true })
   })

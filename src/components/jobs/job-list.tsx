@@ -1,92 +1,120 @@
-import { useEffect, useRef } from 'react'
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
-import { Badge } from '@/components/ui/badge'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { CompanyWithJobs, Job } from '@/data/types'
-import { CompanyFocusBanner } from './company-focus-banner'
+import { CompanyGroupHeader } from './company-group-header'
 import { EmptyResults } from './empty-results'
 import { JobCard } from './job-card'
 
-function initials(value: string): string {
-  return value.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()
+function handleListNavigation(event: KeyboardEvent<HTMLDivElement>): void {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+
+  const target = event.target
+  if (!(target instanceof HTMLElement)) return
+  const currentItem = target.closest<HTMLElement>('[data-job-list-navigation-item]')
+  if (!currentItem || !event.currentTarget.contains(currentItem)) return
+
+  const targets = Array.from(
+    event.currentTarget.querySelectorAll<HTMLElement>('[data-job-list-navigation-target]'),
+  ).filter((item) => item.getClientRects().length > 0)
+  const currentTarget = currentItem.matches('[data-job-list-navigation-target]')
+    ? currentItem
+    : currentItem.querySelector<HTMLElement>('[data-job-list-navigation-target]')
+  const currentIndex = currentTarget ? targets.indexOf(currentTarget) : -1
+  if (currentIndex < 0 || targets.length === 0) return
+
+  event.preventDefault()
+  const direction = event.key === 'ArrowDown' ? 1 : -1
+  const nextIndex = (currentIndex + direction + targets.length) % targets.length
+  targets[nextIndex]?.focus()
 }
 
 export type JobListProps = {
   groups: CompanyWithJobs[]
   selectedCompanyId?: string
-  onClearCompany: () => void
+  companyFocusRevision?: number
   onReset: () => void
   onSelectJob: (job: Job) => void
   onHighlightCompany: (companyId?: string) => void
-  showFocusedCompanyPreview?: boolean
 }
 
 export function JobList({
   groups,
   selectedCompanyId,
-  onClearCompany,
+  companyFocusRevision = 0,
   onReset,
   onSelectJob,
   onHighlightCompany,
-  showFocusedCompanyPreview = false,
 }: JobListProps) {
-  const selectedGroupRef = useRef<HTMLElement>(null)
+  const [collapsedCompanyIds, setCollapsedCompanyIds] = useState<Set<string>>(() => new Set())
+  const groupRefs = useRef(new Map<string, HTMLElement>())
+  const handledFocusRef = useRef<string | undefined>(undefined)
 
   useEffect(() => {
     if (!selectedCompanyId) return
-    selectedGroupRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
-  }, [selectedCompanyId])
+    const focusKey = `${selectedCompanyId}:${companyFocusRevision}`
+    if (handledFocusRef.current === focusKey) return
+    handledFocusRef.current = focusKey
+
+    setCollapsedCompanyIds((current) => {
+      if (!current.has(selectedCompanyId)) return current
+      const next = new Set(current)
+      next.delete(selectedCompanyId)
+      return next
+    })
+
+    const frame = window.requestAnimationFrame(() => {
+      const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? 'auto'
+        : 'smooth'
+      groupRefs.current.get(selectedCompanyId)?.scrollIntoView({ block: 'start', behavior })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [companyFocusRevision, selectedCompanyId])
+
+  const toggleCompany = (companyId: string) => {
+    setCollapsedCompanyIds((current) => {
+      const next = new Set(current)
+      if (next.has(companyId)) next.delete(companyId)
+      else next.add(companyId)
+      return next
+    })
+  }
 
   return (
     <ScrollArea className="h-full min-w-0 bg-transparent">
-      <div className="flex min-w-0 flex-col gap-4 p-4 pb-24 lg:p-5 lg:pb-8">
+      <div
+        className="flex min-w-0 flex-col gap-4 p-4 pb-24 lg:p-5 lg:pb-8"
+        onKeyDown={handleListNavigation}
+      >
         {groups.length === 0 ? <EmptyResults onReset={onReset} /> : null}
         {groups.map(({ company, jobs }) => {
           const isSelected = company.id === selectedCompanyId
+          const expanded = !collapsedCompanyIds.has(company.id)
 
           return (
             <section
               key={company.id}
-              ref={isSelected ? selectedGroupRef : undefined}
+              ref={(node) => {
+                if (node) groupRefs.current.set(company.id, node)
+                else groupRefs.current.delete(company.id)
+              }}
               data-company-group={company.id}
               aria-labelledby={`company-${company.id}`}
-              className="min-w-0 scroll-mt-4 overflow-hidden rounded-xl border border-border/80 bg-card/65 shadow-sm"
+              className="relative min-w-0 scroll-mt-4 rounded-xl border border-border/80 bg-card/65 shadow-sm"
             >
-              {isSelected ? (
-                <CompanyFocusBanner
-                  company={company}
-                  jobCount={jobs.length}
-                  onClear={onClearCompany}
-                  show3DPreview={showFocusedCompanyPreview}
-                />
-              ) : (
-                <header
-                  data-company-header={company.id}
-                  className="flex min-w-0 items-center gap-3 border-b border-border/70 px-3 py-3"
-                >
-                  <Avatar className="size-9 shrink-0 rounded-lg bg-background ring-1 ring-border">
-                    <AvatarImage className="object-contain p-1" src={company.logoPath} alt="" />
-                    <AvatarFallback className="rounded-lg font-mono text-[10px]">
-                      {initials(company.name)}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div className="min-w-0 flex-1">
-                    <h2
-                      id={`company-${company.id}`}
-                      className="truncate text-sm font-semibold text-foreground"
-                    >
-                      {company.name}
-                    </h2>
-                    <p className="truncate text-xs text-muted-foreground">
-                      {company.office.address}
-                    </p>
-                  </div>
-                  <Badge variant="secondary" className="shrink-0 font-mono text-[10px]">
-                    {jobs.length} {jobs.length === 1 ? 'job' : 'jobs'}
-                  </Badge>
-                </header>
-              )}
-              <div className="divide-y divide-border/70">
+              <CompanyGroupHeader
+                company={company}
+                jobCount={jobs.length}
+                expanded={expanded}
+                selected={isSelected}
+                onToggle={() => toggleCompany(company.id)}
+                onHighlight={onHighlightCompany}
+              />
+              <div
+                id={`company-jobs-${company.id}`}
+                hidden={!expanded}
+                className="divide-y divide-border/70 rounded-b-[inherit]"
+              >
                 {jobs.map((job) => (
                   <JobCard
                     key={job.id}

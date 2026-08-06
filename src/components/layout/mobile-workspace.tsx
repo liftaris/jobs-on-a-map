@@ -25,6 +25,7 @@ export type MobileWorkspaceProps = {
   view: MobileView
   onViewChange: (view: MobileView) => void
   selectedCompanyId?: string
+  companyFocusRevision: number
   highlightedCompanyId?: string
   onSelectCompany: (companyId: string) => void
   onClearCompany: () => void
@@ -66,7 +67,7 @@ export function MobileWorkspace(props: MobileWorkspaceProps) {
           <JobList
             groups={props.groups}
             selectedCompanyId={props.selectedCompanyId}
-            onClearCompany={props.onClearCompany}
+            companyFocusRevision={props.companyFocusRevision}
             onReset={props.onReset}
             onSelectJob={props.onSelectJob}
             onHighlightCompany={props.onHighlightCompany}

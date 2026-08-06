@@ -40,6 +40,7 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
   return (
     <article
       data-job-row={job.id}
+      data-job-list-navigation-item
       className="relative min-w-0 cursor-pointer px-3 py-3 text-foreground [contain-intrinsic-size:auto_164px] [content-visibility:auto] transition-colors duration-150 hover:bg-muted/55 focus-within:bg-muted/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring motion-reduce:transition-none"
       onClick={(event) => {
         if ((event.target as HTMLElement).closest('a, button')) return
@@ -59,6 +60,7 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
           <button
             type="button"
             data-job-trigger-id={job.id}
+            data-job-list-navigation-target
             className="rounded-sm text-left hover:underline hover:underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => onSelect(job)}
           >

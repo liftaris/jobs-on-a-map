@@ -2,7 +2,6 @@ import type { Company, CompanyWithJobs, Dataset, Job } from './types'
 
 export type SearchCriteria = {
   query: string
-  companyId?: string
 }
 
 export function normalizeQuery(value: string): string {
@@ -22,12 +21,11 @@ export function createJobRepository(dataset: Dataset) {
     return companyById.get(companyId)
   }
 
-  function search({ query, companyId }: SearchCriteria): Job[] {
+  function search({ query }: SearchCriteria): Job[] {
     const normalized = normalizeQuery(query)
     const queryTokens = normalized ? normalized.split(' ') : []
 
     return dataset.jobs.filter((job) => {
-      if (companyId && job.companyId !== companyId) return false
       if (queryTokens.length === 0) return true
 
       const company = companyById.get(job.companyId)

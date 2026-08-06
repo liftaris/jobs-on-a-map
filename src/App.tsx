@@ -3,8 +3,10 @@ import { JobDetailSheet } from '@/components/jobs/job-detail-sheet'
 import { AppHeader } from '@/components/layout/app-header'
 import { DesktopWorkspace } from '@/components/layout/desktop-workspace'
 import { MobileWorkspace } from '@/components/layout/mobile-workspace'
+import { useOfficeView } from '@/components/map/office-view-context'
 import { SearchBar } from '@/components/search/search-bar'
 import type { JobDataSource } from '@/data/job-boards/data-source'
+import type { Job } from '@/data/types'
 import { useJobData } from '@/hooks/use-job-data'
 import { useJobSearch } from '@/hooks/use-job-search'
 import { useMediaQuery } from '@/hooks/use-media-query'
@@ -15,6 +17,7 @@ export type AppProps = {
 
 function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
   const search = useJobSearch(jobDataState.dataset)
+  const { panToOffice } = useOfficeView()
   const isDesktop = useMediaQuery('(min-width: 1024px)')
 
   const resetSearch = () => {
@@ -22,9 +25,15 @@ function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
     search.clearCompany()
   }
 
+  const selectJob = (job: Job) => {
+    search.selectJob(job)
+    panToOffice(job.companyId)
+  }
+
   const workspaceProps = {
     groups: search.groups,
-    selectedCompanyId: search.companyId,
+    selectedCompanyId: search.focusedCompanyId,
+    companyFocusRevision: search.companyFocusRevision,
     highlightedCompanyId: search.highlightedCompanyId,
     selectedJob: search.selectedJob,
     selectedJobCompany: search.selectedJobCompany,
@@ -33,7 +42,7 @@ function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
     onClearCompany: search.clearCompany,
     onClearSelectedJob: search.clearSelectedJob,
     onReset: resetSearch,
-    onSelectJob: search.selectJob,
+    onSelectJob: selectJob,
     onSelectRelatedJob: search.selectRelatedJob,
     onHighlightCompany: search.setHighlightedCompanyId,
   }

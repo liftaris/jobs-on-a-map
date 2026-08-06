@@ -7,11 +7,12 @@ export function useJobSearch(dataset: Dataset) {
   const repository = useMemo(() => createJobRepository(dataset), [dataset])
   const initialState = useMemo(() => parseUrlState(window.location.search), [])
   const [query, setQuery] = useState(initialState.query)
-  const [companyId, setCompanyId] = useState<string | undefined>(() =>
+  const [focusedCompanyId, setFocusedCompanyId] = useState<string | undefined>(() =>
     initialState.companyId && repository.getCompany(initialState.companyId)
       ? initialState.companyId
       : undefined,
   )
+  const [companyFocusRevision, setCompanyFocusRevision] = useState(0)
   const [view, setView] = useState<MobileView>(initialState.view)
   const [selectedJobId, setSelectedJobId] = useState<string | undefined>()
   const [highlightedCompanyId, setHighlightedCompanyId] = useState<string | undefined>()
@@ -19,7 +20,7 @@ export function useJobSearch(dataset: Dataset) {
   const jobFocusReturnRef = useRef<HTMLElement | null>(null)
   const jobFocusReturnIdRef = useRef<string | null>(null)
   const jobFocusFrameRef = useRef<number | undefined>(undefined)
-  const previousFilterRef = useRef({ query, companyId })
+  const previousQueryRef = useRef(query)
 
   const restoreSelectedJobFocus = useCallback((previousSelectedJobId: string | undefined) => {
     const focusTarget = jobFocusReturnRef.current
@@ -48,10 +49,7 @@ export function useJobSearch(dataset: Dataset) {
     })
   }, [])
 
-  const jobs = useMemo(
-    () => repository.search({ query, companyId }),
-    [companyId, query, repository],
-  )
+  const jobs = useMemo(() => repository.search({ query }), [query, repository])
   const groups = useMemo(() => repository.groupByCompany(jobs), [jobs, repository])
   const selectedJob = useMemo(
     () => dataset.jobs.find((job) => job.id === selectedJobId),
@@ -69,17 +67,15 @@ export function useJobSearch(dataset: Dataset) {
         : [],
     [dataset.jobs, selectedJob],
   )
-  const selectedCompany = companyId ? repository.getCompany(companyId) : undefined
-
   useEffect(() => {
-    const nextSearch = serializeUrlState({ query, companyId, view })
+    const nextSearch = serializeUrlState({ query, companyId: focusedCompanyId, view })
     const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`
     window.history.replaceState(null, '', nextUrl)
-  }, [query, companyId, view])
+  }, [focusedCompanyId, query, view])
 
   useEffect(() => {
-    if (companyId && !repository.getCompany(companyId)) {
-      setCompanyId(undefined)
+    if (focusedCompanyId && !repository.getCompany(focusedCompanyId)) {
+      setFocusedCompanyId(undefined)
       setHighlightedCompanyId(undefined)
       return
     }
@@ -89,22 +85,20 @@ export function useJobSearch(dataset: Dataset) {
         ? undefined
         : currentCompanyId,
     )
-  }, [companyId, repository])
+  }, [focusedCompanyId, repository])
 
   useEffect(() => {
-    const previousFilter = previousFilterRef.current
-    const filterChanged =
-      previousFilter.query !== query || previousFilter.companyId !== companyId
-    previousFilterRef.current = { query, companyId }
+    const queryChanged = previousQueryRef.current !== query
+    previousQueryRef.current = query
 
     if (!selectedJobId) return
     const removedFromDataset = !dataset.jobs.some((job) => job.id === selectedJobId)
-    const removedByFilter = filterChanged && !jobs.some((job) => job.id === selectedJobId)
+    const removedByFilter = queryChanged && !jobs.some((job) => job.id === selectedJobId)
     if (!removedFromDataset && !removedByFilter) return
 
     setSelectedJobId(undefined)
     restoreSelectedJobFocus(selectedJobId)
-  }, [companyId, dataset.jobs, jobs, query, restoreSelectedJobFocus, selectedJobId])
+  }, [dataset.jobs, jobs, query, restoreSelectedJobFocus, selectedJobId])
 
   useEffect(
     () => () => {
@@ -119,13 +113,14 @@ export function useJobSearch(dataset: Dataset) {
     if (document.activeElement instanceof HTMLElement) {
       companyFocusReturnRef.current = document.activeElement
     }
-    setCompanyId(nextCompanyId)
+    setFocusedCompanyId(nextCompanyId)
+    setCompanyFocusRevision((revision) => revision + 1)
     setHighlightedCompanyId(nextCompanyId)
   }
 
   function clearCompany(): void {
     const focusTarget = companyFocusReturnRef.current
-    setCompanyId(undefined)
+    setFocusedCompanyId(undefined)
     setHighlightedCompanyId(undefined)
     window.requestAnimationFrame(() => {
       if (focusTarget?.isConnected) focusTarget.focus()
@@ -154,8 +149,8 @@ export function useJobSearch(dataset: Dataset) {
   return {
     query,
     setQuery,
-    companyId,
-    selectedCompany,
+    focusedCompanyId,
+    companyFocusRevision,
     selectCompany,
     clearCompany,
     view,

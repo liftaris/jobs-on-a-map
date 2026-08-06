@@ -1,10 +1,9 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { OfficeViewProvider, useOfficeView } from '@/components/map/office-view-context'
+import { OfficeViewProvider } from '@/components/map/office-view-context'
 import { testDataset } from '@/test/fixtures/job-dataset'
 import { SearchBar } from '@/components/search/search-bar'
-import { CompanyFocusBanner } from './company-focus-banner'
 import { DesktopJobDetailPanel } from './desktop-job-detail-panel'
 import { EmptyResults } from './empty-results'
 import { JobCard } from './job-card'
@@ -17,11 +16,6 @@ const job = testDataset.jobs.find((candidate) => candidate.companyId === company
 const relatedJob = testDataset.jobs.find(
   (candidate) => candidate.companyId === company.id && candidate.id !== job.id,
 )!
-
-function OfficeViewStatus() {
-  const { mode, streetViewCompanyId } = useOfficeView()
-  return <output>{`${mode}:${streetViewCompanyId ?? 'none'}`}</output>
-}
 
 describe('job browsing components', () => {
   it('clears a keyword search', async () => {
@@ -46,7 +40,6 @@ describe('job browsing components', () => {
       <OfficeViewProvider>
         <JobList
           groups={[{ company, jobs }]}
-          onClearCompany={vi.fn()}
           onReset={vi.fn()}
           onSelectJob={vi.fn()}
           onHighlightCompany={vi.fn()}
@@ -58,48 +51,11 @@ describe('job browsing components', () => {
     )!
 
     expect(group).toHaveAttribute('aria-labelledby', `company-${company.id}`)
-    expect(within(group).getByRole('heading', { name: company.name })).toBeInTheDocument()
+    expect(within(group).getByRole('button', { name: new RegExp(company.name) })).toBeInTheDocument()
     expect(within(group).getByText('2 jobs')).toBeInTheDocument()
     expect(group.querySelectorAll('header[data-company-header]')).toHaveLength(1)
     expect(group.querySelectorAll('[data-job-row]')).toHaveLength(2)
     expect(group.querySelector(`[data-job-row="${job.id}"]`)?.tagName).toBe('ARTICLE')
-  })
-
-  it('mounts exactly one compact preview inside the focused company group when enabled', () => {
-    const jobs = [job, relatedJob]
-    const { container, rerender } = render(
-      <OfficeViewProvider>
-        <JobList
-          groups={[{ company, jobs }]}
-          selectedCompanyId={company.id}
-          onClearCompany={vi.fn()}
-          onReset={vi.fn()}
-          onSelectJob={vi.fn()}
-          onHighlightCompany={vi.fn()}
-          showFocusedCompanyPreview
-        />
-      </OfficeViewProvider>,
-    )
-    const group = container.querySelector<HTMLElement>(
-      `[data-company-group="${company.id}"]`,
-    )!
-
-    expect(group.querySelectorAll('[data-3d-preview-root="compact"]')).toHaveLength(1)
-    expect(container.querySelectorAll('[data-3d-preview-root="compact"]')).toHaveLength(1)
-
-    rerender(
-      <OfficeViewProvider>
-        <JobList
-          groups={[{ company, jobs }]}
-          selectedCompanyId={company.id}
-          onClearCompany={vi.fn()}
-          onReset={vi.fn()}
-          onSelectJob={vi.fn()}
-          onHighlightCompany={vi.fn()}
-        />
-      </OfficeViewProvider>,
-    )
-    expect(container.querySelectorAll('[data-3d-preview-root="compact"]')).toHaveLength(0)
   })
 
   it('opens details from a job row title', async () => {
@@ -268,29 +224,7 @@ describe('job browsing components', () => {
     expect(onSelectRelatedJob).toHaveBeenCalledWith(relatedJob)
   })
 
-  it('opens the selected company Street View from the compact 3D header preview', async () => {
-    const user = userEvent.setup()
-    render(
-      <OfficeViewProvider>
-        <CompanyFocusBanner
-          company={company}
-          jobCount={3}
-          onClear={vi.fn()}
-          show3DPreview
-        />
-        <OfficeViewStatus />
-      </OfficeViewProvider>,
-    )
-
-    await user.click(
-      screen.getByLabelText(
-        `Explore 3D view of ${company.name} at ${company.office.address}`,
-      ),
-    )
-    expect(screen.getByRole('status')).toHaveTextContent(`street-view:${company.id}`)
-  })
-
-  it('renders one deterministic Aerial View without expanded 3D or Street View in desktop details', () => {
+  it('renders one deterministic Aerial View without Street View in desktop details', () => {
     const { container } = render(
       <OfficeViewProvider>
         <DesktopJobDetailPanel
@@ -305,7 +239,6 @@ describe('job browsing components', () => {
     const detail = container.querySelector<HTMLElement>('[data-job-detail-focus]')!
 
     expect(detail.querySelectorAll('[data-aerial-view-root]')).toHaveLength(1)
-    expect(detail.querySelectorAll('[data-3d-preview-root="expanded"]')).toHaveLength(0)
     expect(within(detail).getByTestId('aerial-view-test-placeholder')).toHaveTextContent(
       `Aerial View test preview for ${company.name}`,
     )

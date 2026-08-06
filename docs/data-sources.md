@@ -85,7 +85,7 @@ Standard Vitest and Playwright runs use the explicit deterministic source in `sr
 
 Primary NYC office addresses are hand-curated application data. Their coordinates were geocoded once and checked in; the runtime does not call a geocoder. An office anchor supports map navigation but is not a claim that a posting, team, or employee reports to that building.
 
-Google Maps, Street View, Photorealistic 3D Tiles, and Aerial View load at runtime. Their imagery, Aerial View media, and short-lived signed media URLs are not persisted as thumbnails, downloads, screenshots, caches, or application data. Runtime imagery is not evidence of a posting's office assignment.
+Google Maps, Street View, and Aerial View load at runtime. Their imagery, Aerial View media, and short-lived signed media URLs are not persisted as thumbnails, downloads, screenshots, caches, or application data. Runtime imagery is not evidence of a posting's office assignment.
 
 ## Cloudflare boundary
 

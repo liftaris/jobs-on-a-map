@@ -1,5 +1,13 @@
-import { AdvancedMarker, ColorScheme, Map, useMap } from '@vis.gl/react-google-maps'
 import {
+  AdvancedMarker,
+  AdvancedMarkerAnchorPoint,
+  ColorScheme,
+  Map,
+  RenderingType,
+  useMap,
+} from '@vis.gl/react-google-maps'
+import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -17,6 +25,7 @@ import { layoutMarkers, type MarkerLayout, type ViewportSize } from '@/lib/marke
 import { cn } from '@/lib/utils'
 
 import { CompanyMarker } from './company-marker'
+import { CompanyLocationPoint } from './company-location-point'
 import {
   createGoogleProjectionOverlay,
   type GoogleProjectionOverlay,
@@ -24,8 +33,10 @@ import {
   type PixelPoint,
 } from './google-projection-overlay'
 import { MapError } from './map-error'
+import { DEFAULT_MAP_ZOOM, MapCameraController } from './map-camera-controller'
 import { useMapRuntime } from './map-runtime-context'
-import { useOfficeView } from './office-view-context'
+import { MapViewModeControl } from './map-view-mode-control'
+import { useOfficeView, type MapCameraRequest } from './office-view-context'
 import { StreetViewController } from './street-view-controller'
 
 const MANHATTAN_BOUNDS = {
@@ -35,16 +46,18 @@ const MANHATTAN_BOUNDS = {
   north: 40.89,
 }
 const INITIAL_CENTER = { lat: 40.747, lng: -73.987 }
-const INITIAL_ZOOM = 12.6
 const TEST_VIEWPORT = { width: 800, height: 600 }
+const MARKER_POINT_GAP = 6
 
 type JobMapProps = {
   groups: CompanyWithJobs[]
   selectedCompanyId?: string
+  detailCompanyId?: string
   highlightedCompanyId?: string
   onSelectCompany: (companyId: string) => void
   onClearCompany: () => void
   onHighlightCompany: (companyId?: string) => void
+  showViewModeControl?: boolean
   className?: string
 }
 
@@ -262,7 +275,7 @@ function MarkerControl({
       data-constellation-size={layout.groupSize}
       className="transition-transform duration-150 ease-out motion-reduce:transition-none"
       style={{
-        transform: `translate3d(${layout.offsetX}px, ${layout.offsetY}px, 0)`,
+        transform: `translate3d(${layout.offsetX}px, ${layout.offsetY - MARKER_POINT_GAP}px, 0)`,
         zIndex: selected || highlighted ? 1 : undefined,
       }}
     >
@@ -279,10 +292,29 @@ function MarkerControl({
   )
 }
 
-function TestJobMap({ rootRef, ...props }: MarkerSurfaceProps) {
+function TestJobMap({
+  rootRef,
+  cameraRequest,
+  ...props
+}: MarkerSurfaceProps & { cameraRequest?: MapCameraRequest }) {
   const mapSurfaceRef = useRef<HTMLDivElement>(null)
   const [viewport, setViewport] = useState<ViewportSize>({ width: 0, height: 0 })
   const [zoomLevel, setZoomLevel] = useState(0)
+  const [cameraState, setCameraState] = useState<{
+    companyId?: string
+    mode: 'map' | 'zoom-3d'
+  }>({ mode: 'map' })
+
+  useEffect(() => {
+    if (!cameraRequest) return
+    setCameraState({
+      companyId: cameraRequest.companyId,
+      mode: cameraRequest.kind === 'zoom-3d' ? 'zoom-3d' : 'map',
+    })
+    if (cameraRequest.kind === 'zoom-3d') {
+      setZoomLevel((current) => Math.max(current, 2))
+    }
+  }, [cameraRequest])
 
   useLayoutEffect(() => {
     const surface = mapSurfaceRef.current
@@ -332,6 +364,8 @@ function TestJobMap({ rootRef, ...props }: MarkerSurfaceProps) {
     <div
       ref={mapSurfaceRef}
       data-testid="test-map"
+      data-camera-company-id={cameraState.companyId}
+      data-camera-mode={cameraState.mode}
       className="absolute inset-0 overflow-hidden bg-muted"
     >
       <div className="absolute top-3 right-3 z-20 flex flex-col gap-1">
@@ -357,23 +391,31 @@ function TestJobMap({ rootRef, ...props }: MarkerSurfaceProps) {
         const layout = markerLayouts[group.company.id]
         if (!layout) return null
         const anchor = project(markerPosition(group))
+        const active =
+          group.company.id === props.selectedCompanyId ||
+          group.company.id === props.highlightedCompanyId
 
         return (
           <div
             key={group.company.id}
             data-test-marker-anchor={group.company.id}
-            className="absolute"
-            style={{ left: anchor.x, top: anchor.y, transform: 'translate(-50%, -50%)' }}
+            className="absolute size-0"
+            style={{ left: anchor.x, top: anchor.y }}
           >
-            <MarkerControl
-              group={group}
-              highlightedCompanyId={props.highlightedCompanyId}
-              layout={layout}
-              onHighlightCompany={props.onHighlightCompany}
-              onKeyDown={handleMarkerKeyDown}
-              onSelectCompany={props.onSelectCompany}
-              selectedCompanyId={props.selectedCompanyId}
-            />
+            <div className="absolute -translate-x-1/2 -translate-y-1/2">
+              <CompanyLocationPoint companyId={group.company.id} active={active} />
+            </div>
+            <div className="absolute -translate-x-1/2 -translate-y-full">
+              <MarkerControl
+                group={group}
+                highlightedCompanyId={props.highlightedCompanyId}
+                layout={layout}
+                onHighlightCompany={props.onHighlightCompany}
+                onKeyDown={handleMarkerKeyDown}
+                onSelectCompany={props.onSelectCompany}
+                selectedCompanyId={props.selectedCompanyId}
+              />
+            </div>
           </div>
         )
       })}
@@ -437,21 +479,6 @@ function GoogleMarkerLayer({
     }
   }, [map, onMapError])
 
-  useEffect(() => {
-    if (!map || !props.selectedCompanyId) return
-    const selectedGroup = props.groups.find(
-      ({ company }) => company.id === props.selectedCompanyId,
-    )
-    if (!selectedGroup) return
-
-    const center = markerPosition(selectedGroup)
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      map.moveCamera({ center })
-    } else {
-      map.panTo(center)
-    }
-  }, [map, props.groups, props.selectedCompanyId])
-
   const [viewport, setViewport] = useState<ViewportSize>({ width: 0, height: 0 })
   const measureViewport = useCallback(() => {
     if (!map) return
@@ -505,23 +532,33 @@ function GoogleMarkerLayer({
     const highlighted = group.company.id === props.highlightedCompanyId
 
     return (
-      <AdvancedMarker
-        key={group.company.id}
-        position={markerPosition(group)}
-        anchorLeft="-50%"
-        anchorTop="-50%"
-        zIndex={selected ? 40 : highlighted ? 30 : layout.groupSize > 1 ? 20 : 10}
-      >
-        <MarkerControl
-          group={group}
-          highlightedCompanyId={props.highlightedCompanyId}
-          layout={layout}
-          onHighlightCompany={props.onHighlightCompany}
-          onKeyDown={handleMarkerKeyDown}
-          onSelectCompany={props.onSelectCompany}
-          selectedCompanyId={props.selectedCompanyId}
-        />
-      </AdvancedMarker>
+      <Fragment key={group.company.id}>
+        <AdvancedMarker
+          position={markerPosition(group)}
+          anchorPoint={AdvancedMarkerAnchorPoint.CENTER}
+          zIndex={5}
+        >
+          <CompanyLocationPoint
+            companyId={group.company.id}
+            active={selected || highlighted}
+          />
+        </AdvancedMarker>
+        <AdvancedMarker
+          position={markerPosition(group)}
+          anchorPoint={AdvancedMarkerAnchorPoint.BOTTOM}
+          zIndex={selected ? 40 : highlighted ? 30 : layout.groupSize > 1 ? 20 : 10}
+        >
+          <MarkerControl
+            group={group}
+            highlightedCompanyId={props.highlightedCompanyId}
+            layout={layout}
+            onHighlightCompany={props.onHighlightCompany}
+            onKeyDown={handleMarkerKeyDown}
+            onSelectCompany={props.onSelectCompany}
+            selectedCompanyId={props.selectedCompanyId}
+          />
+        </AdvancedMarker>
+      </Fragment>
     )
   })
 
@@ -529,6 +566,7 @@ function GoogleMarkerLayer({
 }
 
 function GoogleJobMap({
+  cameraRequest,
   mapId,
   onStreetViewError,
   rootRef,
@@ -536,6 +574,7 @@ function GoogleJobMap({
   streetViewGroup,
   ...props
 }: MarkerSurfaceProps & {
+  cameraRequest?: MapCameraRequest
   mapId: string
   onStreetViewError: (error?: Error) => void
   streetViewActive: boolean
@@ -550,8 +589,11 @@ function GoogleJobMap({
       <Map
         mapId={mapId}
         colorScheme={ColorScheme.LIGHT}
+        renderingType={RenderingType.VECTOR}
         defaultCenter={INITIAL_CENTER}
-        defaultZoom={INITIAL_ZOOM}
+        defaultZoom={DEFAULT_MAP_ZOOM}
+        defaultHeading={0}
+        defaultTilt={0}
         minZoom={10.5}
         maxZoom={18}
         restriction={{ latLngBounds: MANHATTAN_BOUNDS, strictBounds: false }}
@@ -559,8 +601,12 @@ function GoogleJobMap({
         mapTypeControl={false}
         fullscreenControl={false}
         streetViewControl={false}
+        headingInteractionEnabled
+        tiltInteractionEnabled
+        internalUsageAttributionIds={['gmp_git_agentskills_v1']}
         onIdle={() => setSettledRevision((revision) => revision + 1)}
       >
+        <MapCameraController groups={props.groups} request={cameraRequest} />
         <GoogleMarkerLayer
           {...props}
           rootRef={rootRef}
@@ -592,18 +638,21 @@ function GoogleJobMap({
 
 export function JobMap(props: JobMapProps) {
   const runtime = useMapRuntime()
-  const { mode, streetViewCompanyId, openStreetView, showMap } = useOfficeView()
+  const { cameraRequest, mode, streetViewCompanyId, openStreetView, showMap } =
+    useOfficeView()
   const rootRef = useRef<HTMLElement>(null)
   const mapModeButtonRef = useRef<HTMLButtonElement>(null)
   const [streetViewError, setStreetViewError] = useState<Error>()
   const selectedGroup = props.groups.find(
     ({ company }) => company.id === props.selectedCompanyId,
   )
+  const detailGroup = props.groups.find(({ company }) => company.id === props.detailCompanyId)
   const streetViewGroup = props.groups.find(
     ({ company }) => company.id === streetViewCompanyId,
   )
   const streetViewActive = mode === 'street-view' && Boolean(streetViewGroup)
-  const streetViewControlGroup = mode === 'street-view' ? streetViewGroup : selectedGroup
+  const streetViewControlGroup =
+    mode === 'street-view' ? streetViewGroup : (detailGroup ?? selectedGroup)
   const streetViewDisabled = runtime.status === 'error' || !streetViewControlGroup
   const streetViewDescription = runtime.status === 'error'
     ? 'Street View is unavailable while the map is offline'
@@ -617,6 +666,11 @@ export function JobMap(props: JobMapProps) {
     showMap()
     window.requestAnimationFrame(() => mapModeButtonRef.current?.focus())
   }, [showMap])
+  const showStreetView = useCallback(() => {
+    if (!streetViewControlGroup || runtime.status === 'error') return
+    setStreetViewError(undefined)
+    openStreetView(streetViewControlGroup.company.id)
+  }, [openStreetView, runtime.status, streetViewControlGroup])
 
   useEffect(() => {
     if (mode === 'map') setStreetViewError(undefined)
@@ -642,11 +696,12 @@ export function JobMap(props: JobMapProps) {
         streetViewActive && streetViewGroup ? (
           <TestStreetView group={streetViewGroup} />
         ) : (
-          <TestJobMap {...props} rootRef={rootRef} />
+          <TestJobMap {...props} rootRef={rootRef} cameraRequest={cameraRequest} />
         )
       ) : (
         <GoogleJobMap
           {...props}
+          cameraRequest={cameraRequest}
           rootRef={rootRef}
           mapId={runtime.mapId}
           streetViewActive={streetViewActive}
@@ -673,43 +728,16 @@ export function JobMap(props: JobMapProps) {
         </div>
       ) : null}
 
-      <div
-        role="group"
-        aria-label="Map view mode"
-        className="absolute top-3 left-1/2 z-50 flex -translate-x-1/2 gap-1 rounded-lg border border-border/80 bg-card/95 p-1 shadow-lg backdrop-blur-sm"
-      >
-        <Button
-          ref={mapModeButtonRef}
-          type="button"
-          size="sm"
-          variant={mode === 'map' ? 'default' : 'ghost'}
-          aria-pressed={mode === 'map'}
-          onClick={showMap}
-        >
-          <MapIcon data-icon="inline-start" aria-hidden="true" />
-          Map
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant={mode === 'street-view' ? 'default' : 'ghost'}
-          aria-pressed={mode === 'street-view'}
-          aria-describedby="street-view-mode-description"
-          disabled={streetViewDisabled}
-          title={streetViewDescription}
-          onClick={() => {
-            if (!streetViewControlGroup || runtime.status === 'error') return
-            setStreetViewError(undefined)
-            openStreetView(streetViewControlGroup.company.id)
-          }}
-        >
-          <CameraIcon data-icon="inline-start" aria-hidden="true" />
-          Street View
-        </Button>
-        <span id="street-view-mode-description" className="sr-only">
-          {streetViewDescription}
-        </span>
-      </div>
+      {props.showViewModeControl ? (
+        <MapViewModeControl
+          mode={mode}
+          mapButtonRef={mapModeButtonRef}
+          streetViewDescription={streetViewDescription}
+          streetViewDisabled={streetViewDisabled}
+          onShowMap={showMap}
+          onShowStreetView={showStreetView}
+        />
+      ) : null}
     </section>
   )
 }
