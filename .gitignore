@@ -16,6 +16,7 @@ playwright-report
 playwright-report-live
 test-results
 .superpowers/
+.worktrees/
 
 # Editor directories and files
 .vscode/*
