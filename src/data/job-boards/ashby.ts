@@ -12,6 +12,7 @@ import {
   expectRecord,
   expectString,
   expectStringId,
+  throwSanitizedJsonError,
 } from './validation'
 
 const PROVIDER = 'ashby'
@@ -119,8 +120,11 @@ export async function fetchAshbyBoard(
   let value: unknown
   try {
     value = await response.json()
-  } catch {
-    throw new Error(`Ashby board returned invalid JSON for ${company.name} (${company.id})`)
+  } catch (error) {
+    throwSanitizedJsonError(
+      error,
+      `Ashby board returned invalid JSON for ${company.name} (${company.id})`,
+    )
   }
 
   const fetchedAt = new Date().toISOString()

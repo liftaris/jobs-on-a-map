@@ -45,8 +45,41 @@ export function expectBoolean(value: unknown, context: string): boolean {
   return value
 }
 
+const ZONED_ISO_TIMESTAMP_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/
+
 export function isValidTimestamp(value: unknown): value is string {
-  return isNonEmptyString(value) && Number.isFinite(Date.parse(value))
+  if (typeof value !== 'string') return false
+
+  const match = ZONED_ISO_TIMESTAMP_PATTERN.exec(value)
+  if (match === null) return false
+
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const hour = Number(match[4])
+  const minute = Number(match[5])
+  const second = Number(match[6])
+  const offsetHour = match[7] === undefined ? 0 : Number(match[7])
+  const offsetMinute = match[8] === undefined ? 0 : Number(match[8])
+
+  if (
+    month < 1 ||
+    month > 12 ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59 ||
+    offsetHour > 23 ||
+    offsetMinute > 59
+  ) {
+    return false
+  }
+
+  const isLeapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const daysInMonth =
+    month === 2 ? (isLeapYear ? 29 : 28) : [4, 6, 9, 11].includes(month) ? 30 : 31
+
+  return day >= 1 && day <= daysInMonth && Number.isFinite(Date.parse(value))
 }
 
 export function expectOptionalTimestamp(value: unknown, context: string): string | undefined {
@@ -77,10 +110,18 @@ export function dateOnlyFromIso(value: unknown, context: string): string {
 }
 
 export function isHttpsUrl(value: unknown): value is string {
-  if (!isNonEmptyString(value) || value.trim() !== value) return false
+  if (typeof value !== 'string' || value.trim() !== value || !value.startsWith('https://')) {
+    return false
+  }
 
   try {
-    return new URL(value).protocol === 'https:'
+    const url = new URL(value)
+    return (
+      url.protocol === 'https:' &&
+      url.username === '' &&
+      url.password === '' &&
+      url.href === value
+    )
   } catch {
     return false
   }
@@ -117,8 +158,14 @@ function hasOptionalString(record: Record<string, unknown>, key: string): boolea
   return !(key in record) || isNonEmptyString(record[key])
 }
 
+function hasOnlyKeys(record: Record<string, unknown>, allowedKeys: readonly string[]): boolean {
+  return Object.keys(record).every((key) => allowedKeys.includes(key))
+}
+
 function isSalary(value: unknown): value is Salary {
-  if (!isRecord(value)) return false
+  if (!isRecord(value) || !hasOnlyKeys(value, ['min', 'max', 'currency', 'interval'])) {
+    return false
+  }
   return (
     typeof value.min === 'number' &&
     Number.isFinite(value.min) &&
@@ -130,7 +177,25 @@ function isSalary(value: unknown): value is Salary {
 }
 
 export function isJob(value: unknown): value is Job {
-  if (!isRecord(value)) return false
+  if (
+    !isRecord(value) ||
+    !hasOnlyKeys(value, [
+      'id',
+      'companyId',
+      'title',
+      'locationLabel',
+      'team',
+      'department',
+      'workplaceType',
+      'salary',
+      'source',
+      'sourceUrl',
+      'publishedAt',
+      'capturedAt',
+    ])
+  ) {
+    return false
+  }
 
   return (
     isNonEmptyString(value.id) &&
@@ -151,6 +216,7 @@ export function isJob(value: unknown): value is Job {
 export function isBoardSnapshot(value: unknown): value is BoardSnapshot {
   if (
     !isRecord(value) ||
+    !hasOnlyKeys(value, ['cacheKey', 'companyId', 'provider', 'fetchedAt', 'jobs']) ||
     !isNonEmptyString(value.cacheKey) ||
     !isNonEmptyString(value.companyId) ||
     !isBoardProvider(value.provider) ||
@@ -171,18 +237,31 @@ export function isBoardSnapshot(value: unknown): value is BoardSnapshot {
   }
 
   const capturedAt = fetchedAt.slice(0, 10)
-  return jobs.every(
-    (job) =>
-      isJob(job) &&
-      job.id.startsWith(`${cacheKey}:`) &&
-      job.id.length > cacheKey.length + 1 &&
-      job.companyId === companyId &&
-      job.source === provider &&
-      job.capturedAt === capturedAt,
-  )
+  const jobIds = new Set<string>()
+  for (const job of jobs) {
+    if (
+      !isJob(job) ||
+      jobIds.has(job.id) ||
+      !job.id.startsWith(`${cacheKey}:`) ||
+      job.id.length <= cacheKey.length + 1 ||
+      job.companyId !== companyId ||
+      job.source !== provider ||
+      job.capturedAt !== capturedAt
+    ) {
+      return false
+    }
+    jobIds.add(job.id)
+  }
+
+  return true
 }
 
 export function assertBoardSnapshot(value: unknown): BoardSnapshot {
   if (!isBoardSnapshot(value)) throw new Error('Invalid normalized board snapshot')
   return value
+}
+
+export function throwSanitizedJsonError(error: unknown, message: string): never {
+  if (error instanceof Error && error.name === 'AbortError') throw error
+  throw new Error(message)
 }

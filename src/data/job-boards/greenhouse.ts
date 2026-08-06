@@ -10,6 +10,7 @@ import {
   expectOptionalTimestamp,
   expectRecord,
   expectString,
+  throwSanitizedJsonError,
 } from './validation'
 
 const PROVIDER = 'greenhouse'
@@ -104,8 +105,11 @@ export async function fetchGreenhouseBoard(
   let value: unknown
   try {
     value = await response.json()
-  } catch {
-    throw new Error(`Greenhouse board returned invalid JSON for ${company.name} (${company.id})`)
+  } catch (error) {
+    throwSanitizedJsonError(
+      error,
+      `Greenhouse board returned invalid JSON for ${company.name} (${company.id})`,
+    )
   }
 
   const fetchedAt = new Date().toISOString()
