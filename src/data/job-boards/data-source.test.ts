@@ -160,7 +160,7 @@ describe('browser job data source', () => {
     const staleSnapshot = createSnapshot(registry[0], '2026-08-06T06:00:00.000Z', [
       { suffix: 'old', title: 'Old Engineer' },
     ])
-    const refreshedSnapshot = createSnapshot(registry[0], '2026-08-06T12:00:00.000Z', [
+    const refreshedSnapshot = createSnapshot(registry[0], '2026-08-06T12:00:00.001Z', [
       { suffix: 'new', title: 'New Engineer' },
     ])
     const cache = createMemoryCache([staleSnapshot])

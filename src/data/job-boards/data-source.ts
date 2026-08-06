@@ -237,6 +237,7 @@ export function createBrowserJobDataSource({
         .filter((read) => read.kind === 'missing')
         .map((read) => read.board)
       const staleBoards = reads.filter((read) => read.kind === 'stale').map((read) => read.board)
+      const staleBoardIds = new Set(staleBoards.map((board) => board.cacheKey))
 
       const emitSettledState = () => {
         const orderedErrors = sortedErrors(errors)
@@ -246,11 +247,10 @@ export function createBrowserJobDataSource({
           return
         }
 
-        const staleBoardIds = boards.flatMap((board) => {
-          const snapshot = snapshots.get(board.index)
-          return snapshot !== undefined && !isFresh(snapshot, loadTime) ? [board.cacheKey] : []
-        })
-        emit({ status: 'ready', dataset, staleBoardIds, errors: orderedErrors })
+        const orderedStaleBoardIds = boards.flatMap((board) =>
+          staleBoardIds.has(board.cacheKey) ? [board.cacheKey] : [],
+        )
+        emit({ status: 'ready', dataset, staleBoardIds: orderedStaleBoardIds, errors: orderedErrors })
       }
 
       if (missingBoards.length === 0) {
@@ -290,6 +290,7 @@ export function createBrowserJobDataSource({
         }
 
         snapshots.set(board.index, snapshot)
+        staleBoardIds.delete(board.cacheKey)
         try {
           await cache.write(snapshot)
         } catch (error) {
