@@ -13,7 +13,8 @@ A responsive map-first browser for technology jobs at physical NYC offices. The 
 - One-column desktop cards with an expanded in-place detail sidebar.
 - Other company listings attached to the same NYC office anchor.
 - Google Maps with selected-office Street View.
-- Lazy Photorealistic 3D Tiles previews for the focused company and expanded desktop job detail.
+- One lazy compact Photorealistic 3D Tiles preview for the focused company.
+- Google Aerial View API flyovers in expanded desktop job details.
 - Complete desktop and mobile flows.
 - Canonical source links and visible snapshot freshness.
 - No login, backend, or database.
@@ -25,8 +26,8 @@ The static snapshot was captured on **2026-08-02**. See [`docs/data-sources.md`]
 - Vite + React 19 + TypeScript
 - Tailwind CSS 4
 - shadcn/ui primitives with the default Slate theme in light mode
-- Google Maps JavaScript API + Street View
-- deck.gl + Google Photorealistic 3D Tiles
+- Google Maps JavaScript API + Street View + Aerial View API/native video
+- deck.gl + Google Photorealistic 3D Tiles for the compact focused-company preview
 - Vitest + Testing Library
 - Playwright + axe-core
 
@@ -45,7 +46,9 @@ VITE_GOOGLE_MAPS_API_KEY=...
 VITE_GOOGLE_MAPS_ID=...
 ```
 
-The Google Cloud project must have billing, Maps JavaScript API, and Map Tiles API enabled. Restrict the key by HTTP referrer and to those two APIs. Standard Vitest and Playwright runs use the explicit zero-network map adapter and do not require credentials or issue Google requests.
+The Google Cloud project must have billing plus the Maps JavaScript API, Map Tiles API, and Aerial View API enabled. Restrict the key by HTTP referrer and to those three APIs. Standard Vitest and Playwright runs use explicit zero-network map and Aerial View adapters, so they do not require credentials or issue Google requests.
+
+Aerial View media and its short-lived signed URLs are runtime-only and are never persisted. An available flyover autoplays muted and inline, retains native controls, and does not loop.
 
 ## Quality commands
 
@@ -76,7 +79,8 @@ bunx playwright install chromium
 - `src/lib/marker-layout.ts`: deterministic screen-space collision layout.
 - `src/hooks/use-job-search.ts`: URL-backed product state.
 - `src/components/map/`: Google map, selected-office Street View, test adapter, and accessible company markers.
-- `src/components/three-d/`: lazy raw Photorealistic 3D Tiles previews, camera controls, attribution, and local error handling.
+- `src/components/three-d/`: compact-only lazy raw Photorealistic 3D Tiles preview with a fixed, non-interactive camera, attribution, and local error handling.
+- `src/components/aerial-view/`: Aerial View API lookup lifecycle, native video/status surface, and zero-network test placeholder.
 - `src/components/jobs/`: result cards, company groups, empty state, and details.
 - `src/components/layout/`: separate desktop and mobile compositions, including the persistent desktop map/detail split.
 - `src/components/ui/`: shadcn-owned primitive source.

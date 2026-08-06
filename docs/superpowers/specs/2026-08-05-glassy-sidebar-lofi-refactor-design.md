@@ -15,7 +15,7 @@ The refactor keeps JOAM's current behavior and data contract while changing the 
 - company-level visual grouping
 - flatter, denser job rows
 - a focused-company header that integrates the compact 3D preview
-- an expanded detail surface that uses the same glass material and keeps the wide 3D preview directly under the company identity
+- an expanded detail surface that uses the same glass material and keeps the 16:9 Aerial View surface directly under the company identity
 
 The persistent Google map remains on the right. The rail does not become a floating overlay over the full map in this pass.
 
@@ -29,7 +29,7 @@ Use:
 - compact role hierarchy
 - small recency/source metadata
 - a wider expanded mode
-- a 3D architectural preview attached to company context
+- an Aerial View architectural flyover attached to expanded company context
 - visible separation between role summary and deeper detail
 
 Do not add:
@@ -127,7 +127,7 @@ Order:
 
 1. Back to results
 2. company identity
-3. expanded 16:9 Photorealistic 3D preview
+3. 16:9 Aerial View video/status surface
 4. job title and source badges
 5. posting location, office anchor, and publication metadata
 6. provenance/omission note
@@ -135,7 +135,7 @@ Order:
 8. related listings at the office anchor
 9. capture date
 
-The wide 3D preview stays directly beneath company identity, matching the lo-fi's expanded architectural preview seam.
+The Aerial View surface stays directly beneath company identity, matching the lo-fi's expanded architectural preview seam while preserving the surrounding hierarchy.
 
 Related jobs become compact rows separated by dividers. They do not introduce a second card system.
 
@@ -145,7 +145,7 @@ Do not render the compact live 3D preview in mobile result mode.
 
 Mobile keeps its existing list/map toggle, drawer, and detail sheet. Shared job-row hierarchy may become denser, but mobile surfaces remain opaque enough for legibility because the map is not persistently behind the list.
 
-The mobile job-detail sheet does not gain the wide 3D preview in this pass.
+The mobile job-detail sheet does not gain the Aerial View surface in this pass.
 
 ## Material and tokens
 
@@ -206,7 +206,7 @@ Gains a grouped-row presentation for list usage while preserving semantic action
 
 ### `DesktopJobDetailPanel`
 
-Becomes a transparent/glass-aware detail composition with reordered company/preview/job hierarchy.
+Becomes a transparent/glass-aware detail composition with reordered company/Aerial View/job hierarchy.
 
 ### `RelatedJobList`
 
@@ -236,7 +236,7 @@ Cover:
 - row surface and title activate details
 - canonical link does not trigger detail selection
 - keyboard-owned highlight survives pointer leave
-- detail hierarchy places expanded preview after company identity
+- detail hierarchy places `[data-aerial-view-root]` after company identity
 - related-list selection remains intact
 
 ### Browser
@@ -245,7 +245,7 @@ Verify:
 
 - desktop rail computed background is approximately 80% opaque and has backdrop blur
 - result and detail rail geometry remain within expected widths
-- only one 3D preview exists across focused list, detail, and back transitions
+- focused results and Back contain exactly one compact 3D root and no Aerial View root; detail contains exactly one Aerial View root and no 3D root
 - compact preview is absent from mobile layout
 - 320px layout has no horizontal overflow
 - axe has no serious or critical findings in list and detail states
@@ -259,7 +259,7 @@ Verify:
 - new filters
 - compensation or experience inference
 - job-description ingestion
-- mobile 3D preview
+- mobile Aerial View preview
 - map-provider changes
 - backend or data-pipeline changes
 
@@ -267,7 +267,7 @@ Verify:
 
 - Desktop result and detail rails use an 80%-opaque light Slate background with backdrop blur.
 - Company results read as grouped company sections with role rows, not isolated card stacks.
-- Focused-company and expanded-detail 3D placements match the approved compact/wide seams.
+- Focused-company compact 3D and expanded-detail Aerial View placements match the approved compact/wide seams.
 - Existing list, detail, related-job, map, Street View, and canonical-link flows still work.
 - No unsupported job facts appear.
 - Standard unit, lint, typecheck, build, Playwright, axe, and rendered geometry checks pass.

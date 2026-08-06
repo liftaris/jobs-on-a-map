@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-test('loads one live Google map, photorealistic preview, and selected-office Street View', async ({
+test('loads one live Google map, compact photorealistic preview, selected-office Street View, and Aerial View', async ({
   page,
 }) => {
   test.setTimeout(90_000)
@@ -44,11 +44,44 @@ test('loads one live Google map, photorealistic preview, and selected-office Str
 
   await page.getByRole('button', { name: 'Map' }).click()
   await page.getByRole('button', { name: 'Account Executive, Large Enterprise' }).click()
-  const expandedPreview = page.locator('[data-3d-preview-root="expanded"]')
-  await expect(expandedPreview.locator('canvas')).toBeVisible({ timeout: 30_000 })
-  const previewBox = await expandedPreview.locator('.aspect-video').boundingBox()
-  if (!previewBox) throw new Error('Expanded 3D preview has no rendered geometry.')
-  expect(previewBox.width / previewBox.height).toBeCloseTo(16 / 9, 1)
-  await page.waitForTimeout(3_000)
-  await page.screenshot({ path: 'artifacts/joam-google-live-detail.png', fullPage: true })
+  const aerialView = page.locator('[data-aerial-view-root]')
+  await expect(aerialView).toHaveCount(1)
+  await expect(aerialView).toBeVisible()
+  await expect(page.locator('[data-3d-preview-root]')).toHaveCount(0)
+  await expect(page.locator('[data-3d-preview-root="expanded"]')).toHaveCount(0)
+
+  const video = aerialView.locator('video')
+  const documentedOutcome = video
+    .or(
+      aerialView.getByText('Aerial View is still processing for this office anchor.', {
+        exact: true,
+      }),
+    )
+    .or(
+      aerialView.getByText('Aerial View unavailable for this office anchor.', {
+        exact: true,
+      }),
+    )
+    .or(
+      aerialView.getByText('Aerial View could not be generated for this office anchor.', {
+        exact: true,
+      }),
+    )
+  await expect(documentedOutcome).toHaveCount(1, { timeout: 30_000 })
+  await expect(aerialView.getByRole('alert')).toHaveCount(0)
+
+  if ((await video.count()) === 1) {
+    expect(
+      await video.evaluate((element) => {
+        const media = element as HTMLVideoElement
+        return Boolean(media.currentSrc || media.src)
+      }),
+    ).toBe(true)
+    await expect(video).toHaveAttribute('autoplay', '')
+    expect(await video.evaluate((element) => (element as HTMLVideoElement).muted)).toBe(true)
+    await expect(video).toHaveAttribute('playsinline', '')
+    await expect(video).toHaveAttribute('controls', '')
+    expect(await video.evaluate((element) => (element as HTMLVideoElement).loop)).toBe(false)
+    expect(await video.getAttribute('loop')).toBeNull()
+  }
 })

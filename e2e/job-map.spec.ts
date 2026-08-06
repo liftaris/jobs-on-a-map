@@ -142,14 +142,17 @@ test.describe('job map workflow', () => {
     await expect(
       page.getByRole('heading', { name: 'Other jobs at this location' }),
     ).toBeVisible()
+    const aerialView = page.locator('[data-aerial-view-root]')
+    await expect(aerialView).toHaveCount(1)
+    await expect(aerialView).toBeVisible()
+    await expect(page.getByTestId('aerial-view-test-placeholder')).toHaveText(
+      'Aerial View test preview for Klaviyo',
+    )
+    await expect(page.getByTestId('aerial-view-test-placeholder')).toBeVisible()
+    await expect(page.locator('[data-3d-preview-root]')).toHaveCount(0)
     await expect(
-      page.getByRole('region', { name: /Interactive 3D view of Klaviyo/ }),
-    ).toBeVisible()
-    await expect(page.locator('[data-3d-preview-root]')).toHaveCount(1)
-    await expect(page.locator('[data-3d-preview-root="expanded"]')).toBeVisible()
-    await page.getByRole('button', { name: 'Open Street View' }).click()
-    await expect(page.getByTestId('test-street-view')).toBeVisible()
-    await page.getByRole('button', { name: 'Map' }).click()
+      page.getByRole('button', { name: 'Open Street View', exact: true }),
+    ).toHaveCount(0)
     const sourceLink = page.getByRole('link', { name: /open original posting/i })
     await expect(sourceLink).toHaveAttribute('href', /^https:\/\//)
     await page.screenshot({ path: 'artifacts/joam-detail.png', fullPage: true })
@@ -165,26 +168,34 @@ test.describe('job map workflow', () => {
     await expect(jobTitleButton).toBeFocused()
   })
 
-  test('desktop keeps exactly one 3D preview across focus, detail, and back', async ({
+  test('desktop swaps one compact 3D preview for one Aerial View across focus, detail, and back', async ({
     page,
   }, testInfo) => {
-    test.skip(testInfo.project.name !== 'desktop-chromium', 'Desktop-specific 3D lifecycle')
+    test.skip(
+      testInfo.project.name !== 'desktop-chromium',
+      'Desktop-specific compact 3D/Aerial lifecycle',
+    )
     await page.goto('/?q=Klaviyo')
     await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
 
     await page.getByRole('button', { name: /Klaviyo, 2 open jobs/i }).click()
     await expect(page.locator('[data-3d-preview-root]')).toHaveCount(1)
     await expect(page.locator('[data-3d-preview-root="compact"]')).toBeVisible()
+    await expect(page.locator('[data-aerial-view-root]')).toHaveCount(0)
 
     await page.getByRole('button', { name: 'Account Executive, Large Enterprise' }).click()
-    await expect(page.locator('[data-3d-preview-root]')).toHaveCount(1)
-    await expect(page.locator('[data-3d-preview-root="expanded"]')).toBeVisible()
-    await expect(page.locator('[data-3d-preview-root="compact"]')).toHaveCount(0)
+    await expect(page.locator('[data-3d-preview-root]')).toHaveCount(0)
+    await expect(page.locator('[data-aerial-view-root]')).toHaveCount(1)
+    await expect(page.locator('[data-aerial-view-root]')).toBeVisible()
+    await expect(page.getByTestId('aerial-view-test-placeholder')).toHaveText(
+      'Aerial View test preview for Klaviyo',
+    )
+    await expect(page.getByTestId('aerial-view-test-placeholder')).toBeVisible()
 
     await page.getByRole('button', { name: 'Back to results' }).click()
     await expect(page.locator('[data-3d-preview-root]')).toHaveCount(1)
     await expect(page.locator('[data-3d-preview-root="compact"]')).toBeVisible()
-    await expect(page.locator('[data-3d-preview-root="expanded"]')).toHaveCount(0)
+    await expect(page.locator('[data-aerial-view-root]')).toHaveCount(0)
   })
 
   test('mobile map selection returns to a company job list', async ({ page }, testInfo) => {
