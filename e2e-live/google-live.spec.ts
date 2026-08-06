@@ -53,17 +53,17 @@ test('loads one live Google map, compact photorealistic preview, selected-office
   const video = aerialView.locator('video')
   const documentedOutcome = video
     .or(
-      aerialView.getByText('Aerial View is still processing for this office anchor.', {
+      aerialView.getByText('Aerial View is still processing for this office address.', {
         exact: true,
       }),
     )
     .or(
-      aerialView.getByText('Aerial View unavailable for this office anchor.', {
+      aerialView.getByText('Aerial View unavailable for this office address.', {
         exact: true,
       }),
     )
     .or(
-      aerialView.getByText('Aerial View could not be generated for this office anchor.', {
+      aerialView.getByText('Aerial View could not be generated for this office address.', {
         exact: true,
       }),
     )

@@ -162,11 +162,11 @@ export function AerialViewPreview({ company }: AerialViewPreviewProps) {
   } else if (result.status === 'active') {
     content = <ActivePreview company={company} result={result} />
   } else if (result.status === 'processing') {
-    content = <StateMessage>Aerial View is still processing for this office anchor.</StateMessage>
+    content = <StateMessage>Aerial View is still processing for this office address.</StateMessage>
   } else if (result.status === 'unavailable') {
-    content = <StateMessage>Aerial View unavailable for this office anchor.</StateMessage>
+    content = <StateMessage>Aerial View unavailable for this office address.</StateMessage>
   } else if (result.status === 'failed') {
-    content = <StateMessage>Aerial View could not be generated for this office anchor.</StateMessage>
+    content = <StateMessage>Aerial View could not be generated for this office address.</StateMessage>
   } else {
     content = (
       <RequestError

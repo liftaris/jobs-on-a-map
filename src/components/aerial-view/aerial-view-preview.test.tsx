@@ -195,9 +195,9 @@ describe('AerialViewPreview', () => {
   })
 
   it.each([
-    ['processing', 'Aerial View is still processing for this office anchor.'],
-    ['unavailable', 'Aerial View unavailable for this office anchor.'],
-    ['failed', 'Aerial View could not be generated for this office anchor.'],
+    ['processing', 'Aerial View is still processing for this office address.'],
+    ['unavailable', 'Aerial View unavailable for this office address.'],
+    ['failed', 'Aerial View could not be generated for this office address.'],
   ] as const)('renders the exact %s state without polling', async (status, message) => {
     lookupAerialViewMock.mockResolvedValue({ status })
 
@@ -292,7 +292,7 @@ describe('AerialViewPreview', () => {
     secondLookup.resolve({ status: 'processing' })
     await waitFor(() =>
       expect(screen.getByRole('status')).toHaveTextContent(
-        /^Aerial View is still processing for this office anchor\.$/,
+        /^Aerial View is still processing for this office address\.$/,
       ),
     )
 
@@ -301,7 +301,7 @@ describe('AerialViewPreview', () => {
       await firstLookup.promise
     })
     expect(screen.getByRole('status')).toHaveTextContent(
-      /^Aerial View is still processing for this office anchor\.$/,
+      /^Aerial View is still processing for this office address\.$/,
     )
     expect(container.querySelector('video')).not.toBeInTheDocument()
     expect(container.innerHTML).not.toContain(videoUri)

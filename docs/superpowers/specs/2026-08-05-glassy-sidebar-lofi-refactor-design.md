@@ -27,7 +27,7 @@ Use:
 
 - company header over one or more role rows
 - compact role hierarchy
-- small recency/source metadata
+- small recency metadata
 - a wider expanded mode
 - an Aerial View architectural flyover attached to expanded company context
 - visible separation between role summary and deeper detail
@@ -104,10 +104,9 @@ Role rows prioritize:
 
 1. title
 2. publication age/date when available
-3. source location label
-4. explicit office-anchor label
-5. canonical posting link
-6. detail action
+3. office address
+4. canonical posting link
+5. detail action
 
 Use the current source data exactly. A row must not imply salary, seniority, experience, or office policy beyond the source.
 
@@ -128,14 +127,12 @@ Order:
 1. Back to results
 2. company identity
 3. 16:9 Aerial View video/status surface
-4. job title and source badges
-5. posting location, office anchor, and publication metadata
-6. provenance/omission note
-7. canonical posting action
-8. related listings at the office anchor
-9. capture date
+4. job title
+5. office address and publication metadata
+6. canonical posting action
+7. related listings at the office address
 
-The Aerial View surface stays directly beneath company identity, matching the lo-fi's expanded architectural preview seam while preserving the surrounding hierarchy.
+The Aerial View surface stays directly beneath company identity, matching the lo-fi's expanded architectural preview seam while preserving the surrounding hierarchy. Active video fills the slot without an app-owned caption row.
 
 Related jobs become compact rows separated by dividers. They do not introduce a second card system.
 

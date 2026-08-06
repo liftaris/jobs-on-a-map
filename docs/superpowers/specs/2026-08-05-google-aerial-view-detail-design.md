@@ -93,9 +93,9 @@ The active state renders a native 16:9 `<video>` with:
 - `playsInline`;
 - `preload="metadata"`;
 - the returned landscape image as `poster` when present;
-- a concise accessible label and visible attribution/description identifying it as a Google Aerial View of the curated office address.
+- a concise accessible label identifying it as a Google Aerial View of the curated office address.
 
-The video autoplays muted and inline while retaining native controls. Muting is required for reliable browser autoplay, including mobile browsers. Playback does not loop; users can pause or replay it with the native keyboard and assistive-technology controls.
+The video fills the media slot without an app-owned caption or attribution row. It autoplays muted and inline while retaining native controls. Muting is required for reliable browser autoplay, including mobile browsers. Playback does not loop; users can pause or replay it with the native keyboard and assistive-technology controls.
 
 Loading and non-active states retain the same 16:9 geometry, use an announced status or alert, and leave the rest of the job detail rail fully usable. Request errors offer one explicit Retry button. Processing, unavailable, and provider-declared failed states do not poll or retry automatically.
 
@@ -116,9 +116,9 @@ The existing key, Map ID, and explicit test-mode contract remain unchanged. Stan
 ## Failure behavior
 
 - **Configuration error:** show the existing actionable Google runtime error locally.
-- **404:** show `Aerial View unavailable for this office anchor.`
-- **PROCESSING:** show `Aerial View is still processing for this office anchor.`
-- **FAILED:** show `Aerial View could not be generated for this office anchor.`
+- **404:** show `Aerial View unavailable for this office address.`
+- **PROCESSING:** show `Aerial View is still processing for this office address.`
+- **FAILED:** show `Aerial View could not be generated for this office address.`
 - **ACTIVE without supported landscape MP4:** treat as malformed provider data and show the raw local error with Retry.
 - **Network/provider error:** show the normalized provider message and Retry.
 - **Abort:** produce no stale state update and no user-facing error.

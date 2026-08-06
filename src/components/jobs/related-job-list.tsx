@@ -32,10 +32,8 @@ export function RelatedJobList({ jobs, onSelectJob }: RelatedJobListProps) {
             >
               <span className="min-w-0 flex-1">
                 <span className="block break-words text-sm font-medium leading-5">{job.title}</span>
-                <span className="mt-1 flex min-w-0 items-center gap-1.5 font-mono text-[9px] tracking-[0.06em] uppercase text-foreground/70">
-                  <span className="truncate">{job.locationLabel}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="shrink-0">{formatPublished(job.publishedAt)}</span>
+                <span className="mt-1 block font-mono text-[9px] tracking-[0.06em] uppercase text-foreground/70">
+                  {formatPublished(job.publishedAt)}
                 </span>
               </span>
               <ChevronRightIcon data-icon="inline-end" aria-hidden="true" />

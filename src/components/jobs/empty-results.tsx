@@ -3,7 +3,6 @@ import { Button } from '@/components/ui/button'
 import {
   Empty,
   EmptyContent,
-  EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
@@ -17,9 +16,6 @@ export function EmptyResults({ onReset }: { onReset: () => void }) {
           <SearchXIcon aria-hidden="true" />
         </EmptyMedia>
         <EmptyTitle>No matching jobs</EmptyTitle>
-        <EmptyDescription>
-          Try a broader title or return to every company in the snapshot.
-        </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
         <Button variant="secondary" onClick={onReset}>

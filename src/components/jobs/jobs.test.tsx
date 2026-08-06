@@ -237,6 +237,7 @@ describe('job browsing components', () => {
       screen.queryByText(`${company.name} roles attached to ${company.office.address}`),
     ).not.toBeInTheDocument()
     expect(screen.queryByText('1')).not.toBeInTheDocument()
+    expect(screen.queryByText(relatedJob.locationLabel)).not.toBeInTheDocument()
   })
 
   it('renders nothing when there are no related jobs', () => {
