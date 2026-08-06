@@ -111,10 +111,8 @@ export async function fetchLeverBoard(
   let value: unknown
   try {
     value = await response.json()
-  } catch (cause) {
-    throw new Error(`Lever board returned invalid JSON for ${company.name} (${company.id})`, {
-      cause,
-    })
+  } catch {
+    throw new Error(`Lever board returned invalid JSON for ${company.name} (${company.id})`)
   }
 
   const fetchedAt = new Date().toISOString()
