@@ -9,10 +9,22 @@ import { createBrowserJobDataSource } from '@/data/job-boards/data-source'
 import App from './App'
 import './index.css'
 
-const jobDataSource = createBrowserJobDataSource({
-  registry: companyRegistry,
-  cache: createCacheStorageBoardCache(window.caches, window.location.origin),
-})
+async function createJobDataSource() {
+  if (import.meta.env.VITE_JOB_DATA_TEST_MODE === '1') {
+    const [{ createTestJobDataSource }, { testDataset }] = await Promise.all([
+      import('@/test/fixtures/job-data-source'),
+      import('@/test/fixtures/job-dataset'),
+    ])
+    return createTestJobDataSource(testDataset)
+  }
+
+  return createBrowserJobDataSource({
+    registry: companyRegistry,
+    cache: createCacheStorageBoardCache(window.caches, window.location.origin),
+  })
+}
+
+const jobDataSource = await createJobDataSource()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
