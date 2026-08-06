@@ -3,7 +3,6 @@ import {
   Building2Icon,
   ChevronRightIcon,
   Clock3Icon,
-  MapPinIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { Company, Job } from '@/data/types'
@@ -69,17 +68,10 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
       <dl className="mt-2 grid min-w-0 gap-1 text-xs text-muted-foreground">
         <div className="flex min-w-0 items-center gap-1.5">
           <dt className="flex shrink-0 items-center gap-1.5 font-medium text-foreground/80">
-            <MapPinIcon aria-hidden="true" className="size-3.5 shrink-0" />
-            Source location
-          </dt>
-          <dd className="truncate">{job.locationLabel}</dd>
-        </div>
-        <div className="flex min-w-0 items-center gap-1.5">
-          <dt className="flex shrink-0 items-center gap-1.5 font-medium text-foreground/80">
             <Building2Icon aria-hidden="true" className="size-3.5 shrink-0" />
-            Office anchor
+            Office Address
           </dt>
-          <dd className="truncate">{company.office.label}</dd>
+          <dd className="truncate">{company.office.address}</dd>
         </div>
       </dl>
 

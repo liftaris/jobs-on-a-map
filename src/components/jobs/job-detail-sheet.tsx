@@ -1,12 +1,9 @@
-import { ArrowUpRightIcon, Building2Icon, CalendarDaysIcon, DatabaseIcon, MapPinIcon } from 'lucide-react'
+import { ArrowUpRightIcon, Building2Icon, CalendarDaysIcon } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Separator } from '@/components/ui/separator'
 import {
   Sheet,
   SheetContent,
-  SheetDescription,
   SheetFooter,
   SheetHeader,
   SheetTitle,
@@ -63,36 +60,16 @@ export function JobDetailSheet({
                   <SheetTitle className="text-xl leading-tight">{job.title}</SheetTitle>
                 </div>
               </div>
-              <SheetDescription className="text-paper-subtle">
-                Snapshot metadata from the company's canonical public job board.
-              </SheetDescription>
             </SheetHeader>
             <div
               data-mobile-detail-scroll
               className="flex min-w-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pb-4"
             >
-              <div className="flex flex-wrap gap-2">
-                <Badge variant="secondary" className="bg-ink text-card">
-                  <Building2Icon data-icon="inline-start" aria-hidden="true" />
-                  {company.name}
-                </Badge>
-                <Badge variant="outline" className="border-ink/20 text-ink">
-                  <DatabaseIcon data-icon="inline-start" aria-hidden="true" />
-                  Greenhouse
-                </Badge>
-              </div>
               <dl className="grid gap-4 text-sm">
                 <div className="grid grid-cols-[24px_1fr] gap-2">
                   <dt className="contents">
-                    <MapPinIcon aria-hidden="true" className="text-paper-subtle" />
-                    <span className="font-mono text-[9px] tracking-[0.1em] uppercase text-paper-subtle">Posting location</span>
-                  </dt>
-                  <dd className="col-start-2">{job.locationLabel}</dd>
-                </div>
-                <div className="grid grid-cols-[24px_1fr] gap-2">
-                  <dt className="contents">
                     <Building2Icon aria-hidden="true" className="text-paper-subtle" />
-                    <span className="font-mono text-[9px] tracking-[0.1em] uppercase text-paper-subtle">Map anchor</span>
+                    <span className="font-mono text-[9px] tracking-[0.1em] uppercase text-paper-subtle">Office Address</span>
                   </dt>
                   <dd className="col-start-2">{company.office.address}</dd>
                 </div>
@@ -104,13 +81,7 @@ export function JobDetailSheet({
                   <dd className="col-start-2">{formatDate(job.publishedAt)}</dd>
                 </div>
               </dl>
-              <Separator className="bg-ink/10" />
-              <p className="text-sm leading-6 text-paper-subtle">
-                This PoC does not infer salary, office attendance, or team data when the source feed does not provide it. The original posting is the authority for current availability and full details.
-              </p>
-              <Separator className="bg-ink/10" />
               <RelatedJobList
-                company={company}
                 jobs={relatedJobs}
                 onSelectJob={onSelectRelatedJob}
               />
@@ -122,9 +93,6 @@ export function JobDetailSheet({
                   <ArrowUpRightIcon data-icon="inline-end" aria-hidden="true" />
                 </a>
               </Button>
-              <p className="text-center font-mono text-[9px] tracking-[0.08em] uppercase text-paper-subtle">
-                Captured {job.capturedAt}
-              </p>
             </SheetFooter>
           </>
         ) : (

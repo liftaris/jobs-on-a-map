@@ -3,13 +3,10 @@ import {
   ArrowUpRightIcon,
   Building2Icon,
   CalendarDaysIcon,
-  DatabaseIcon,
-  MapPinIcon,
 } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { AerialViewPreview } from '@/components/aerial-view'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { Company, Job } from '@/data/types'
@@ -24,13 +21,6 @@ function formatDate(value?: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return 'Publication date unavailable'
   return new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' }).format(date)
-}
-
-function sourceLabel(source: Job['source']): string {
-  if (source === 'greenhouse') return 'Greenhouse'
-  if (source === 'ashby') return 'Ashby'
-  if (source === 'lever') return 'Lever'
-  return 'Company site'
 }
 
 export type DesktopJobDetailPanelProps = {
@@ -83,40 +73,21 @@ export function DesktopJobDetailPanel({
 
         <AerialViewPreview company={company} />
 
-        <header className="flex flex-col gap-3">
+        <header>
           <h2
             id="desktop-job-detail-title"
             className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-foreground"
           >
             {job.title}
           </h2>
-          <div className="flex flex-wrap gap-2">
-            <Badge variant="secondary">
-              <Building2Icon data-icon="inline-start" aria-hidden="true" />
-              {company.name}
-            </Badge>
-            <Badge variant="outline" className="border-border text-foreground">
-              <DatabaseIcon data-icon="inline-start" aria-hidden="true" />
-              {sourceLabel(job.source)}
-            </Badge>
-          </div>
         </header>
 
         <dl className="grid gap-4 border-y border-border/70 py-4 text-sm text-foreground">
           <div className="grid grid-cols-[24px_1fr] gap-2">
             <dt className="contents">
-              <MapPinIcon aria-hidden="true" className="text-muted-foreground" />
-              <span className="font-mono text-[9px] tracking-[0.1em] uppercase text-muted-foreground">
-                Posting location
-              </span>
-            </dt>
-            <dd className="col-start-2">{job.locationLabel}</dd>
-          </div>
-          <div className="grid grid-cols-[24px_1fr] gap-2">
-            <dt className="contents">
               <Building2Icon aria-hidden="true" className="text-muted-foreground" />
               <span className="font-mono text-[9px] tracking-[0.1em] uppercase text-muted-foreground">
-                Office anchor
+                Office Address
               </span>
             </dt>
             <dd className="col-start-2">{company.office.address}</dd>
@@ -132,10 +103,6 @@ export function DesktopJobDetailPanel({
           </div>
         </dl>
 
-        <p className="border-l-2 border-border pl-4 text-sm leading-6 text-muted-foreground">
-          Salary, office attendance, team, and experience requirements are omitted when the source feed does not provide them. The original posting is the authority for full details and current availability.
-        </p>
-
         <Button asChild size="lg">
           <a href={job.sourceUrl} target="_blank" rel="noreferrer">
             Open original posting
@@ -145,15 +112,10 @@ export function DesktopJobDetailPanel({
 
         <div className="border-t border-border/70 pt-5">
           <RelatedJobList
-            company={company}
             jobs={relatedJobs}
             onSelectJob={onSelectRelatedJob}
           />
         </div>
-
-        <p className="text-center font-mono text-[9px] tracking-[0.08em] uppercase text-muted-foreground">
-          Captured {job.capturedAt}
-        </p>
       </article>
     </ScrollArea>
   )

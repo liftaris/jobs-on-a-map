@@ -26,6 +26,15 @@ describe('App', () => {
     window.history.replaceState(null, '', '/?q=Klaviyo')
   })
 
+  it('renders only the monogram and product name in the header', () => {
+    render(<App />)
+
+    const heading = screen.getByRole('heading', { name: 'Job on a Map' })
+    const header = heading.closest('header')
+    expect(header).toHaveTextContent(/^JM\s*Job on a Map$/)
+    expect(screen.queryByText('Static snapshot')).not.toBeInTheDocument()
+  })
+
   it('renders a focused static search result and updates the URL', async () => {
     const user = userEvent.setup()
     render(<App />)

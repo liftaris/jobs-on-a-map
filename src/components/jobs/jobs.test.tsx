@@ -10,6 +10,7 @@ import { EmptyResults } from './empty-results'
 import { JobCard } from './job-card'
 import { JobDetailSheet } from './job-detail-sheet'
 import { JobList } from './job-list'
+import { RelatedJobList } from './related-job-list'
 
 const company = dataset.companies[0]!
 const job = dataset.jobs.find((candidate) => candidate.companyId === company.id)!
@@ -121,6 +122,22 @@ describe('job browsing components', () => {
     )
   })
 
+  it('shows the office address without a source-location row on job cards', () => {
+    render(
+      <JobCard
+        job={job}
+        company={company}
+        onSelect={() => undefined}
+        onHighlight={() => undefined}
+      />,
+    )
+
+    expect(screen.getByText('Office Address')).toBeInTheDocument()
+    expect(screen.getByText(company.office.address)).toBeInTheDocument()
+    expect(screen.queryByText('Source location')).not.toBeInTheDocument()
+    expect(screen.queryByText(job.locationLabel)).not.toBeInTheDocument()
+  })
+
   it('opens details when the non-interactive row surface is clicked', () => {
     const onSelect = vi.fn()
     const { container } = render(
@@ -174,7 +191,7 @@ describe('job browsing components', () => {
     expect(onHighlight).toHaveBeenLastCalledWith(undefined)
   })
 
-  it('offers a canonical source link from details', () => {
+  it('keeps mobile details to identity, useful data, actions, and related jobs', () => {
     render(
       <JobDetailSheet
         job={job}
@@ -184,10 +201,53 @@ describe('job browsing components', () => {
         onClose={() => undefined}
       />,
     )
-    expect(screen.getByRole('link', { name: /open original posting/i })).toHaveAttribute(
+    const dialog = screen.getByRole('dialog')
+
+    expect(within(dialog).getAllByText(company.name, { exact: true })).toHaveLength(1)
+    expect(within(dialog).getByText('Office Address')).toBeInTheDocument()
+    expect(within(dialog).getByText(company.office.address)).toBeInTheDocument()
+    expect(within(dialog).getByText('Published')).toBeInTheDocument()
+    expect(
+      within(dialog).queryByText(
+        "Snapshot metadata from the company's canonical public job board.",
+      ),
+    ).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('Greenhouse')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('Posting location')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('Map anchor')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(/does not infer/)).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(`Captured ${job.capturedAt}`)).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: /open original posting/i })).toHaveAttribute(
       'href',
       job.sourceUrl,
     )
+  })
+
+  it('renders related jobs without a company caption or numeric badge', () => {
+    render(
+      <RelatedJobList
+        jobs={[relatedJob]}
+        onSelectJob={() => undefined}
+      />,
+    )
+
+    expect(screen.getByRole('heading', { name: 'Other jobs at this location' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: new RegExp(relatedJob.title) })).toBeInTheDocument()
+    expect(
+      screen.queryByText(`${company.name} roles attached to ${company.office.address}`),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText('1')).not.toBeInTheDocument()
+  })
+
+  it('renders nothing when there are no related jobs', () => {
+    const { container } = render(
+      <RelatedJobList
+        jobs={[]}
+        onSelectJob={() => undefined}
+      />,
+    )
+
+    expect(container).toBeEmptyDOMElement()
   })
 
   it('selects another company listing from mobile job details', async () => {
@@ -271,6 +331,40 @@ describe('job browsing components', () => {
 
     expect(identity.compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(preview.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('keeps desktop details to identity, useful data, actions, and related jobs', () => {
+    const { container } = render(
+      <OfficeViewProvider>
+        <DesktopJobDetailPanel
+          job={job}
+          company={company}
+          relatedJobs={[relatedJob]}
+          onBack={vi.fn()}
+          onSelectRelatedJob={vi.fn()}
+        />
+      </OfficeViewProvider>,
+    )
+    const detail = container.querySelector<HTMLElement>('[data-job-detail-focus]')!
+
+    expect(within(detail).getAllByText(company.name, { exact: true })).toHaveLength(1)
+    expect(within(detail).getByText('Office Address')).toBeInTheDocument()
+    expect(within(detail).getByText(company.office.address)).toBeInTheDocument()
+    expect(within(detail).getByText('Published')).toBeInTheDocument()
+    expect(
+      within(detail).queryByText(/^(Greenhouse|Ashby|Lever|Company site)$/),
+    ).not.toBeInTheDocument()
+    expect(within(detail).queryByText('Posting location')).not.toBeInTheDocument()
+    expect(within(detail).queryByText('Office anchor')).not.toBeInTheDocument()
+    expect(within(detail).queryByText(/Salary, office attendance/)).not.toBeInTheDocument()
+    expect(within(detail).queryByText(`Captured ${job.capturedAt}`)).not.toBeInTheDocument()
+    expect(within(detail).getByRole('link', { name: /open original posting/i })).toHaveAttribute(
+      'href',
+      job.sourceUrl,
+    )
+    expect(
+      within(detail).getByRole('heading', { name: 'Other jobs at this location' }),
+    ).toBeInTheDocument()
   })
 
   it('resets an empty result set', async () => {

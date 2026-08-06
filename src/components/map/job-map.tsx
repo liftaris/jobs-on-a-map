@@ -24,7 +24,6 @@ import {
   type PixelPoint,
 } from './google-projection-overlay'
 import { MapError } from './map-error'
-import { MapLegend } from './map-legend'
 import { useMapRuntime } from './map-runtime-context'
 import { useOfficeView } from './office-view-context'
 import { StreetViewController } from './street-view-controller'
@@ -711,8 +710,6 @@ export function JobMap(props: JobMapProps) {
           {streetViewDescription}
         </span>
       </div>
-
-      {mode === 'map' ? <MapLegend /> : null}
     </section>
   )
 }

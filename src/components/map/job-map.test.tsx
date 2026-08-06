@@ -198,7 +198,7 @@ afterEach(() => {
 })
 
 describe('JobMap', () => {
-  it('renders a deterministic zero-network test map with accessible markers and legend', async () => {
+  it('renders a deterministic zero-network test map with accessible markers and no legend', async () => {
     render(<JobMap {...defaultProps} />)
 
     expect(screen.getByTestId('test-map')).toBeInTheDocument()
@@ -209,7 +209,8 @@ describe('JobMap', () => {
         name: 'Acme Labs, 2 open jobs, 123 Broadway, New York, NY',
       }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('complementary', { name: 'Map legend' })).toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: 'Map legend' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Marker key')).not.toBeInTheDocument()
   })
 
   it('switches the zero-network surface with a persistent accessible mode toggle', async () => {

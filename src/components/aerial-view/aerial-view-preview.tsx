@@ -51,32 +51,18 @@ function ActivePreview({ company, result }: {
   company: Company
   result: Extract<AerialViewLookupResult, { status: 'active' }>
 }) {
-  const description =
-    `Photorealistic aerial view of ${company.office.address} provided by Google Maps.`
-
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <video
-        aria-label={`Google Aerial View video of ${company.office.address}`}
-        className="min-h-0 w-full flex-1 bg-ink object-cover"
-        autoPlay
-        controls
-        muted
-        playsInline
-        preload="metadata"
-        src={result.videoUri}
-        poster={result.posterUri}
-      />
-      <div className="flex items-center justify-between gap-3 border-t border-border bg-card px-3 py-2 text-card-foreground">
-        <p className="m-0 text-xs">{description}</p>
-        <span
-          aria-label="Google attribution"
-          className="shrink-0 font-mono text-[10px] tracking-[0.08em] uppercase"
-        >
-          Google
-        </span>
-      </div>
-    </div>
+    <video
+      aria-label={`Google Aerial View video of ${company.office.address}`}
+      className="h-full w-full bg-ink object-cover"
+      autoPlay
+      controls
+      muted
+      playsInline
+      preload="metadata"
+      src={result.videoUri}
+      poster={result.posterUri}
+    />
   )
 }
 

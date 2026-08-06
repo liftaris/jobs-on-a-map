@@ -136,7 +136,7 @@ describe('AerialViewPreview', () => {
     expect(lookupAerialViewMock.mock.calls[0]![0].signal.aborted).toBe(false)
   })
 
-  it('renders one accessible native video with signed media only in attributes', async () => {
+  it('renders one accessible captionless native video with signed media only in attributes', async () => {
     const consoleSpies = [
       vi.spyOn(console, 'log').mockImplementation(() => undefined),
       vi.spyOn(console, 'info').mockImplementation(() => undefined),
@@ -165,11 +165,11 @@ describe('AerialViewPreview', () => {
     expect(video).toHaveProperty('muted', true)
     expect(video).not.toHaveAttribute('loop')
     expect(
-      screen.getByText(
+      screen.queryByText(
         `Photorealistic aerial view of ${company.office.address} provided by Google Maps.`,
       ),
-    ).toBeVisible()
-    expect(screen.getByText('Google')).toBeVisible()
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText('Google')).not.toBeInTheDocument()
 
     expect(document.body.textContent).not.toContain(videoUri)
     expect(document.body.textContent).not.toContain(posterUri)

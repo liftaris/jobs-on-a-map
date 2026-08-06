@@ -1,5 +1,3 @@
-import { DatabaseIcon } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
 import { JobDetailSheet } from '@/components/jobs/job-detail-sheet'
 import { AppHeader } from '@/components/layout/app-header'
 import { DesktopWorkspace } from '@/components/layout/desktop-workspace'
@@ -35,11 +33,7 @@ export default function App() {
 
   return (
     <div className="grid h-svh min-h-0 grid-rows-[auto_auto_minmax(0,1fr)] overflow-hidden bg-background">
-      <AppHeader
-        resultCount={search.jobs.length}
-        companyCount={search.groups.length}
-        capturedAt={search.capturedAt}
-      />
+      <AppHeader />
       <section
         aria-label="Search controls"
         className="flex min-h-16 items-center gap-3 border-b border-border bg-background px-4 py-2 lg:px-6"
@@ -50,10 +44,6 @@ export default function App() {
           resultCount={search.jobs.length}
           companyCount={search.groups.length}
         />
-        <Badge variant="outline" className="hidden shrink-0 border-border font-mono text-[9px] text-muted-foreground lg:inline-flex">
-          <DatabaseIcon data-icon="inline-start" aria-hidden="true" />
-          Static snapshot
-        </Badge>
         <span className="sr-only" aria-live="polite">
           {search.jobs.length} jobs at {search.groups.length} companies
         </span>
