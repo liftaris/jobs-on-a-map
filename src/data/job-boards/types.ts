@@ -14,6 +14,12 @@ export type BoardSnapshot = {
   jobs: Job[]
 }
 
+export type BoardCache = {
+  read(cacheKey: string): Promise<BoardSnapshot | undefined>
+  write(snapshot: BoardSnapshot): Promise<void>
+  delete(cacheKey: string): Promise<void>
+}
+
 export type BoardParser<C extends BoardConfig> = (
   value: unknown,
   config: C,
