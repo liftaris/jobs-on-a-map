@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { dataset } from './jobs'
+import { testDataset } from '@/test/fixtures/job-dataset'
 import { createJobRepository, normalizeQuery } from './repository'
 
-const repository = createJobRepository(dataset)
+const repository = createJobRepository(testDataset)
 
 describe('normalizeQuery', () => {
   it('trims, lowercases, and collapses whitespace', () => {
@@ -12,7 +12,7 @@ describe('normalizeQuery', () => {
 
 describe('job repository', () => {
   it('returns every job for an empty query', () => {
-    expect(repository.search({ query: '' })).toHaveLength(dataset.jobs.length)
+    expect(repository.search({ query: '' })).toHaveLength(testDataset.jobs.length)
   })
 
   it('matches titles case-insensitively', () => {
@@ -35,7 +35,7 @@ describe('job repository', () => {
 
   it('groups results in dataset company order with stable title ordering', () => {
     const groups = repository.groupByCompany(repository.search({ query: '' }))
-    expect(groups[0]?.company.id).toBe(dataset.companies[0]?.id)
+    expect(groups[0]?.company.id).toBe(testDataset.companies[0]?.id)
     for (const group of groups) {
       const titles = group.jobs.map((job) => job.title)
       expect(titles).toEqual([...titles].sort((a, b) => a.localeCompare(b)))

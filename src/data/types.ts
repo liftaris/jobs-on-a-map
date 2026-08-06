@@ -2,6 +2,11 @@ export type WorkplaceType = 'onsite' | 'hybrid' | 'remote' | 'unknown'
 
 export type JobSource = 'greenhouse' | 'ashby' | 'lever' | 'company'
 
+export type BoardConfig =
+  | { provider: 'greenhouse'; boardToken: string }
+  | { provider: 'ashby'; boardName: string }
+  | { provider: 'lever'; site: string }
+
 export type CompanyOffice = {
   label: string
   address: string
@@ -15,6 +20,10 @@ export type Company = {
   domain: string
   logoPath: string
   office: CompanyOffice
+}
+
+export type CompanyRegistryEntry = Company & {
+  board: BoardConfig
 }
 
 export type Salary = {

@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { dataset } from '@/data/jobs'
 import { OfficeViewProvider, useOfficeView } from '@/components/map/office-view-context'
+import { testDataset } from '@/test/fixtures/job-dataset'
 import { SearchBar } from '@/components/search/search-bar'
 import { CompanyFocusBanner } from './company-focus-banner'
 import { DesktopJobDetailPanel } from './desktop-job-detail-panel'
@@ -12,9 +12,9 @@ import { JobDetailSheet } from './job-detail-sheet'
 import { JobList } from './job-list'
 import { RelatedJobList } from './related-job-list'
 
-const company = dataset.companies[0]!
-const job = dataset.jobs.find((candidate) => candidate.companyId === company.id)!
-const relatedJob = dataset.jobs.find(
+const company = testDataset.companies[0]!
+const job = testDataset.jobs.find((candidate) => candidate.companyId === company.id)!
+const relatedJob = testDataset.jobs.find(
   (candidate) => candidate.companyId === company.id && candidate.id !== job.id,
 )!
 
