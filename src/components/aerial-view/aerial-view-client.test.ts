@@ -48,6 +48,7 @@ describe('lookupAerialView', () => {
     expect([...requestUrl.searchParams.entries()]).toEqual([['address', address]])
     expect(requestUrl.href).not.toContain(apiKey)
     expect(init?.method).toBe('GET')
+    expect(init?.cache).toBe('no-store')
     expect(requestHeaders.get('X-Goog-Api-Key')).toBe(apiKey)
     expect(init?.signal).toBe(signal)
   })
@@ -106,6 +107,43 @@ describe('lookupAerialView', () => {
   })
 
   it.each([
+    ['blank', ''],
+    ['whitespace-only', '   '],
+    ['non-URL', 'not a URL'],
+    ['non-HTTPS', 'http://aerialview.googleapis.com/media/video.mp4'],
+  ])('rejects an ACTIVE response with a %s landscape MP4 URI', async (_label, videoUri) => {
+    fetchMock.mockResolvedValue(jsonResponse({
+      state: 'ACTIVE',
+      uris: {
+        MP4_HIGH: { landscapeUri: videoUri },
+      },
+    }))
+
+    await expect(lookupAerialView({ address, apiKey, signal })).rejects.toThrow(
+      'Google Aerial View returned an ACTIVE response without a supported landscape MP4 URI.',
+    )
+  })
+
+  it.each([
+    ['whitespace-only', '   '],
+    ['non-URL', 'not a URL'],
+    ['non-HTTPS', 'http://aerialview.googleapis.com/media/poster.jpg'],
+  ])('omits a %s poster URI from an otherwise valid ACTIVE response', async (_label, invalidPosterUri) => {
+    fetchMock.mockResolvedValue(jsonResponse({
+      state: 'ACTIVE',
+      uris: {
+        MP4_HIGH: { landscapeUri: highVideoUri },
+        IMAGE: { landscapeUri: invalidPosterUri },
+      },
+    }))
+
+    await expect(lookupAerialView({ address, apiKey, signal })).resolves.toEqual({
+      status: 'active',
+      videoUri: highVideoUri,
+    })
+  })
+
+  it.each([
     ['PROCESSING', { status: 'processing' }],
     ['FAILED', { status: 'failed' }],
   ] as const)('maps %s to an explicit result without another request', async (state, expected) => {
@@ -121,6 +159,15 @@ describe('lookupAerialView', () => {
     await expect(lookupAerialView({ address, apiKey, signal })).resolves.toEqual({
       status: 'unavailable',
     })
+  })
+
+  it('preserves AbortError when response body consumption is aborted', async () => {
+    const abortError = new DOMException('The operation was aborted.', 'AbortError')
+    const response = jsonResponse({ state: 'PROCESSING' })
+    vi.spyOn(response, 'json').mockRejectedValue(abortError)
+    fetchMock.mockResolvedValue(response)
+
+    await expect(lookupAerialView({ address, apiKey, signal })).rejects.toBe(abortError)
   })
 
   it('retains an actionable provider JSON error message for non-404 failures', async () => {
@@ -139,6 +186,34 @@ describe('lookupAerialView', () => {
     expect(error).toBeInstanceOf(Error)
     expect((error as Error).message).toBe(providerMessage)
     expect((error as Error).message).not.toContain(apiKey)
+  })
+
+  it('redacts sensitive values from provider errors while preserving safe context', async () => {
+    const signedMediaUri =
+      'https://aerialview.googleapis.com/media/error.mp4?Expires=123&Signature=fake-error'
+    fetchMock.mockResolvedValue(jsonResponse({
+      error: {
+        code: 403,
+        message:
+          `Lookup denied for this address. Credential ${apiKey}. ` +
+          `Media URL: ${signedMediaUri}. Retry after enabling the API.`,
+        status: 'PERMISSION_DENIED',
+      },
+    }, 403))
+
+    const error = await lookupAerialView({ address, apiKey, signal }).catch(
+      (reason: unknown) => reason,
+    )
+    expect(error).toBeInstanceOf(Error)
+
+    const message = (error as Error).message
+    expect({
+      hasApiKey: message.includes(apiKey),
+      hasSignedMediaUri: message.includes(signedMediaUri),
+    }).toEqual({ hasApiKey: false, hasSignedMediaUri: false })
+    expect(message).toContain('Lookup denied for this address.')
+    expect(message).toContain('Retry after enabling the API.')
+    expect(message.match(/\[REDACTED\]/g)).toHaveLength(2)
   })
 
   it('rejects malformed ACTIVE responses without leaking the key or signed media URLs', async () => {

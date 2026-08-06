@@ -21,15 +21,26 @@ function getLandscapeUri(uris: unknown, mediaType: string) {
   }
 
   const landscapeUri = media.landscapeUri
-  return typeof landscapeUri === 'string' && landscapeUri.length > 0
-    ? landscapeUri
-    : undefined
+  if (typeof landscapeUri !== 'string' || landscapeUri.trim().length === 0) {
+    return undefined
+  }
+
+  const normalizedUri = landscapeUri.trim()
+  try {
+    return new URL(normalizedUri).protocol === 'https:' ? normalizedUri : undefined
+  } catch {
+    return undefined
+  }
 }
 
 async function readJson(response: Response): Promise<unknown> {
   try {
     return await response.json()
-  } catch {
+  } catch (error) {
+    if (isJsonObject(error) && error.name === 'AbortError') {
+      throw error
+    }
+
     return undefined
   }
 }
@@ -41,6 +52,17 @@ function getProviderErrorMessage(body: unknown) {
 
   const message = body.error.message
   return typeof message === 'string' && message.length > 0 ? message : undefined
+}
+
+function sanitizeProviderMessage(message: string, apiKey: string) {
+  const withoutApiKey = apiKey.length > 0
+    ? message.split(apiKey).join('[REDACTED]')
+    : message
+
+  return withoutApiKey.replace(
+    /[a-z][a-z\d+.-]*:\/\/[^\s<>"']*\?[^\s<>"']*/gi,
+    '[REDACTED]',
+  )
 }
 
 export async function lookupAerialView({
@@ -57,6 +79,7 @@ export async function lookupAerialView({
 
   const response = await fetch(endpoint, {
     method: 'GET',
+    cache: 'no-store',
     headers: {
       'X-Goog-Api-Key': apiKey,
     },
@@ -72,7 +95,9 @@ export async function lookupAerialView({
   if (!response.ok) {
     const providerMessage = getProviderErrorMessage(body)
     throw new Error(
-      providerMessage ?? `Google Aerial View lookup failed with HTTP ${response.status}.`,
+      providerMessage
+        ? sanitizeProviderMessage(providerMessage, apiKey)
+        : `Google Aerial View lookup failed with HTTP ${response.status}.`,
     )
   }
 
