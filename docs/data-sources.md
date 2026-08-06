@@ -62,7 +62,7 @@ The production data source uses browser Cache Storage directly, without a servic
 
 - **Cold start:** Boards without cache entries are fetched before initial loading settles. Successful boards remain usable if another board fails.
 - **Fresh cache:** On a load or retry, a board younger than six hours renders without a provider request.
-- **Stale cache:** On a load or retry, a board six hours old or older revalidates during that load. Its cached snapshot renders immediately only when every configured board has a cache entry; if any board is uncached, initial loading waits for missing-board network work to settle before emitting the aggregate state.
+- **Stale cache:** On a load or retry, a board six hours old or older revalidates during that load. Its cached snapshot renders immediately only when every configured board has a cache entry; if any board is uncached, initial loading awaits all initial provider work in both the stale-revalidation and missing-board fetch queues before the first aggregate ready or partial state is emitted.
 - **Refresh failure with cache:** Valid cached jobs remain visible and the board is reported as stale.
 - **Failure without cache:** That board is omitted, successful boards remain visible, and the interface reports partial data.
 - **Total failure without cache:** The interface shows a job-data error with a retry action.
@@ -71,7 +71,7 @@ A board's `fetchedAt` timestamp records when a successful response was normalize
 
 ## Runtime evidence and automation policy
 
-On 2026-08-06, all 20 configured Greenhouse feeds returned successfully, and browser cross-origin access was observed for the configured feed requests. A fixed job total is intentionally not recorded because provider inventories change continuously.
+On 2026-08-06, all 20 configured Greenhouse feeds returned successfully, and representative browser cross-origin requests to the Greenhouse provider API host were observed to succeed. This evidence does not claim that every configured feed request was individually CORS-verified. A fixed job total is intentionally not recorded because provider inventories change continuously.
 
 Automation stays within documented public APIs:
 

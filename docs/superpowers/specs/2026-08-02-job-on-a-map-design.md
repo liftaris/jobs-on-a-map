@@ -60,7 +60,7 @@ Load reviewed company boards from documented anonymous Greenhouse, Ashby, and Le
 
 ### Browser cache and Cloudflare traffic boundary
 
-Use versioned browser Cache Storage entries per board. A fresh entry is reused without a provider request when the data source loads within six hours of its fetch. A stale entry revalidates during the next load or retry. It renders immediately only when no configured board is missing cache; otherwise initial loading waits for uncached-board network work to settle before emitting the aggregate state. A failed refresh never replaces valid cached data. Cache Storage is per visitor, so direct browser requests are acceptable for local use and a low-traffic static Cloudflare Pages deployment only. Before meaningful public traffic, provider fetching should move behind a same-origin Cloudflare Worker or Pages Function with a shared cache. That server boundary and shared cache are deferred and are not implemented in this PoC.
+Use versioned browser Cache Storage entries per board. A fresh entry is reused without a provider request when the data source loads within six hours of its fetch. A stale entry revalidates during the next load or retry. It renders immediately only when no configured board is missing cache; otherwise initial loading awaits all initial provider work in both the stale-revalidation and missing-board fetch queues before the first aggregate ready or partial state is emitted. A failed refresh never replaces valid cached data. Cache Storage is per visitor, so direct browser requests are acceptable for local use and a low-traffic static Cloudflare Pages deployment only. Before meaningful public traffic, provider fetching should move behind a same-origin Cloudflare Worker or Pages Function with a shared cache. That server boundary and shared cache are deferred and are not implemented in this PoC.
 
 ## Information architecture
 
@@ -204,7 +204,7 @@ type Dataset = {
 
 1. Read and validate the versioned Cache Storage entry for each reviewed registry board.
 2. Reuse entries younger than six hours without network activity.
-3. On a load or retry, revalidate entries six hours old or older. Render cached stale entries immediately only when every configured board has cache; if any board is uncached, keep initial loading pending until missing-board network work settles.
+3. On a load or retry, revalidate entries six hours old or older. Render cached stale entries immediately only when every configured board has cache; if any board is uncached, keep initial loading pending until all initial provider work in both the stale-revalidation and missing-board fetch queues settles, then emit the first aggregate ready or partial state.
 4. Aggregate successful and valid cached boards in registry order. Surface a partial warning when an uncached board fails, or a total error with retry when no board contributes data.
 5. Pass the current normalized dataset into the pure repository and `useJobSearch`.
 6. Parse `q`, `company`, and `view` from the URL.
