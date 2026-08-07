@@ -15,7 +15,11 @@ import {
   readPublicationState,
 } from '../db/repository'
 import type { ColdProgress, PublishedCompanyData, RefreshRun } from '../db/types'
-import { buildColdFeedSegment, ColdFeedInterrupted } from './cold-stream'
+import {
+  buildColdFeedSegment,
+  ColdFeedInterrupted,
+  streamColdFeedSegment,
+} from './cold-stream'
 import {
   buildFeedRecords,
   encodeFeedRecords,
@@ -384,32 +388,32 @@ describe('feed routes', () => {
         afterSequence: 1,
       },
     ]
-    const buildCold = vi.fn(
+    const streamCold = vi.fn(
       async (
         _db: D1Database,
         _runId: string,
         _afterSequence: number,
         _signal: AbortSignal,
       ) => ({
-        records,
+        stream: new Response(encodeFeedRecords(records)).body!,
         runId: 'run-cold',
-        afterSequence: 1,
-        complete: false,
+        generatedAt: T0,
+        initiallyComplete: false,
         retryAfterSeconds: 1,
       }),
     )
     const response = await handleFeedRequest(
       new Request('https://joam.test/api/jobs/feed?runId=run-cold&afterSequence=1'),
       { DB: env.DB, JOB_REFRESH_QUEUE: queueBinding(), JOB_FEED: { get: vi.fn() } },
-      { registry: [approvedEmployer()], buildCold },
+      { registry: [approvedEmployer()], streamCold },
     )
 
     expect(response.status).toBe(202)
     expect(response.headers.get('Retry-After')).toBe('1')
-    expect(buildCold).toHaveBeenCalledOnce()
-    expect(buildCold.mock.calls[0]?.[1]).toBe('run-cold')
-    expect(buildCold.mock.calls[0]?.[2]).toBe(1)
-    expect(buildCold.mock.calls[0]?.[3]).toBeInstanceOf(AbortSignal)
+    expect(streamCold).toHaveBeenCalledOnce()
+    expect(streamCold.mock.calls[0]?.[1]).toBe('run-cold')
+    expect(streamCold.mock.calls[0]?.[2]).toBe(1)
+    expect(streamCold.mock.calls[0]?.[3]).toBeInstanceOf(AbortSignal)
   })
 
   it('does not cancel already queued refresh work when the cold request disconnects', async () => {
@@ -418,7 +422,7 @@ describe('feed routes', () => {
       runId: 'run-cold',
       queuedCount: 1,
     }))
-    const buildCold = vi.fn(async () => {
+    const streamCold = vi.fn(async () => {
       throw new ColdFeedInterrupted()
     })
     const response = await handleFeedRequest(
@@ -427,7 +431,7 @@ describe('feed routes', () => {
       {
         registry: [approvedEmployer()],
         startRun,
-        buildCold,
+        streamCold,
         readPublication: vi.fn(async () => ({
           key: null,
           schemaVersion: null,
@@ -441,11 +445,50 @@ describe('feed routes', () => {
 
     expect(response.status).toBe(499)
     expect(startRun).toHaveBeenCalledOnce()
-    expect(buildCold).toHaveBeenCalledOnce()
+    expect(streamCold).toHaveBeenCalledOnce()
   })
 })
 
 describe('resumable cold feeds', () => {
+  it('makes the header readable before bounded polling finishes', async () => {
+    const progress: ColdProgress = {
+      run: refreshRun({ settledCount: 0, successfulCount: 0 }),
+      boards: [],
+      hasMore: false,
+    }
+    let releaseWait: (() => void) | undefined
+    const wait = vi.fn(
+      async () =>
+        new Promise<void>((resolve) => {
+          releaseWait = resolve
+        }),
+    )
+    const readProgress = vi.fn(async () => progress)
+    const segment = await streamColdFeedSegment(
+      env.DB,
+      'run-1',
+      0,
+      new AbortController().signal,
+      { readProgress, wait, maxPolls: 2 },
+    )
+    const reader = segment.stream.getReader()
+
+    const header = await reader.read()
+    expect(JSON.parse(new TextDecoder().decode(header.value))).toMatchObject({
+      type: 'feed',
+      runId: 'run-1',
+    })
+    expect(wait).toHaveBeenCalledOnce()
+
+    releaseWait?.()
+    const terminal = await reader.read()
+    expect(JSON.parse(new TextDecoder().decode(terminal.value))).toMatchObject({
+      type: 'continuation',
+      runId: 'run-1',
+      afterSequence: 0,
+    })
+  })
+
   it('emits append-only company/error records and completion after settlement', async () => {
     const alpha = publishedCompany('alpha', 1)
     const progress: ColdProgress = {

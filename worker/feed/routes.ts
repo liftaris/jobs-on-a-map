@@ -9,7 +9,7 @@ import { assertFeedStream } from '../../src/data/feed/validation'
 import type { ApprovedEmployer } from '../../src/data/registry/types'
 import { readPublicationState } from '../db/repository'
 import { startRefreshRun, type RefreshRunEnvironment } from '../refresh/run'
-import { buildColdFeedSegment, ColdFeedInterrupted } from './cold-stream'
+import { ColdFeedInterrupted, streamColdFeedSegment } from './cold-stream'
 import { encodeFeedRecords } from './publish'
 
 export type FeedRouteEnvironment = RefreshRunEnvironment & {
@@ -22,7 +22,7 @@ type FeedRouteDependencies = {
   registry: readonly ApprovedEmployer[]
   now?: () => string
   startRun?: typeof startRefreshRun
-  buildCold?: typeof buildColdFeedSegment
+  streamCold?: typeof streamColdFeedSegment
   readPublication?: typeof readPublicationState
 }
 
@@ -135,7 +135,7 @@ export async function handleFeedRequest(
   }
 
   const startRun = dependencies.startRun ?? startRefreshRun
-  const buildCold = dependencies.buildCold ?? buildColdFeedSegment
+  const streamCold = dependencies.streamCold ?? streamColdFeedSegment
   let runId: string
   let afterSequence: number
   if (continuation === null) {
@@ -151,18 +151,13 @@ export async function handleFeedRequest(
   }
 
   try {
-    const segment = await buildCold(environment.DB, runId, afterSequence, request.signal)
-    const headers = feedHeaders(
-      segment.runId,
-      segment.records[0]?.type === 'feed'
-        ? segment.records[0].generatedAt
-        : (dependencies.now ?? (() => new Date().toISOString()))(),
-    )
+    const segment = await streamCold(environment.DB, runId, afterSequence, request.signal)
+    const headers = feedHeaders(segment.runId, segment.generatedAt)
     if (segment.retryAfterSeconds !== null) {
       headers.set('Retry-After', String(segment.retryAfterSeconds))
     }
-    return new Response(encodeFeedRecords(segment.records), {
-      status: segment.complete ? 200 : 202,
+    return new Response(segment.stream, {
+      status: segment.initiallyComplete ? 200 : 202,
       headers,
     })
   } catch (error) {
