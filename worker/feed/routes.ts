@@ -6,7 +6,7 @@ import {
   type FeedRecord,
 } from '../../src/data/feed/protocol'
 import { assertFeedStream } from '../../src/data/feed/validation'
-import type { ApprovedEmployer } from '../../src/data/registry/types'
+
 import { readPublicationState } from '../db/repository'
 import { startRefreshRun, type RefreshRunEnvironment } from '../refresh/run'
 import { ColdFeedInterrupted, streamColdFeedSegment } from './cold-stream'
@@ -19,7 +19,6 @@ export type FeedRouteEnvironment = RefreshRunEnvironment & {
 }
 
 type FeedRouteDependencies = {
-  registry: readonly ApprovedEmployer[]
   now?: () => string
   startRun?: typeof startRefreshRun
   streamCold?: typeof streamColdFeedSegment
@@ -139,7 +138,7 @@ export async function handleFeedRequest(
   let runId: string
   let afterSequence: number
   if (continuation === null) {
-    const started = await startRun(environment, 'request', dependencies.registry)
+    const started = await startRun(environment, 'request')
     if (started.status === 'empty-registry') {
       return emptyFeed((dependencies.now ?? (() => new Date().toISOString()))())
     }
@@ -169,11 +168,11 @@ export async function handleFeedRequest(
 export async function handleRefreshRequest(
   request: Request,
   environment: RefreshRunEnvironment,
-  dependencies: Pick<FeedRouteDependencies, 'registry' | 'startRun'>,
+  dependencies: Pick<FeedRouteDependencies, 'startRun'> = {},
 ): Promise<Response> {
   if (request.method !== 'POST') return methodNotAllowed('POST')
   const startRun = dependencies.startRun ?? startRefreshRun
-  const result = await startRun(environment, 'request', dependencies.registry)
+  const result = await startRun(environment, 'request')
   return Response.json(result, {
     status: result.status === 'queued' ? 202 : 200,
     headers: { 'Cache-Control': 'no-store' },

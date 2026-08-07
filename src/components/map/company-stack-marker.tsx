@@ -23,8 +23,13 @@ export function CompanyStackMarker({
   onNodeFocus,
   onKeyDown,
 }: CompanyStackMarkerProps) {
-  const [failedLogos, setFailedLogos] = useState<Set<string>>(() => new Set())
-  const logoIdentity = members.map(({ company }) => `${company.id}:${company.logoPath}`).join('|')
+  const [failedLogos, setFailedLogos] = useState<Set<string>>(
+    () => new Set(members.filter(({ company }) => !company.logoPath).map(({ company }) => company.id)),
+  )
+  const missingLogoIds = useMemo(
+    () => members.filter(({ company }) => !company.logoPath).map(({ company }) => company.id),
+    [members],
+  )
   const accessibleName = useMemo(
     () =>
       `Company stack: ${members
@@ -33,7 +38,7 @@ export function CompanyStackMarker({
     [members],
   )
 
-  useEffect(() => setFailedLogos(new Set()), [logoIdentity])
+  useEffect(() => setFailedLogos(new Set(missingLogoIds)), [missingLogoIds])
 
   return (
     <button

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "registryVersion": "2026-08-07.2",
+  "generatedOn": "2026-08-07",
+  "seedPath": "data/curation/employer-seeds.json",
+  "minimumPublishedCount": 21,
+  "employerCount": 37,
+  "employersSha256": "c6fa982df89286365bcf0e9b09037547dfc51fb58ad815e67fc5bab771f6a29e",
+  "outputSha256": "3e5878e04544dccaf5aaf088f99eaac61d3003f8a080715de1dd4b01e05337d5"
+}

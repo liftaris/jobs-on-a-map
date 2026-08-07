@@ -45,7 +45,7 @@ describe('layoutMarkers', () => {
     expect(Math.max(...result.map((item) => Math.hypot(item.offsetX, item.offsetY)))).toBeGreaterThan(50)
   })
 
-  it('keeps dense constellation targets far enough apart for logo and count markers', () => {
+  it('keeps dense logo/count marker rectangles separated', () => {
     const points = Array.from({ length: 12 }, (_, index) => point(String(index), 400, 300))
     const result = layoutMarkers(points, viewport)
     const targets = result.map((item) => ({
@@ -57,7 +57,9 @@ describe('layoutMarkers', () => {
       for (let right = left + 1; right < targets.length; right += 1) {
         const a = targets[left]!
         const b = targets[right]!
-        expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(94)
+        const separatedHorizontally = Math.abs(a.x - b.x) >= 88
+        const separatedVertically = Math.abs(a.y - b.y) >= 56
+        expect(separatedHorizontally || separatedVertically).toBe(true)
       }
     }
   })

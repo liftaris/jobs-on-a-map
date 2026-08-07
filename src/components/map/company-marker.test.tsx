@@ -12,10 +12,14 @@ const company: Company = {
   domain: 'acme.example',
   logoPath: '/logos/acme-labs.png',
   office: {
+    kind: 'exact',
+    confidence: 'verified',
     label: 'Manhattan HQ',
     address: '123 Broadway, New York, NY',
+    borough: 'manhattan',
     latitude: 40.747,
     longitude: -73.987,
+    evidenceDate: '2026-08-07',
   },
 }
 

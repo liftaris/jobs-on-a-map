@@ -2,6 +2,7 @@ import { ChevronDownIcon } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import type { Company } from '@/data/types'
+import { companyAnchorText } from '@/data/company-anchor'
 import { cn } from '@/lib/utils'
 
 function initials(value: string): string {
@@ -64,7 +65,7 @@ export function CompanyGroupHeader({
             {company.name}
           </span>
           <span className="block truncate text-xs text-muted-foreground">
-            {company.office.address}
+            {companyAnchorText(company)}
           </span>
         </span>
         <Badge variant="secondary" className="shrink-0 font-mono text-[10px]">

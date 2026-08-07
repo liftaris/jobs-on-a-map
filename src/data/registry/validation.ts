@@ -155,30 +155,64 @@ function validateLogo(value: unknown, path: string): void {
   expectDateOnly(logo.verifiedAt, `${path}.verifiedAt`)
 }
 
-function validateOffice(value: unknown, path: string, domains: readonly string[]): void {
-  const office = expectRecord(value, path)
+function validateAnchor(value: unknown, path: string, domains: readonly string[]): void {
+  const anchor = expectRecord(value, path)
   expectOnlyKeys(
-    office,
-    ['label', 'address', 'borough', 'latitude', 'longitude', 'evidence'],
+    anchor,
+    ['kind', 'confidence', 'label', 'address', 'borough', 'latitude', 'longitude', 'evidence', 'reviewedAt'],
     path,
   )
-  expectString(office.label, `${path}.label`)
-  expectString(office.address, `${path}.address`)
-  expectBorough(office.borough, `${path}.borough`)
-  expectCoordinate(office.latitude, `${path}.latitude`, 40.49, 40.93)
-  expectCoordinate(office.longitude, `${path}.longitude`, -74.27, -73.68)
+  expectString(anchor.label, `${path}.label`)
+  expectCoordinate(anchor.latitude, `${path}.latitude`, 40.49, 40.93)
+  expectCoordinate(anchor.longitude, `${path}.longitude`, -74.27, -73.68)
+  expectDateOnly(anchor.reviewedAt, `${path}.reviewedAt`)
 
-  if (!Array.isArray(office.evidence) || office.evidence.length === 0) {
+  const exactConfidences = new Set(['verified', 'corroborated', 'likely'])
+  if (anchor.kind === 'exact') {
+    if (!exactConfidences.has(String(anchor.confidence))) {
+      fail(`${path}.confidence`, 'must be verified, corroborated, or likely for an exact anchor')
+    }
+    expectString(anchor.address, `${path}.address`)
+    expectBorough(anchor.borough, `${path}.borough`)
+  } else if (anchor.kind === 'borough-centroid') {
+    if (anchor.confidence !== 'borough') fail(`${path}.confidence`, 'must be borough')
+    if (anchor.address !== null) fail(`${path}.address`, 'must be null for a centroid')
+    expectBorough(anchor.borough, `${path}.borough`)
+  } else if (anchor.kind === 'city-centroid') {
+    if (anchor.confidence !== 'city') fail(`${path}.confidence`, 'must be city')
+    if (anchor.address !== null) fail(`${path}.address`, 'must be null for a centroid')
+    if (anchor.borough !== null) fail(`${path}.borough`, 'must be null for a city centroid')
+  } else {
+    fail(`${path}.kind`, 'must be exact, borough-centroid, or city-centroid')
+  }
+
+  if (!Array.isArray(anchor.evidence) || anchor.evidence.length === 0) {
     fail(`${path}.evidence`, 'must contain at least one reviewed source')
   }
-  const evidenceKinds = new Set(['office', 'headquarters', 'careers', 'corporate'])
-  for (const [index, evidenceValue] of office.evidence.entries()) {
+  if (anchor.confidence === 'corroborated' && anchor.evidence.length < 2) {
+    fail(`${path}.evidence`, 'must contain at least two sources for corroborated confidence')
+  }
+  const evidenceKinds = new Set([
+    'office',
+    'headquarters',
+    'careers',
+    'corporate',
+    'regulatory',
+    'directory',
+    'filing',
+    'posting-location',
+  ])
+  for (const [index, evidenceValue] of anchor.evidence.entries()) {
     const evidencePath = `${path}.evidence[${index}]`
     const evidence = expectRecord(evidenceValue, evidencePath)
     expectOnlyKeys(evidence, ['url', 'kind', 'verifiedAt'], evidencePath)
-    expectEmployerOwnedUrl(evidence.url, `${evidencePath}.url`, domains)
+    if (anchor.confidence === 'verified') {
+      expectEmployerOwnedUrl(evidence.url, `${evidencePath}.url`, domains)
+    } else {
+      expectHttpsUrl(evidence.url, `${evidencePath}.url`)
+    }
     if (typeof evidence.kind !== 'string' || !evidenceKinds.has(evidence.kind)) {
-      fail(`${evidencePath}.kind`, 'must be a supported office evidence kind')
+      fail(`${evidencePath}.kind`, 'must be a supported anchor evidence kind')
     }
     expectDateOnly(evidence.verifiedAt, `${evidencePath}.verifiedAt`)
   }
@@ -228,6 +262,22 @@ function validateBoard(value: unknown, path: string, domains: readonly string[])
     fail(`${path}.sourceUrl`, 'must contain the reviewed board identifier')
   }
   expectDateOnly(board.verifiedAt, `${path}.verifiedAt`)
+}
+
+function validateRepresentativeRole(value: unknown, path: string): void {
+  const role = expectRecord(value, path)
+  expectOnlyKeys(
+    role,
+    ['providerJobId', 'title', 'location', 'url', 'roleFamily', 'ruleId', 'ruleVersion'],
+    path,
+  )
+  expectString(role.providerJobId, `${path}.providerJobId`)
+  expectString(role.title, `${path}.title`)
+  expectString(role.location, `${path}.location`)
+  expectHttpsUrl(role.url, `${path}.url`)
+  expectRoleFamily(role.roleFamily, `${path}.roleFamily`)
+  expectString(role.ruleId, `${path}.ruleId`)
+  expectString(role.ruleVersion, `${path}.ruleVersion`)
 }
 
 function validateLocationOverrides(value: unknown, path: string): void {
@@ -286,8 +336,9 @@ export function parseApprovedEmployer(value: unknown): ApprovedEmployer {
       'domain',
       'evidenceDomains',
       'logo',
-      'office',
+      'anchor',
       'board',
+      'representativeRole',
       'locationOverrides',
       'roleOverrides',
     ],
@@ -310,9 +361,10 @@ export function parseApprovedEmployer(value: unknown): ApprovedEmployer {
       evidenceDomains.push(evidenceDomain)
     }
   }
-  validateLogo(employer.logo, 'employer.logo')
-  validateOffice(employer.office, 'employer.office', evidenceDomains)
+  if ('logo' in employer) validateLogo(employer.logo, 'employer.logo')
+  validateAnchor(employer.anchor, 'employer.anchor', evidenceDomains)
   validateBoard(employer.board, 'employer.board', evidenceDomains)
+  validateRepresentativeRole(employer.representativeRole, 'employer.representativeRole')
   if ('locationOverrides' in employer) {
     validateLocationOverrides(employer.locationOverrides, 'employer.locationOverrides')
   }

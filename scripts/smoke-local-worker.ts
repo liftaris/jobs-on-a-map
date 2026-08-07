@@ -135,10 +135,10 @@ async function main(): Promise<void> {
 
       await page.goto(ORIGIN)
       await page.getByText('Alpha Labs', { exact: true }).first().waitFor({ timeout: 10_000 })
-      if ((await page.getByText('Beta Systems', { exact: true }).count()) !== 0) {
+      if ((await page.getByText('Fixture Company 22', { exact: true }).count()) !== 0) {
         throw new Error('UI did not expose the first company before the delayed company')
       }
-      await page.getByText('Beta Systems', { exact: true }).first().waitFor({ timeout: 10_000 })
+      await page.getByText('Fixture Company 22', { exact: true }).first().waitFor({ timeout: 10_000 })
       if (externalRequests.length > 0) {
         throw new Error(`Browser attempted external requests: ${externalRequests.join(', ')}`)
       }
@@ -157,12 +157,8 @@ async function main(): Promise<void> {
     const companyIds = records
       .filter(({ type }) => type === 'company')
       .map(({ company }) => company?.id)
-    if (
-      !companyIds.includes('alpha-labs') ||
-      !companyIds.includes('beta-systems') ||
-      records.at(-1)?.type !== 'completion'
-    ) {
-      throw new Error('Warm feed omitted controlled companies or completion')
+    if (companyIds.length !== 22 || new Set(companyIds).size !== 22 || records.at(-1)?.type !== 'completion') {
+      throw new Error('Warm feed did not publish 22 distinct controlled companies and completion')
     }
     const logs = serverOutput.join('')
     if (/boards-api\.greenhouse|api\.ashbyhq|api\.lever\.co|maps\.googleapis/i.test(logs)) {
@@ -174,7 +170,8 @@ async function main(): Promise<void> {
         status: 'ok',
         state: 'isolated',
         strictPort: PORT,
-        progressiveCompanies: ['alpha-labs', 'beta-systems'],
+        progressiveCompanies: ['alpha-labs', 'fixture-22'],
+        publishedCompanyCount: companyIds.length,
         externalBrowserRequests: 0,
         warmFeed: true,
       }),

@@ -581,6 +581,7 @@ function TestJobMap({
         </Button>
       </div>
       {props.groups.map((group) => {
+        if (group.company.office.kind !== 'exact') return null
         const anchor = markerSnapshot.pointsByCompanyId.get(group.company.id)
         if (!anchor) return null
         const active =
@@ -778,6 +779,7 @@ function GoogleMarkerLayer({
     rootRef,
   })
   const exactMarkers = props.groups.map((group) => {
+    if (group.company.office.kind !== 'exact') return null
     if (!markerSnapshot.pointsByCompanyId.has(group.company.id)) return null
     const selected = group.company.id === props.selectedCompanyId
     const highlighted = group.company.id === props.highlightedCompanyId
@@ -938,9 +940,13 @@ export function JobMap(props: JobMapProps) {
   const streetViewGroup = props.groups.find(
     ({ company }) => company.id === streetViewCompanyId,
   )
-  const streetViewActive = mode === 'street-view' && Boolean(streetViewGroup)
-  const streetViewControlGroup =
+  const requestedStreetViewGroup =
     mode === 'street-view' ? streetViewGroup : (detailGroup ?? selectedGroup)
+  const streetViewControlGroup =
+    requestedStreetViewGroup?.company.office.kind === 'exact'
+      ? requestedStreetViewGroup
+      : undefined
+  const streetViewActive = mode === 'street-view' && Boolean(streetViewControlGroup)
   const streetViewDisabled = runtime.status === 'error' || !streetViewControlGroup
   const streetViewDescription = runtime.status === 'error'
     ? 'Street View is unavailable while the map is offline'
@@ -965,8 +971,8 @@ export function JobMap(props: JobMapProps) {
   }, [mode])
 
   useEffect(() => {
-    if (mode === 'street-view' && !streetViewGroup) showMapAndFocus()
-  }, [mode, showMapAndFocus, streetViewGroup])
+    if (mode === 'street-view' && !streetViewControlGroup) showMapAndFocus()
+  }, [mode, showMapAndFocus, streetViewControlGroup])
   return (
     <section
       ref={rootRef}

@@ -31,7 +31,8 @@ test.describe('job map workflow', () => {
         .filter((id): id is string => Boolean(id))
         .toSorted(),
     )
-    expect(representedIds).toEqual(exactIds)
+    expect(representedIds).toEqual(['algolia', 'klaviyo', 'mixpanel', 'squarespace'])
+    expect(exactIds).toEqual(['algolia', 'klaviyo', 'squarespace'])
 
     const firstStack = page.locator('[data-stack-marker-id]').first()
     const stackId = await firstStack.getAttribute('data-stack-marker-id')
@@ -88,14 +89,24 @@ test.describe('job map workflow', () => {
     test.skip(testInfo.project.name !== 'desktop-chromium', 'Desktop-specific map keyboard flow')
     await page.goto('/')
     await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
-    const initialPointCount = await page.locator('[data-company-location-point]').count()
+    const initialIdentityCount = await page.evaluate(
+      () =>
+        new Set([
+          ...Array.from(document.querySelectorAll<HTMLElement>('[data-company-marker-id]')).map(
+            (element) => element.dataset.companyMarkerId,
+          ),
+          ...Array.from(document.querySelectorAll<HTMLElement>('[data-stack-member-id]')).map(
+            (element) => element.dataset.stackMemberId,
+          ),
+        ]).size,
+    )
 
     await page.getByRole('button', { name: 'Zoom in' }).click()
     await page.getByRole('button', { name: 'Zoom in' }).click()
 
     const markers = page.locator('[data-company-marker-id]')
     await expect.poll(() => markers.count()).toBeGreaterThan(1)
-    expect(await markers.count()).toBeLessThan(initialPointCount)
+    expect(await markers.count()).toBeLessThan(initialIdentityCount)
     const visibleIds = await markers.evaluateAll((elements) =>
       elements.map((element) => (element as HTMLElement).dataset.companyMarkerId),
     )

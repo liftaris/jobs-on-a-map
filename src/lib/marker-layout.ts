@@ -96,7 +96,7 @@ function resolveGlobalCollisions(
   reservedTopRight?: { width: number; height: number },
 ): MarkerLayout[] {
   const markerWidthWithGap = 88
-  const markerHeightWithGap = 50
+  const markerHeightWithGap = 56
   const minimumX = 44
   const maximumX = Math.max(minimumX, viewport.width - 44)
   const minimumY = 25

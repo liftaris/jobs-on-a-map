@@ -20,6 +20,7 @@
   },
   "include": [
     "scripts/check-production-bundle.ts",
+    "scripts/bootstrap-registry.ts",
     "scripts/curation/**/*.ts",
     "scripts/smoke-local-worker.ts"
   ]

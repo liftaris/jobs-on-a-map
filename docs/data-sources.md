@@ -4,22 +4,13 @@ Job on a Map serves a normalized same-origin NDJSON feed from a local-first Clou
 
 The canonical provider posting remains authoritative for availability and full details. JOAM never persists provider descriptions, application forms, raw payloads, unsupported salary data, benefits, experience requirements, hybrid-policy claims, or commute claims.
 
-## Approved production registry
+## Generated production registry
 
-The production trust boundary is `src/data/approved-employer-registry.ts`. Each entry has a reviewed board identity, current eligible NYC role evidence, exact employer-owned office evidence, curated coordinates, and a local employer-owned logo asset with pinned SHA-256, media type, and dimensions.
+`data/curation/employer-seeds.json` is transformed deterministically into `data/registry/employers.json`; `src/data/approved-employer-registry.ts` validates that generated artifact. The current registry contains 37 employers: eight exact anchors and 29 explicit borough centroids. D1 stores the generated registry separately from board refresh state, and Queue production/consumption resolves employers from D1 rather than a compile-time list.
 
-| Company | Provider | Reviewed board identifier | Employer-owned office evidence |
-|---|---|---|---|
-| Point72 | Greenhouse | `point72` | [Locations](https://point72.com/locations/) |
-| Mammoth Brands | Greenhouse | `mammothbrands` | [Terms](https://www.mammothbrands.com/termsofuse), [Harry's Inc. rebrand announcement](https://www.mammothbrands.com/news/press-release-harry-s-inc-rebrands-as-mammoth-brands-to-reflect-growing-portfolio-of-brands) |
-| Datadog | Greenhouse | `datadog` | [Contact and global headquarters](https://www.datadoghq.com/about/contact/) |
-| MongoDB | Greenhouse | `mongodb` | [Office locations](https://www.mongodb.com/company/office-locations) |
-| Ramp | Ashby | `ramp` | [Careers and corporate footer](https://ramp.com/careers) |
-| Spotify | Lever | `spotify` | [New York office](https://www.lifeatspotify.com/find-your-team/locations/new-york) |
+Every record has a current supported anonymous board, a representative current NYC technical role with classifier provenance, and an explicit anchor kind/confidence. Exact anchors may be `verified`, `corroborated`, or `likely`. Borough and city centroids never contain a fabricated street address. Logos are optional and missing assets use deterministic monograms.
 
-The prior 20-company browser registry remains only as deterministic test-fixture input. It is not a Worker ingestion trust boundary.
-
-Candidates with valid address evidence but no current supported board remain pending. The current review leaves The New York Times Company, Braze, and SoundCloud pending because their formerly observed board identifiers no longer resolve through a supported anonymous endpoint.
+The checked-in registry currently includes 37 live-reviewed employers across Greenhouse, Ashby, and Lever. The generated artifact is the authoritative complete list.
 
 ## Provider contracts
 
@@ -58,11 +49,11 @@ D1 retains both role-eligible and role-ineligible NYC jobs from a complete board
 
 The feed is `no-store` in the browser. KV/D1 provide shared last-good state; per-visitor browser caches are not used.
 
-## Office addresses and coordinates
+## Anchor addresses, centroids, and coordinates
 
-Office evidence is separate from job eligibility. Every published employer requires an exact address on an employer-owned office, headquarters, careers, contact, legal, or corporate page. Coordinates are curated map anchors produced after address review. They are not evidence that every posting, team, or employee is assigned to that building.
+Anchor evidence is separate from job eligibility. Exact anchors use verified employer evidence, corroborated public evidence, or a likely single credible exact source. When an exact address is unavailable, an explicit posting location supports a borough or NYC centroid. These are company discovery anchors, not claims that every posting, team, or employee is assigned there.
 
-Public datasets and directories are nomination/corroboration sources only:
+Public datasets and directories may nominate, corroborate, or support a likely exact anchor according to the recorded confidence:
 
 | Source | Address semantics | Use |
 |---|---|---|
@@ -88,11 +79,13 @@ Checkbook NYC exposes vendor/payee identities but not a general vendor-address f
 - address nomination sources and limitations;
 - the digest of `data/curation/candidates.json`.
 
-`scripts/curation/README.md` documents offline/live review and bounded Common Crawl/DOL commands. Candidate discovery never promotes directly into the registry. `scripts/curation/review-candidates.ts --live` rechecks exact board identity, representative current role, employer-owned address text, and local logo assets.
+`data/registry/manifest.json` separately pins the generated registry version, minimum publication count, employer count, seed path, canonical employer digest, and complete output digest. Regeneration is byte-deterministic for the same seed artifact.
+
+`scripts/curation/README.md` documents generation, offline/live review, and bounded Common Crawl/DOL commands. `scripts/curation/review-candidates.ts --live` rechecks all 37 board identities and representative roles, exact-address evidence where present, and optional local logo assets.
 
 ## Testing and map-media boundary
 
-Standard Vitest and Playwright use `VITE_JOB_DATA_TEST_MODE=1` with a compact deterministic fixture. They make no provider requests. Worker tests use local Miniflare D1, KV, and Queue bindings with the real migration. `bun run test:local-worker` additionally exercises an isolated strict-port Vite/Worker runtime, controlled Queue refresh, progressive browser rendering, and warm KV feed while blocking browser egress.
+Standard Vitest and Playwright use `VITE_JOB_DATA_TEST_MODE=1` with a compact deterministic fixture. Worker tests use local Miniflare D1, KV, and Queue bindings with both migrations. `bun run test:local-worker` exercises an isolated strict-port Vite/Worker runtime, 22 controlled Queue refreshes, progressive browser rendering, and a 22-company warm KV feed while blocking browser egress.
 
 Google Maps, Street View, and Aerial View load at runtime. Google imagery, Aerial View media, and short-lived signed media URLs are not persisted as evidence, thumbnails, or application data.
 

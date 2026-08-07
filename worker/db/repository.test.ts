@@ -19,6 +19,7 @@ import {
   releaseBoardRunClaim,
 } from './repository'
 import type { ClassifiedJob, PublicationMetadata, RefreshRun } from './types'
+import { replaceEmployerRegistry } from './registry-repository'
 
 const T0 = '2026-08-06T10:00:00.000Z'
 const T1 = '2026-08-06T10:01:00.000Z'
@@ -43,7 +44,9 @@ function employer(id: string, sequence: number): ApprovedEmployer {
       height: 32,
       verifiedAt: '2026-08-06',
     },
-    office: {
+    anchor: {
+      kind: 'exact',
+      confidence: 'verified',
       label: `${id} NYC`,
       address: `${sequence + 1} Broadway, New York, NY`,
       borough: 'manhattan',
@@ -56,12 +59,22 @@ function employer(id: string, sequence: number): ApprovedEmployer {
           verifiedAt: '2026-08-06',
         },
       ],
+      reviewedAt: '2026-08-06',
     },
     board: {
       provider: 'greenhouse',
       boardToken: `${id}-board`,
       sourceUrl: `https://boards.greenhouse.io/${id}-board`,
       verifiedAt: '2026-08-06',
+    },
+    representativeRole: {
+      providerJobId: 'job-1',
+      title: 'Software Engineer',
+      location: 'New York, NY',
+      url: `https://boards.greenhouse.io/${id}-board/jobs/job-1`,
+      roleFamily: 'engineering',
+      ruleId: 'include.engineering',
+      ruleVersion: '2026-08-07.1',
     },
   }
 }
@@ -129,6 +142,7 @@ async function createRun(
   id: string,
   now = T0,
 ): Promise<RefreshRun> {
+  await replaceEmployerRegistry(env.DB, registry, `test-${id}`, '2026-08-07')
   return createOrReuseRefreshRun(env.DB, 'test', registry, now, () => id)
 }
 
@@ -146,7 +160,7 @@ function publication(runId: string, key = `jobs/${runId}.ndjson`): PublicationMe
   return {
     runId,
     key,
-    schemaVersion: 1,
+    schemaVersion: 2,
     generatedAt: T3,
     totalCompanies: 1,
     totalJobs: 1,
@@ -179,6 +193,7 @@ async function completeSuccessfulRun(
 describe('D1 refresh repository', () => {
   it('concurrently creates or reuses one active run and preserves registry sequences', async () => {
     const registry = [employer('later', 20), employer('earlier', 10)]
+    await replaceEmployerRegistry(env.DB, registry, 'test-concurrent', '2026-08-07')
 
     const [left, right] = await Promise.all([
       createOrReuseRefreshRun(env.DB, 'request', registry, T0, () => 'run-left'),
@@ -555,7 +570,11 @@ describe('D1 refresh repository', () => {
     const changed: ApprovedEmployer = {
       ...original,
       name: 'Alpha Renamed',
-      board: { ...original.board, boardToken: 'alpha-new-board' },
+      board: {
+        ...original.board,
+        boardToken: 'alpha-new-board',
+        sourceUrl: 'https://boards.greenhouse.io/alpha-new-board',
+      },
     }
     const failedRun = await createRun([changed], 'run-changed-board-failed', T4)
     const failedToken = await claimToken(changed, failedRun.id, T4)
@@ -786,7 +805,7 @@ describe('D1 refresh repository', () => {
     expect(await commitPublication(env.DB, publication(run.id, 'jobs/second.ndjson'))).toBe(false)
     expect(await readPublicationState(env.DB)).toEqual({
       key: 'jobs/first.ndjson',
-      schemaVersion: 1,
+      schemaVersion: 2,
       runId: run.id,
       generatedAt: T3,
       totalCompanies: 1,
@@ -809,7 +828,7 @@ describe('D1 refresh repository', () => {
       completed_at: T3,
       published_at: T3,
       publication_key: 'jobs/first.ndjson',
-      publication_version: 1,
+      publication_version: 2,
     })
   })
 })

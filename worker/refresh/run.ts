@@ -1,7 +1,6 @@
 import { getBoardIdentity } from '../../src/data/job-boards/adapters'
-import type { ApprovedEmployer } from '../../src/data/registry/types'
-import { assertApprovedEmployerRegistry } from '../../src/data/registry/validation'
 import { createOrReuseRefreshRun } from '../db/repository'
+import { listRegistryEmployers } from '../db/registry-repository'
 import type { RefreshSource } from '../db/types'
 import type { RefreshQueueMessage } from './message'
 import { boardConfigFromApprovedEmployer } from './fetch-board'
@@ -32,11 +31,7 @@ type QueuedBoardRow = {
   board_id: string
 }
 
-function registryByCompanyId(registry: readonly ApprovedEmployer[]): Map<string, ApprovedEmployer> {
-  return new Map(registry.map((employer) => [employer.id, employer]))
-}
-
-function assertCurrentApprovedBoard(row: QueuedBoardRow, employer: ApprovedEmployer): void {
+function assertCurrentApprovedBoard(row: QueuedBoardRow, employer: Awaited<ReturnType<typeof listRegistryEmployers>>[number]): void {
   const config = boardConfigFromApprovedEmployer(employer)
   const identity = getBoardIdentity(config)
   if (row.provider !== config.provider || row.board_id !== identity.boardId) {
@@ -47,10 +42,9 @@ function assertCurrentApprovedBoard(row: QueuedBoardRow, employer: ApprovedEmplo
 export async function startRefreshRun(
   environment: RefreshRunEnvironment,
   source: RefreshSource,
-  registry: readonly ApprovedEmployer[],
   options: StartRefreshRunOptions = {},
 ): Promise<StartRefreshRunResult> {
-  const approvedRegistry = assertApprovedEmployerRegistry(registry)
+  const approvedRegistry = await listRegistryEmployers(environment.DB)
   if (approvedRegistry.length === 0) {
     return { status: 'empty-registry', queuedCount: 0 }
   }
@@ -70,7 +64,7 @@ export async function startRefreshRun(
   )
     .bind(run.id)
     .all<QueuedBoardRow>()
-  const employers = registryByCompanyId(approvedRegistry)
+  const employers = new Map(approvedRegistry.map((employer) => [employer.id, employer]))
   const messages: RefreshQueueMessage[] = queued.results.map((row) => {
     const employer = employers.get(row.company_id)
     if (employer === undefined) {

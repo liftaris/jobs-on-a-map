@@ -1,8 +1,4 @@
-import type {
-  BoardConfig,
-  NycBorough,
-  RoleFamily,
-} from '../types'
+import type { BoardConfig, NycBorough, RoleFamily } from '../types'
 
 export type EvidenceDate = string
 
@@ -16,22 +12,51 @@ export type LogoEvidence = {
   verifiedAt: EvidenceDate
 }
 
-export type OfficeEvidenceKind = 'office' | 'headquarters' | 'careers' | 'corporate'
+export type AnchorEvidenceKind =
+  | 'office'
+  | 'headquarters'
+  | 'careers'
+  | 'corporate'
+  | 'regulatory'
+  | 'directory'
+  | 'filing'
+  | 'posting-location'
 
-export type OfficeEvidence = {
+export type AnchorEvidence = {
   url: string
-  kind: OfficeEvidenceKind
+  kind: AnchorEvidenceKind
   verifiedAt: EvidenceDate
 }
 
-export type ApprovedOffice = {
+type ApprovedAnchorBase = {
   label: string
-  address: string
-  borough: NycBorough
   latitude: number
   longitude: number
-  evidence: OfficeEvidence[]
+  evidence: AnchorEvidence[]
+  reviewedAt: EvidenceDate
 }
+
+export type ApprovedAnchor = ApprovedAnchorBase &
+  (
+    | {
+        kind: 'exact'
+        confidence: 'verified' | 'corroborated' | 'likely'
+        address: string
+        borough: NycBorough
+      }
+    | {
+        kind: 'borough-centroid'
+        confidence: 'borough'
+        address: null
+        borough: NycBorough
+      }
+    | {
+        kind: 'city-centroid'
+        confidence: 'city'
+        address: null
+        borough: null
+      }
+  )
 
 type BoardReview = {
   sourceUrl: string
@@ -63,15 +88,26 @@ export type RoleOverride = RoleOverrideBase &
     | { decision: 'exclude'; roleFamily?: never }
   )
 
+export type RepresentativeRole = {
+  providerJobId: string
+  title: string
+  location: string
+  url: string
+  roleFamily: RoleFamily
+  ruleId: string
+  ruleVersion: string
+}
+
 export type ApprovedEmployer = {
   sequence: number
   id: string
   name: string
   domain: string
   evidenceDomains?: string[]
-  logo: LogoEvidence
-  office: ApprovedOffice
+  logo?: LogoEvidence
+  anchor: ApprovedAnchor
   board: ApprovedBoardConfig
+  representativeRole: RepresentativeRole
   locationOverrides?: LocationOverride[]
   roleOverrides?: RoleOverride[]
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState, type KeyboardEventHandler } from 'react'
 
 import type { Company } from '@/data/types'
+import { companyAnchorText } from '@/data/company-anchor'
 import { cn } from '@/lib/utils'
 import { companyMonogram } from './company-monogram'
 
@@ -29,12 +30,12 @@ export function CompanyMarker({
   nodeId = `company:${company.id}`,
   tabIndex = 0,
 }: CompanyMarkerProps) {
-  const [logoFailed, setLogoFailed] = useState(false)
+  const [logoFailed, setLogoFailed] = useState(!company.logoPath)
   const active = selected || highlighted
-  const accessibleName = `${company.name}, ${jobCount} open jobs, ${company.office.address}`
+  const accessibleName = `${company.name}, ${jobCount} open jobs, ${companyAnchorText(company)}`
 
   useEffect(() => {
-    setLogoFailed(false)
+    setLogoFailed(!company.logoPath)
   }, [company.logoPath])
 
   return (

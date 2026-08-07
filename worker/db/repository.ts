@@ -2,6 +2,7 @@ import type { BoardSnapshot } from '../../src/data/job-boards/types'
 import { assertBoardSnapshot } from '../../src/data/job-boards/validation'
 import type { ApprovedEmployer } from '../../src/data/registry/types'
 import type {
+  CompanyOffice,
   Job,
   JobSource,
   NycBorough,
@@ -161,14 +162,6 @@ function mapPublishableJob(row: Record<string, unknown>): PublishableJobRow {
   return {
     sequence: integerField(row, 'sequence'),
     companyId: stringField(row, 'company_id'),
-    companyName: stringField(row, 'company_name'),
-    companyDomain: stringField(row, 'company_domain'),
-    logoPath: stringField(row, 'logo_path'),
-    officeLabel: stringField(row, 'office_label'),
-    officeAddress: stringField(row, 'office_address'),
-    officeBorough: enumValue<NycBorough>(row, 'office_borough', BOROUGHS),
-    officeLatitude: numberField(row, 'office_latitude'),
-    officeLongitude: numberField(row, 'office_longitude'),
     id: stringField(row, 'id'),
     title: stringField(row, 'title'),
     locationLabel: stringField(row, 'location_label'),
@@ -186,6 +179,48 @@ function mapPublishableJob(row: Record<string, unknown>): PublishableJobRow {
     roleRuleId: stringField(row, 'role_rule_id'),
     roleRuleVersion: stringField(row, 'role_rule_version'),
   }
+}
+
+function mapCompanyOffice(row: Record<string, unknown>): CompanyOffice {
+  const kind = stringField(row, 'anchor_kind')
+  const base = {
+    label: stringField(row, 'anchor_label'),
+    latitude: numberField(row, 'anchor_latitude'),
+    longitude: numberField(row, 'anchor_longitude'),
+    evidenceDate: stringField(row, 'anchor_reviewed_at'),
+  }
+  if (kind === 'exact') {
+    return {
+      ...base,
+      kind,
+      confidence: enumValue(
+        row,
+        'anchor_confidence',
+        ['verified', 'corroborated', 'likely'] as const,
+      ),
+      address: stringField(row, 'anchor_address'),
+      borough: enumValue<NycBorough>(row, 'anchor_borough', BOROUGHS),
+    }
+  }
+  if (kind === 'borough-centroid') {
+    if (stringField(row, 'anchor_confidence') !== 'borough') {
+      throw new Error('Borough centroid confidence must be borough')
+    }
+    return {
+      ...base,
+      kind,
+      confidence: 'borough',
+      address: null,
+      borough: enumValue<NycBorough>(row, 'anchor_borough', BOROUGHS),
+    }
+  }
+  if (kind === 'city-centroid') {
+    if (stringField(row, 'anchor_confidence') !== 'city') {
+      throw new Error('City centroid confidence must be city')
+    }
+    return { ...base, kind, confidence: 'city', address: null, borough: null }
+  }
+  throw new Error(`Unsupported anchor kind: ${kind}`)
 }
 
 function mapColdBoard(row: Record<string, unknown>): ColdBoardProgress {
@@ -252,14 +287,14 @@ function assertEmployer(employer: ApprovedEmployer): void {
   assertText(employer.id, 'employer.id')
   assertText(employer.name, 'employer.name')
   assertText(employer.domain, 'employer.domain')
-  assertText(employer.logo.path, 'employer.logo.path')
-  assertText(employer.office.label, 'employer.office.label')
-  assertText(employer.office.address, 'employer.office.address')
+  if (employer.logo) assertText(employer.logo.path, 'employer.logo.path')
+  assertText(employer.anchor.label, 'employer.anchor.label')
+  if (employer.anchor.address !== null) assertText(employer.anchor.address, 'employer.anchor.address')
   assertText(boardId(employer), 'employer.board id')
   assertNonNegativeInteger(employer.sequence, 'employer.sequence')
   if (employer.sequence < 1) throw new Error('employer.sequence must be at least one')
-  if (!Number.isFinite(employer.office.latitude) || !Number.isFinite(employer.office.longitude)) {
-    throw new Error('Employer office coordinates must be finite')
+  if (!Number.isFinite(employer.anchor.latitude) || !Number.isFinite(employer.anchor.longitude)) {
+    throw new Error('Employer anchor coordinates must be finite')
   }
 }
 
@@ -715,12 +750,12 @@ export async function applySuccessfulBoard(
         employer.sequence,
         employer.name,
         employer.domain,
-        employer.logo.path,
-        employer.office.label,
-        employer.office.address,
-        employer.office.borough,
-        employer.office.latitude,
-        employer.office.longitude,
+        employer.logo?.path ?? `/logos/${employer.id}.png`,
+        employer.anchor.label,
+        employer.anchor.address ?? employer.anchor.label,
+        employer.anchor.borough ?? 'manhattan',
+        employer.anchor.latitude,
+        employer.anchor.longitude,
         provider,
         employerBoardId,
         runId,
@@ -856,12 +891,12 @@ export async function applyFailedBoard(
         employer.sequence,
         employer.name,
         employer.domain,
-        employer.logo.path,
-        employer.office.label,
-        employer.office.address,
-        employer.office.borough,
-        employer.office.latitude,
-        employer.office.longitude,
+        employer.logo?.path ?? `/logos/${employer.id}.png`,
+        employer.anchor.label,
+        employer.anchor.address ?? employer.anchor.label,
+        employer.anchor.borough ?? 'manhattan',
+        employer.anchor.latitude,
+        employer.anchor.longitude,
         provider,
         employerBoardId,
         runId,
@@ -954,14 +989,6 @@ export async function listPublishableJobs(db: D1Database): Promise<PublishableJo
       `SELECT
          board.sequence,
          board.company_id,
-         board.company_name,
-         board.company_domain,
-         board.logo_path,
-         board.office_label,
-         board.office_address,
-         board.office_borough,
-         board.office_latitude,
-         board.office_longitude,
          job.id,
          job.title,
          job.location_label,
@@ -1000,12 +1027,15 @@ export async function listPublishedCompanies(
     db
       .prepare(
         `SELECT
-           board.sequence, board.company_id, board.company_name,
-           board.company_domain, board.logo_path, board.office_label,
-           board.office_address, board.office_latitude, board.office_longitude,
+           registry.sequence, board.company_id, registry.company_name,
+           registry.company_domain, json_extract(registry.logo_json, '$.path') AS logo_path,
+           registry.anchor_kind, registry.anchor_confidence, registry.anchor_label,
+           registry.anchor_address, registry.anchor_borough,
+           registry.anchor_latitude, registry.anchor_longitude, registry.anchor_reviewed_at,
            board.last_good_run_id, board.last_good_provider,
            board.last_good_board_id, board.last_good_fetched_at
          FROM board_state AS board
+         JOIN registry_employers AS registry ON registry.company_id = board.company_id
          JOIN board_runs AS current
            ON current.company_id = board.company_id
           AND current.run_id = ?
@@ -1030,13 +1060,10 @@ export async function listPublishedCompanies(
         id: companyId,
         name: stringField(row, 'company_name'),
         domain: stringField(row, 'company_domain'),
-        logoPath: stringField(row, 'logo_path'),
-        office: {
-          label: stringField(row, 'office_label'),
-          address: stringField(row, 'office_address'),
-          latitude: numberField(row, 'office_latitude'),
-          longitude: numberField(row, 'office_longitude'),
-        },
+        ...(nullableStringField(row, 'logo_path') === null
+          ? {}
+          : { logoPath: stringField(row, 'logo_path') }),
+        office: mapCompanyOffice(row),
       },
       source: {
         provider: enumValue(row, 'last_good_provider', BOARD_PROVIDERS),

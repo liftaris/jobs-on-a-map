@@ -5,6 +5,7 @@ import type { BoardSnapshot } from '../../src/data/job-boards/types'
 import type { ApprovedEmployer } from '../../src/data/registry/types'
 import type { Job } from '../../src/data/types'
 import { buildColdFeedSegment } from '../feed/cold-stream'
+import { replaceEmployerRegistry } from '../db/registry-repository'
 import { publishFinalizedRun } from '../feed/publish'
 import { handleFeedRequest } from '../feed/routes'
 import { consumeRefreshMessage, type RefreshMessageHandle } from '../refresh/consumer'
@@ -29,7 +30,9 @@ function employer(id: string, sequence: number): ApprovedEmployer {
       height: 32,
       verifiedAt: '2026-08-07',
     },
-    office: {
+    anchor: {
+      kind: 'exact',
+      confidence: 'verified',
       label: `${id} NYC`,
       address: `${sequence} Broadway, New York, NY 10001`,
       borough: 'manhattan',
@@ -38,12 +41,22 @@ function employer(id: string, sequence: number): ApprovedEmployer {
       evidence: [
         { url: `https://${id}.example/contact`, kind: 'office', verifiedAt: '2026-08-07' },
       ],
+      reviewedAt: '2026-08-07',
     },
     board: {
       provider: 'greenhouse',
       boardToken: `${id}-board`,
       sourceUrl: `https://${id}.example/careers`,
       verifiedAt: '2026-08-07',
+    },
+    representativeRole: {
+      providerJobId: 'job-1',
+      title: `Software Engineer ${id}`,
+      location: 'New York, NY',
+      url: `https://boards.example/${id}/job-1`,
+      roleFamily: 'engineering',
+      ruleId: 'include.engineering',
+      ruleVersion: '2026-08-07.1',
     },
   }
 }
@@ -84,10 +97,10 @@ describe('local Worker pipeline integration', () => {
         for (const request of messages) queued.push(request.body)
       }),
     }
+    await replaceEmployerRegistry(env.DB, registry, 'integration-registry', '2026-08-07')
     const started = await startRefreshRun(
       { DB: env.DB, JOB_REFRESH_QUEUE: queue },
       'test',
-      registry,
       { now: T0, createId: () => 'run-local-integration' },
     )
     if (started.status !== 'queued') throw new Error('Expected queued run')
@@ -101,7 +114,8 @@ describe('local Worker pipeline integration', () => {
     const consume = async (body: RefreshQueueMessage) => {
       const current = message(body)
       await consumeRefreshMessage(current, { DB: env.DB }, {
-        registry,
+        getEmployer: async (_db, companyId) =>
+          registry.find((candidate) => candidate.id === companyId) ?? null,
         fetchBoard,
         now: () => T1,
         publishFinalizedRun: (runId) => publishFinalizedRun(env, runId).then(() => undefined),
@@ -136,7 +150,7 @@ describe('local Worker pipeline integration', () => {
     const warm = await handleFeedRequest(
       new Request('https://joam.test/api/jobs/feed'),
       { DB: env.DB, JOB_REFRESH_QUEUE: queue, JOB_FEED: env.JOB_FEED },
-      { registry, startRun: vi.fn() },
+      { startRun: vi.fn() },
     )
     const warmText = new TextDecoder().decode(await warm.arrayBuffer())
     expect(warm.status).toBe(200)

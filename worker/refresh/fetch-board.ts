@@ -67,12 +67,10 @@ export function companyFromApprovedEmployer(employer: ApprovedEmployer): Company
     id: employer.id,
     name: employer.name,
     domain: employer.domain,
-    logoPath: employer.logo.path,
+    logoPath: employer.logo?.path,
     office: {
-      label: employer.office.label,
-      address: employer.office.address,
-      latitude: employer.office.latitude,
-      longitude: employer.office.longitude,
+      ...employer.anchor,
+      evidenceDate: employer.anchor.reviewedAt,
     },
   }
 }

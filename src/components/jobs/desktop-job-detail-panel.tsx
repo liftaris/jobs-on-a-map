@@ -12,6 +12,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { Company, Job } from '@/data/types'
+import { companyAnchorText, hasExactCompanyAnchor } from '@/data/company-anchor'
 import { RelatedJobList } from './related-job-list'
 
 function initials(value: string): string {
@@ -63,7 +64,9 @@ export function DesktopJobDetailPanel({
 
         <header data-detail-company-identity className="flex min-w-0 items-center gap-3">
           <Avatar className="size-12 shrink-0 rounded-xl bg-background ring-1 ring-border">
-            <AvatarImage className="object-contain p-1.5" src={company.logoPath} alt="" />
+            {company.logoPath ? (
+              <AvatarImage className="object-contain p-1.5" src={company.logoPath} alt="" />
+            ) : null}
             <AvatarFallback className="rounded-xl font-mono text-xs">
               {initials(company.name)}
             </AvatarFallback>
@@ -83,7 +86,7 @@ export function DesktopJobDetailPanel({
           </Button>
         </header>
 
-        <AerialViewPreview company={company} />
+        {hasExactCompanyAnchor(company) ? <AerialViewPreview company={company} /> : null}
 
         <header>
           <h2
@@ -99,10 +102,10 @@ export function DesktopJobDetailPanel({
             <dt className="contents">
               <Building2Icon aria-hidden="true" className="text-muted-foreground" />
               <span className="font-mono text-[9px] tracking-[0.1em] uppercase text-muted-foreground">
-                Office Address
+                {hasExactCompanyAnchor(company) ? 'Office Address' : 'Location'}
               </span>
             </dt>
-            <dd className="col-start-2">{company.office.address}</dd>
+            <dd className="col-start-2">{companyAnchorText(company)}</dd>
           </div>
           <div className="grid grid-cols-[24px_1fr] gap-2">
             <dt className="contents">

@@ -19,5 +19,7 @@ beforeEach(async () => {
     env.DB.prepare('DELETE FROM board_runs'),
     env.DB.prepare('DELETE FROM publication_state'),
     env.DB.prepare('DELETE FROM refresh_runs'),
+    env.DB.prepare('DELETE FROM registry_employers'),
+    env.DB.prepare('DELETE FROM registry_state'),
   ])
 })

@@ -4,13 +4,13 @@ A responsive map-first browser for technology jobs at physical NYC offices. The 
 
 ## What is included
 
-- An evidence-complete employer registry with reviewed public board identities, employer-owned exact office evidence, local logos, and curated five-borough anchors.
+- A generated 37-employer registry with reviewed public board identities and explicit verified-exact or borough-centroid anchors; the pipeline has no 20-company ceiling.
 - Current NYC-eligible listings refreshed server-side from documented anonymous Greenhouse, Ashby, and Lever APIs.
 - A local-first Cloudflare Worker using D1 for normalized last-good state, Queues for isolated board refreshes, and KV for deterministic published feeds.
 - Progressive same-origin NDJSON loading with resumable cold starts, retained last-good data, and explicit loading/partial/error states.
-- Company-logo markers with live result counts.
+- Company-logo or deterministic monogram markers with live result counts.
 - Identity-aware low-zoom logo stacks plus collision fan-out for expanded dense offices and exact building co-tenants.
-- Exact office points beneath identity-preserving company markers.
+- Exact office points only for exact anchors; centroid anchors never masquerade as street locations.
 - Keyword search across title and company.
 - Synchronized map, list, company focus, and job details.
 - Sticky, collapsible company groups with arrow-key movement through headers and jobs.
@@ -22,7 +22,7 @@ A responsive map-first browser for technology jobs at physical NYC offices. The 
 - Canonical source links for current posting details.
 - No job-data credential or deployed Cloudflare resource is required for local use.
 
-Office coordinates are application-owned anchors, not evidence that a posting or team is assigned to that building. Provider location labels determine NYC eligibility, while the canonical posting remains the authority for availability and details. See [`docs/data-sources.md`](docs/data-sources.md) for provenance and freshness limits.
+Coordinates are application-owned company anchors, not evidence that a posting or team is assigned there. Exact anchors carry verified/corroborated/likely confidence; borough and city centroids are explicit fallbacks. Provider location labels determine NYC eligibility, while the canonical posting remains authoritative. See [`docs/data-sources.md`](docs/data-sources.md).
 
 ## Stack
 
@@ -79,7 +79,7 @@ bun run build
 
 Standard Vitest and Playwright runs explicitly use zero-network test sources for both maps and job boards. They require no credentials and make no Google or job-board provider requests.
 
-`bun run test:local-worker` copies the project into an isolated temporary directory, applies the real D1 migration/bootstrap, starts the Vite/Worker runtime on strict port 4187 with a test-only Worker entry, and verifies progressive UI rendering plus the final warm KV feed. Browser egress is blocked and asserted empty; the controlled Queue adapter makes no provider, Google, or remote Cloudflare request.
+`bun run test:local-worker` copies the project into an isolated temporary directory, applies the real D1 migrations/bootstrap, starts the Vite/Worker runtime on strict port 4187, and verifies progressive rendering plus a 22-company warm KV feed. Browser egress is blocked and asserted empty.
 
 With restricted Google credentials configured, run the explicit opt-in, billable live smoke test separately:
 
@@ -95,13 +95,15 @@ bunx playwright install chromium
 
 ## Architecture
 
-- `src/data/approved-employer-registry.ts`: audited production identities, board evidence, logos, and office anchors.
+- `data/curation/employer-seeds.json`: strict identity, board, representative-role, and anchor evidence inputs.
+- `data/registry/employers.json`: deterministic generated production registry with 37 employers.
+- `src/data/approved-employer-registry.ts`: strict generated-registry import/validation seam.
 - `src/data/job-boards/`: strict Greenhouse, Ashby, and Lever normalization plus versioned five-borough location rules.
 - `worker/refresh/`: run creation, Queue messages, complete-operation deadlines, classification, and durable success/failure transitions.
-- `worker/db/`: D1 repository contracts for active runs, board leases, last-good jobs, and publication state.
+- `worker/db/`: D1 generated-registry, active-run, board-lease, last-good job, and publication contracts.
 - `worker/feed/`: deterministic KV publication, warm streaming, and resumable cold D1 feeds.
 - `src/data/worker-client/`: bounded streaming NDJSON parser and incremental same-origin data source.
-- `scripts/curation/`: bounded Common Crawl/DOL discovery and offline/live evidence review.
+- `scripts/curation/`: bounded discovery, deterministic registry generation, and offline/live evidence review.
 - `src/data/repository.ts`: pure keyword search and company grouping over the current dataset.
 - `src/hooks/use-job-data.ts`: asynchronous job-data lifecycle and retry state.
 - `src/hooks/use-job-search.ts`: dataset-backed search, selection, and URL product state.

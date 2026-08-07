@@ -2,7 +2,7 @@ import { SELF } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { describe, expect, it, vi } from 'vitest'
 
-import { FEED_MEDIA_TYPE } from '../../src/data/feed/protocol'
+import { FEED_MEDIA_TYPE, FEED_SCHEMA_VERSION } from '../../src/data/feed/protocol'
 import type { BoardSnapshot } from '../../src/data/job-boards/types'
 import type { ApprovedEmployer } from '../../src/data/registry/types'
 import { classifyRole } from '../../src/data/roles/classifier'
@@ -15,6 +15,7 @@ import {
   readPublicationState,
 } from '../db/repository'
 import type { ColdProgress, PublishedCompanyData, RefreshRun } from '../db/types'
+import { replaceEmployerRegistry } from '../db/registry-repository'
 import {
   buildColdFeedSegment,
   ColdFeedInterrupted,
@@ -40,10 +41,14 @@ function publishedCompany(id: string, sequence: number): PublishedCompanyData {
       domain: `${id}.example`,
       logoPath: `/logos/${id}.svg`,
       office: {
+        kind: 'exact',
+        confidence: 'verified',
         label: `${id} NYC`,
         address: `${sequence} Broadway, New York, NY 10001`,
+        borough: 'manhattan',
         latitude: 40.71 + sequence / 10_000,
         longitude: -74.01 - sequence / 10_000,
+        evidenceDate: '2026-08-07',
       },
     },
     source: {
@@ -56,14 +61,6 @@ function publishedCompany(id: string, sequence: number): PublishedCompanyData {
       {
         sequence,
         companyId: id,
-        companyName: `${id} Incorporated`,
-        companyDomain: `${id}.example`,
-        logoPath: `/logos/${id}.svg`,
-        officeLabel: `${id} NYC`,
-        officeAddress: `${sequence} Broadway, New York, NY 10001`,
-        officeBorough: 'manhattan',
-        officeLatitude: 40.71 + sequence / 10_000,
-        officeLongitude: -74.01 - sequence / 10_000,
         id: `greenhouse:${id}-board:job-1`,
         title: 'Software Engineer',
         locationLabel: 'New York, NY',
@@ -133,7 +130,9 @@ function approvedEmployer(): ApprovedEmployer {
       height: 32,
       verifiedAt: '2026-08-06',
     },
-    office: {
+    anchor: {
+      kind: 'exact',
+      confidence: 'verified',
       label: 'Alpha NYC',
       address: '1 Broadway, New York, NY 10001',
       borough: 'manhattan',
@@ -142,12 +141,22 @@ function approvedEmployer(): ApprovedEmployer {
       evidence: [
         { url: 'https://alpha.example/contact', kind: 'office', verifiedAt: '2026-08-06' },
       ],
+      reviewedAt: '2026-08-06',
     },
     board: {
       provider: 'greenhouse',
       boardToken: 'alpha-board',
       sourceUrl: 'https://alpha.example/careers',
       verifiedAt: '2026-08-06',
+    },
+    representativeRole: {
+      providerJobId: 'job-1',
+      title: 'Software Engineer',
+      location: 'New York, NY',
+      url: 'https://boards.greenhouse.io/alpha-board/jobs/job-1',
+      roleFamily: 'engineering',
+      ruleId: 'include.engineering',
+      ruleVersion: '2026-08-07.1',
     },
   }
 }
@@ -250,6 +259,7 @@ describe('published Worker feeds', () => {
 
   it('publishes through real local D1 and KV bindings', async () => {
     const employer = approvedEmployer()
+    await replaceEmployerRegistry(env.DB, [employer], 'routes-real', '2026-08-07')
     const run = await createOrReuseRefreshRun(env.DB, 'test', [employer], T0, () => 'run-real')
     const claim = await claimBoardRun(env.DB, run.id, employer.id, T0, 60_000, () => 'real-token')
     if (claim === null) throw new Error('Expected board claim')
@@ -316,11 +326,10 @@ describe('feed routes', () => {
       new Request('https://joam.test/api/jobs/feed'),
       { DB: env.DB, JOB_REFRESH_QUEUE: queueBinding(), JOB_FEED: { get } },
       {
-        registry: [],
         startRun,
         readPublication: vi.fn(async () => ({
           key: 'feeds/v1/run-warm.ndjson',
-          schemaVersion: 1,
+          schemaVersion: FEED_SCHEMA_VERSION,
           runId: 'run-warm',
           generatedAt: T1,
           totalCompanies: 1,
@@ -344,7 +353,7 @@ describe('feed routes', () => {
     const response = await handleRefreshRequest(
       new Request('https://joam.test/api/jobs/refresh', { method: 'POST' }),
       { DB: env.DB, JOB_REFRESH_QUEUE: queueBinding() },
-      { registry: [approvedEmployer()], startRun },
+      { startRun },
     )
 
     expect(response.status).toBe(202)
@@ -358,7 +367,6 @@ describe('feed routes', () => {
       new Request('https://joam.test/api/jobs/feed'),
       { DB: env.DB, JOB_REFRESH_QUEUE: queueBinding(), JOB_FEED: { get: vi.fn() } },
       {
-        registry: [],
         now: () => T0,
         startRun,
         readPublication: vi.fn(async () => ({
@@ -380,14 +388,14 @@ describe('feed routes', () => {
     const records = [
       {
         type: 'feed' as const,
-        schemaVersion: 1 as const,
+        schemaVersion: FEED_SCHEMA_VERSION,
         runId: 'run-cold',
         generatedAt: T0,
         status: 'partial' as const,
       },
       {
         type: 'continuation' as const,
-        schemaVersion: 1 as const,
+        schemaVersion: FEED_SCHEMA_VERSION,
         runId: 'run-cold',
         afterSequence: 1,
       },
@@ -409,7 +417,7 @@ describe('feed routes', () => {
     const response = await handleFeedRequest(
       new Request('https://joam.test/api/jobs/feed?runId=run-cold&afterSequence=1'),
       { DB: env.DB, JOB_REFRESH_QUEUE: queueBinding(), JOB_FEED: { get: vi.fn() } },
-      { registry: [approvedEmployer()], streamCold },
+      { streamCold },
     )
 
     expect(response.status).toBe(202)
@@ -433,7 +441,6 @@ describe('feed routes', () => {
       new Request('https://joam.test/api/jobs/feed'),
       { DB: env.DB, JOB_REFRESH_QUEUE: queueBinding(), JOB_FEED: { get: vi.fn() } },
       {
-        registry: [approvedEmployer()],
         startRun,
         streamCold,
         readPublication: vi.fn(async () => ({
@@ -622,6 +629,6 @@ describe('Worker feed integration', () => {
     const health = await SELF.fetch('https://joam.test/api/health')
 
     expect(health.status).toBe(200)
-    expect(await health.json()).toEqual({ status: 'ok', schemaVersion: 1 })
+    expect(await health.json()).toEqual({ status: 'ok', schemaVersion: FEED_SCHEMA_VERSION })
   })
 })

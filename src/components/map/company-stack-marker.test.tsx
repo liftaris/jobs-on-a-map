@@ -13,10 +13,14 @@ function member(id: string, name: string, jobs: number): CompanyWithJobs {
       domain: `${id}.example`,
       logoPath: `/logos/${id}.svg`,
       office: {
+        kind: 'exact',
+        confidence: 'verified',
         label: `${name} office`,
         address: `${id} Broadway, New York, NY`,
+        borough: 'manhattan',
         latitude: 40.72,
         longitude: -73.99,
+        evidenceDate: '2026-08-07',
       },
     },
     jobs: Array.from({ length: jobs }, (_, index) => ({

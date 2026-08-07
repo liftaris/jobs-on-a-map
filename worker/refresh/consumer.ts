@@ -1,5 +1,4 @@
-import type { ApprovedEmployer } from '../../src/data/registry/types'
-import { assertApprovedEmployerRegistry } from '../../src/data/registry/validation'
+
 import {
   applyFailedBoard,
   applySuccessfulBoard,
@@ -8,6 +7,7 @@ import {
   claimRunFinalization,
   releaseBoardRunClaim,
 } from '../db/repository'
+import { getRegistryEmployer } from '../db/registry-repository'
 import {
   BoardOperationFailure,
   fetchApprovedBoard,
@@ -39,7 +39,7 @@ type RefreshRepository = {
 }
 
 export type RefreshConsumerDependencies = {
-  registry: readonly ApprovedEmployer[]
+  getEmployer?: typeof getRegistryEmployer
   fetchBoard?: FetchBoard
   scheduler?: OperationScheduler
   now?: () => string
@@ -89,12 +89,6 @@ function internalErrorFields(error: unknown): { errorName: string; errorMessage:
   }
 }
 
-function findEmployer(
-  registry: readonly ApprovedEmployer[],
-  companyId: string,
-): ApprovedEmployer | undefined {
-  return registry.find((employer) => employer.id === companyId)
-}
 
 async function runState(db: D1Database, runId: string): Promise<string | null> {
   const row = await db.prepare('SELECT state FROM refresh_runs WHERE id = ?').bind(runId).first<{
@@ -181,9 +175,11 @@ export async function consumeRefreshMessage(
   }
 
   try {
-    const registry = assertApprovedEmployerRegistry(dependencies.registry)
-    const employer = findEmployer(registry, queueMessage.companyId)
-    if (employer === undefined) {
+    const employer = await (dependencies.getEmployer ?? getRegistryEmployer)(
+      environment.DB,
+      queueMessage.companyId,
+    )
+    if (employer === null) {
       message.ack()
       log(logger, 'info', {
         event: 'refresh-message-poison',

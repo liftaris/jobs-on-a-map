@@ -12,6 +12,7 @@ import {
   commitPublication,
   createOrReuseRefreshRun,
 } from '../db/repository'
+import { replaceEmployerRegistry } from '../db/registry-repository'
 import type { ClassifiedJob } from '../db/types'
 import { type OperationScheduler, providerJobIdFromNormalizedJobId } from './fetch-board'
 import {
@@ -57,7 +58,9 @@ function employer(
       height: 32,
       verifiedAt: '2026-08-06',
     },
-    office: {
+    anchor: {
+      kind: 'exact',
+      confidence: 'verified',
       label: `${id} NYC`,
       address: `${sequence + 1} Broadway, New York, NY 10001`,
       borough: 'manhattan',
@@ -70,8 +73,18 @@ function employer(
           verifiedAt: '2026-08-06',
         },
       ],
+      reviewedAt: '2026-08-06',
     },
     board,
+    representativeRole: {
+      providerJobId: 'job-1',
+      title: 'Software Engineer',
+      location: 'New York, NY',
+      url: `https://jobs.example/${id}/job-1`,
+      roleFamily: 'engineering',
+      ruleId: 'include.engineering',
+      ruleVersion: '2026-08-07.1',
+    },
   }
 }
 
@@ -149,7 +162,8 @@ function dependencies(
   overrides: Partial<RefreshConsumerDependencies> = {},
 ): RefreshConsumerDependencies {
   return {
-    registry,
+    getEmployer: async (_db, companyId) =>
+      registry.find((candidate) => candidate.id === companyId) ?? null,
     fetchBoard: async (_config, company, signal, locationOverrides) => {
       const approved = registry.find((candidate) => candidate.id === company.id)
       if (approved === undefined) throw new Error('missing test employer')
@@ -252,11 +266,11 @@ describe('refresh Queue producer', () => {
         }
       }),
     }
+    await replaceEmployerRegistry(env.DB, registry, 'test-registry', '2026-08-07')
 
     const result = await startRefreshRun(
       { DB: env.DB, JOB_REFRESH_QUEUE: queue },
       'test',
-      registry,
       { now: T0, createId: () => 'run-batched' },
     )
 
@@ -272,7 +286,7 @@ describe('refresh Queue producer', () => {
     const queue = { sendBatch: vi.fn() }
 
     await expect(
-      startRefreshRun({ DB: env.DB, JOB_REFRESH_QUEUE: queue }, 'scheduled', []),
+      startRefreshRun({ DB: env.DB, JOB_REFRESH_QUEUE: queue }, 'scheduled'),
     ).resolves.toEqual({ status: 'empty-registry', queuedCount: 0 })
     expect(queue.sendBatch).not.toHaveBeenCalled()
     expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM refresh_runs').first<number>('count')).toBe(0)

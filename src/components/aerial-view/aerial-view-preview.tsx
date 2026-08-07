@@ -96,7 +96,8 @@ function ConfigurationError({ error }: { error: Error }) {
 
 export function AerialViewPreview({ company }: AerialViewPreviewProps) {
   const [attempt, setAttempt] = useState(0)
-  const requestIdentity = JSON.stringify([company.id, company.office.address, attempt])
+  const address = company.office.kind === 'exact' ? company.office.address : null
+  const requestIdentity = JSON.stringify([company.id, address, attempt])
   const [previewState, setPreviewState] = useState<PreviewState>({
     requestIdentity,
     result: { status: 'loading' },
@@ -108,7 +109,7 @@ export function AerialViewPreview({ company }: AerialViewPreviewProps) {
       : undefined
 
   useEffect(() => {
-    if (!productionApiKey) return
+    if (!productionApiKey || address === null) return
 
     const controller = new AbortController()
     setPreviewState({ requestIdentity, result: { status: 'loading' } })
@@ -117,7 +118,7 @@ export function AerialViewPreview({ company }: AerialViewPreviewProps) {
       if (controller.signal.aborted) return
 
       void lookupAerialView({
-        address: company.office.address,
+        address,
         apiKey: productionApiKey,
         signal: controller.signal,
       }).then(
@@ -138,7 +139,7 @@ export function AerialViewPreview({ company }: AerialViewPreviewProps) {
     })
 
     return () => controller.abort()
-  }, [company.office.address, productionApiKey, requestIdentity])
+  }, [address, productionApiKey, requestIdentity])
 
   const result: PreviewResult =
     previewState.requestIdentity === requestIdentity

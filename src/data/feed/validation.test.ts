@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { FEED_SCHEMA_VERSION } from './protocol'
 import { assertFeedRecord, assertFeedStream } from './validation'
 
 function company() {
@@ -8,10 +9,14 @@ function company() {
     domain: 'synthetic.test',
     logoPath: '/logos/synthetic-labs.svg',
     office: {
+      kind: 'exact',
+      confidence: 'verified',
       label: 'Brooklyn office',
       address: '10 Test Street, Brooklyn, NY 11201',
+      borough: 'brooklyn',
       latitude: 40.695,
       longitude: -73.99,
+      evidenceDate: '2026-08-07',
     },
   }
 }
@@ -39,7 +44,7 @@ function publishedJob(id = 'greenhouse:synthetic-labs:job-1') {
 function header() {
   return {
     type: 'feed',
-    schemaVersion: 1,
+    schemaVersion: FEED_SCHEMA_VERSION,
     runId: 'run-1',
     generatedAt: '2026-08-06T12:30:00.000Z',
     status: 'complete',
@@ -49,7 +54,7 @@ function header() {
 function companyRecord(sequence = 1) {
   return {
     type: 'company',
-    schemaVersion: 1,
+    schemaVersion: FEED_SCHEMA_VERSION,
     sequence,
     company: company(),
     jobs: [publishedJob()],
@@ -66,7 +71,7 @@ function companyRecord(sequence = 1) {
 function completion(companyCount = 1, errorCount = 0) {
   return {
     type: 'completion',
-    schemaVersion: 1,
+    schemaVersion: FEED_SCHEMA_VERSION,
     runId: 'run-1',
     companyCount,
     errorCount,
@@ -76,7 +81,7 @@ function completion(companyCount = 1, errorCount = 0) {
 function errorRecord(sequence = 2) {
   return {
     type: 'error',
-    schemaVersion: 1,
+    schemaVersion: FEED_SCHEMA_VERSION,
     sequence,
     companyId: 'failed-labs',
     source: { provider: 'ashby', boardId: 'failed-labs' },
@@ -97,10 +102,23 @@ describe('NDJSON feed validation', () => {
       { ...header(), status: 'partial' },
       companyRecord(),
       errorRecord(),
-      { type: 'continuation', schemaVersion: 1, runId: 'run-1', afterSequence: 2 },
+      { type: 'continuation', schemaVersion: FEED_SCHEMA_VERSION, runId: 'run-1', afterSequence: 2 },
     ]
 
     expect(() => assertFeedStream(records)).not.toThrow()
+  })
+
+  it('accepts a centroid company and rejects a centroid with a street address', () => {
+    const centroid = companyRecord()
+    Object.assign(centroid.company.office, {
+      kind: 'borough-centroid',
+      confidence: 'borough',
+      address: null,
+    })
+    expect(() => assertFeedStream([header(), centroid, completion()])).not.toThrow()
+
+    Object.assign(centroid.company.office, { address: '10 Test Street, Brooklyn, NY 11201' })
+    expect(() => assertFeedRecord(centroid)).toThrow(/address.*null/i)
   })
 
   it.each([
@@ -142,14 +160,14 @@ describe('NDJSON feed validation', () => {
   })
 
   it.each([
-    ['schema-version drift', () => ({ ...companyRecord(), schemaVersion: 2 })],
+    ['schema-version drift', () => ({ ...companyRecord(), schemaVersion: 1 })],
     ['non-HTTPS canonical job URL', () => ({ ...companyRecord(), jobs: [{ ...publishedJob(), sourceUrl: 'http://synthetic.test/job' }] })],
     ['credential-bearing job URL', () => ({ ...companyRecord(), jobs: [{ ...publishedJob(), sourceUrl: 'https://user:secret@synthetic.test/job' }] })],
     ['malformed generation timestamp', () => ({ ...header(), generatedAt: '2026-08-06' })],
     ['offsetless last-good timestamp', () => ({ ...companyRecord(), source: { ...companyRecord().source, lastGoodAt: '2026-08-06T12:00:00' } })],
     ['impossible publication timestamp', () => ({ ...companyRecord(), jobs: [{ ...publishedJob(), publishedAt: '2026-02-30T12:00:00Z' }] })],
     ['unsanitized error message', () => ({ ...errorRecord(), error: { code: 'failed', message: 'Request failed at https://provider.test/jobs?token=secret' } })],
-    ['unknown record type', () => ({ type: 'mystery', schemaVersion: 1 })],
+    ['unknown record type', () => ({ type: 'mystery', schemaVersion: FEED_SCHEMA_VERSION })],
   ])('rejects %s', (_label, createRecord) => {
     expect(() => assertFeedRecord(createRecord())).toThrow()
   })

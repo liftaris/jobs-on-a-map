@@ -70,14 +70,6 @@ export type PublicationState = {
 export type PublishableJobRow = {
   sequence: number
   companyId: string
-  companyName: string
-  companyDomain: string
-  logoPath: string
-  officeLabel: string
-  officeAddress: string
-  officeBorough: NycBorough
-  officeLatitude: number
-  officeLongitude: number
   id: string
   title: string
   locationLabel: string

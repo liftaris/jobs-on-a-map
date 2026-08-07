@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import type {
-  CompanyEnvelope,
-  FeedCompletion,
-  FeedContinuation,
-  FeedErrorRecord,
-  FeedHeader,
-  FeedRecord,
+import {
+  FEED_SCHEMA_VERSION,
+  type CompanyEnvelope,
+  type FeedCompletion,
+  type FeedContinuation,
+  type FeedErrorRecord,
+  type FeedHeader,
+  type FeedRecord,
 } from '../feed/protocol'
 import type { JobDataState } from '../job-boards/data-source'
 import { createWorkerJobDataSource } from './data-source'
@@ -17,7 +18,7 @@ const GENERATED_AT = '2026-08-06T10:00:00.000Z'
 function header(status: FeedHeader['status'] = 'partial'): FeedHeader {
   return {
     type: 'feed',
-    schemaVersion: 1,
+    schemaVersion: FEED_SCHEMA_VERSION,
     runId: 'run-1',
     generatedAt: GENERATED_AT,
     status,
@@ -27,7 +28,7 @@ function header(status: FeedHeader['status'] = 'partial'): FeedHeader {
 function company(id: string, sequence: number): CompanyEnvelope {
   return {
     type: 'company',
-    schemaVersion: 1,
+    schemaVersion: FEED_SCHEMA_VERSION,
     sequence,
     company: {
       id,
@@ -35,10 +36,14 @@ function company(id: string, sequence: number): CompanyEnvelope {
       domain: `${id}.example`,
       logoPath: `/logos/${id}.svg`,
       office: {
+        kind: 'exact',
+        confidence: 'verified',
         label: `${id} NYC`,
         address: `${sequence} Broadway, New York, NY 10001`,
+        borough: 'manhattan',
         latitude: 40.71 + sequence / 10_000,
         longitude: -74.01 - sequence / 10_000,
+        evidenceDate: '2026-08-07',
       },
     },
     jobs: [
@@ -72,7 +77,7 @@ function company(id: string, sequence: number): CompanyEnvelope {
 function feedError(id: string, sequence: number): FeedErrorRecord {
   return {
     type: 'error',
-    schemaVersion: 1,
+    schemaVersion: FEED_SCHEMA_VERSION,
     sequence,
     companyId: id,
     source: { provider: 'lever', boardId: `${id}-board` },
@@ -83,7 +88,7 @@ function feedError(id: string, sequence: number): FeedErrorRecord {
 function continuation(afterSequence: number): FeedContinuation {
   return {
     type: 'continuation',
-    schemaVersion: 1,
+    schemaVersion: FEED_SCHEMA_VERSION,
     runId: 'run-1',
     afterSequence,
   }
@@ -92,7 +97,7 @@ function continuation(afterSequence: number): FeedContinuation {
 function completion(companyCount: number, errorCount = 0): FeedCompletion {
   return {
     type: 'completion',
-    schemaVersion: 1,
+    schemaVersion: FEED_SCHEMA_VERSION,
     runId: 'run-1',
     companyCount,
     errorCount,

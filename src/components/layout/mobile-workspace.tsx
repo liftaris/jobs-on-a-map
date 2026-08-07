@@ -14,6 +14,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { JobList } from '@/components/jobs/job-list'
 import { JobMap } from '@/components/map/job-map'
 import type { CompanyWithJobs, Job } from '@/data/types'
+import { companyAnchorText } from '@/data/company-anchor'
 import type { MobileView } from '@/lib/url-state'
 
 function initials(value: string): string {
@@ -105,7 +106,7 @@ export function MobileWorkspace(props: MobileWorkspaceProps) {
                     <DrawerTitle>{selectedGroup.company.name}</DrawerTitle>
                     <DrawerDescription className="flex items-start gap-1">
                       <MapPinIcon aria-hidden="true" />
-                      {selectedGroup.company.office.address}
+                      {companyAnchorText(selectedGroup.company)}
                     </DrawerDescription>
                   </div>
                 </div>

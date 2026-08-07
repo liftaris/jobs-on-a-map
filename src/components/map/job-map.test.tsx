@@ -152,10 +152,14 @@ function makeGroup(id: string, name: string, coordinates = [-73.987, 40.747]): C
     domain: `${id}.example`,
     logoPath: `/logos/${id}.png`,
     office: {
+      kind: 'exact',
+      confidence: 'verified',
       label: 'Manhattan office',
       address: '123 Broadway, New York, NY',
+      borough: 'manhattan',
       longitude: coordinates[0] as number,
       latitude: coordinates[1] as number,
+      evidenceDate: '2026-08-07',
     },
   }
 
@@ -245,6 +249,27 @@ describe('JobMap', () => {
         expect(document.querySelector(`[data-company-location-point="${companyId}"]`)).not.toBeNull()
       }
     })
+  })
+
+  it('omits the exact point for a centroid anchor while keeping its identity marker', async () => {
+    const exact = makeGroup('exact-company', 'Exact Company')
+    const centroid = makeGroup('centroid-company', 'Centroid Company')
+    centroid.company.office = {
+      kind: 'borough-centroid',
+      confidence: 'borough',
+      label: 'Brooklyn',
+      address: null,
+      borough: 'brooklyn',
+      latitude: 40.6782,
+      longitude: -73.9442,
+      evidenceDate: '2026-08-07',
+    }
+
+    render(<JobMap {...defaultProps} groups={[exact, centroid]} />)
+
+    await screen.findByRole('button', { name: /Centroid Company, 2 open jobs, Brooklyn/ })
+    expect(document.querySelector('[data-company-location-point="exact-company"]')).not.toBeNull()
+    expect(document.querySelector('[data-company-location-point="centroid-company"]')).toBeNull()
   })
 
   it('switches the zero-network surface with the detail-only mode toggle', async () => {

@@ -157,15 +157,45 @@ function validateCompany(value: unknown, path: string): string {
   const companyId = expectString(company.id, `${path}.id`)
   expectString(company.name, `${path}.name`)
   expectDomain(company.domain, `${path}.domain`)
-  expectLogoPath(company.logoPath, `${path}.logoPath`)
+  if ('logoPath' in company) expectLogoPath(company.logoPath, `${path}.logoPath`)
 
   const officePath = `${path}.office`
   const office = expectRecord(company.office, officePath)
-  expectOnlyKeys(office, ['label', 'address', 'latitude', 'longitude'], officePath)
+  expectOnlyKeys(
+    office,
+    ['kind', 'confidence', 'label', 'address', 'borough', 'latitude', 'longitude', 'evidenceDate'],
+    officePath,
+  )
+  if (!['exact', 'borough-centroid', 'city-centroid'].includes(String(office.kind))) {
+    fail(`${officePath}.kind`, 'must be a supported anchor kind')
+  }
+  if (!['verified', 'corroborated', 'likely', 'borough', 'city'].includes(String(office.confidence))) {
+    fail(`${officePath}.confidence`, 'must be a supported anchor confidence')
+  }
   expectString(office.label, `${officePath}.label`)
-  expectString(office.address, `${officePath}.address`)
+  if (office.kind === 'exact') {
+    expectString(office.address, `${officePath}.address`)
+    if (!['verified', 'corroborated', 'likely'].includes(String(office.confidence))) {
+      fail(`${officePath}.confidence`, 'is incompatible with an exact anchor')
+    }
+    if (typeof office.borough !== 'string' || !BOROUGHS.has(office.borough as NycBorough)) {
+      fail(`${officePath}.borough`, 'must be a supported NYC borough')
+    }
+  } else {
+    if (office.address !== null) fail(`${officePath}.address`, 'must be null for a centroid')
+    if (office.kind === 'borough-centroid') {
+      if (office.confidence !== 'borough') fail(`${officePath}.confidence`, 'must be borough')
+      if (typeof office.borough !== 'string' || !BOROUGHS.has(office.borough as NycBorough)) {
+        fail(`${officePath}.borough`, 'must be a supported NYC borough')
+      }
+    } else {
+      if (office.confidence !== 'city') fail(`${officePath}.confidence`, 'must be city')
+      if (office.borough !== null) fail(`${officePath}.borough`, 'must be null')
+    }
+  }
   expectCoordinate(office.latitude, `${officePath}.latitude`, -90, 90)
   expectCoordinate(office.longitude, `${officePath}.longitude`, -180, 180)
+  expectDateOnly(office.evidenceDate, `${officePath}.evidenceDate`)
   return companyId
 }
 

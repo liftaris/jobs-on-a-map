@@ -55,10 +55,14 @@ const company: Company = {
   domain: 'acme.example',
   logoPath: '/logos/acme-labs.png',
   office: {
+    kind: 'exact',
+    confidence: 'verified',
     label: 'Manhattan HQ',
     address: '123 Broadway, New York, NY',
+    borough: 'manhattan',
     latitude: 40.747,
     longitude: -73.987,
+    evidenceDate: '2026-08-07',
   },
 }
 
@@ -278,7 +282,10 @@ describe('AerialViewPreview', () => {
       name: 'Beta Labs',
       office: {
         ...company.office,
+        kind: 'exact',
+        confidence: 'verified',
         address: '500 Market Street, San Francisco, CA',
+        borough: 'manhattan',
       },
     }
 
@@ -324,7 +331,10 @@ describe('AerialViewPreview', () => {
       name: 'Beta Labs',
       office: {
         ...company.office,
+        kind: 'exact',
+        confidence: 'verified',
         address: '500 Market Street, San Francisco, CA',
+        borough: 'manhattan',
       },
     }
 

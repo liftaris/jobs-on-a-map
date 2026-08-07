@@ -1,18 +1,18 @@
 # JOAM local curation
 
-These scripts build a dated candidate universe and review evidence. They do not publish employers automatically. The production registry accepts only manually reviewed entries that pass all gates.
+These scripts build a dated candidate universe and deterministically generate the production registry. The current generated artifact contains 37 supported employers and has no legacy 20-company ceiling.
 
 ## Approval gates
 
-An approved employer requires all of the following:
+Every generated employer requires:
 
 1. A current anonymous Greenhouse, Ashby, or Lever board supported by the Worker adapters.
 2. At least one current five-borough role that passes the versioned technical-role classifier.
-3. An exact NYC address supported by an employer-owned office, headquarters, careers, contact, legal, or corporate page.
-4. Reviewed coordinates and a local logo copied from an employer-owned asset, with SHA-256, media type, and dimensions pinned.
+3. Either an exact verified/corroborated/likely address or an explicit borough/NYC centroid supported by posting-location evidence.
+4. Reviewed NYC coordinates. Logos are optional; verified local assets retain SHA-256, media type, and dimensions.
 5. Canonical provider job URLs. No descriptions, raw payloads, application forms, or inferred compensation are retained.
 
-Job location labels, DOL worksites, geocoder results, ATS labels such as `NYC HQ`, and third-party directories never prove an office address by themselves.
+An anchor never proves that a role is assigned to that point. Centroids carry no street address and exact points retain their evidence confidence.
 
 ## Public office-address nomination sources
 
@@ -31,7 +31,7 @@ Built In is not the bulk address source it first appears to be. Sample public pr
 
 Checkbook NYC is useful for vendor/payee identity and spend, but its documented feeds do not expose a general vendor-address field. WARN data describes impacted work sites. PLUTO/DOB/DOF describe buildings, parcels, permits, or owners rather than a complete tenant directory. None is a general technology-office registry.
 
-## Employer-owned address discovery
+## Exact-address and centroid selection
 
 For each nominated domain:
 
@@ -39,12 +39,20 @@ For each nominated domain:
 2. Enumerate a bounded set of same-domain pages from sitemaps and common paths: `contact`, `locations`, `offices`, `about`, `careers`, `privacy`, `terms`, `legal`, and `imprint`.
 3. Extract visible text, JSON-LD `Organization`/`PostalAddress`, and structured footer addresses.
 4. Compare a normalized exact-address candidate from SBS, GLEIF, SEC, NYS, DOL, or manual Built In review.
-5. Preserve the exact employer URL, evidence kind, and review date. A human approves the office claim.
-6. Geocode only after approval. Geocoder output supplies coordinates, not address evidence.
+5. Preserve source URLs, evidence kinds, confidence, and review date.
+6. If no exact candidate survives, use the accepted posting's borough centroid or NYC centroid without synthesizing a street.
 
 Respect robots and explicit site terms. Do not enumerate undocumented private APIs, bypass bot controls, or search private browser requests.
 
 ## Commands
+
+### Generate the registry
+
+```bash
+bun run curate:generate-registry
+```
+
+This strictly validates `data/curation/employer-seeds.json`, assigns deterministic sequences, requires at least 21 employers, and atomically writes `data/registry/employers.json` plus its digest manifest.
 
 ### Validate the checked-in review
 
@@ -52,7 +60,7 @@ Respect robots and explicit site terms. Do not enumerate undocumented private AP
 bun scripts/curation/review-candidates.ts
 ```
 
-This checks manifest/candidate integrity, registry identity, evidence fields, and local logo assets without network access.
+This checks generated-registry digests, count, anchor invariants, representative-role evidence, and optional local logo assets without network access.
 
 Re-run public board and employer-evidence checks explicitly:
 
@@ -98,8 +106,10 @@ The standard-library XLSX reader joins each complete disclosure/worksite pair by
 ## Checked-in artifacts
 
 - `data/curation/manifest.json`: pinned source URLs, sizes, digests, parser/rule versions, and limitations.
-- `data/curation/candidates.json`: reviewed approved/pending status with representative current role and exact evidence URLs.
-- `src/data/approved-employer-registry.ts`: the production trust boundary.
-- `public/logos/`: reviewed employer-owned assets used by the product.
+- `data/curation/employer-seeds.json`: strict board, representative-role, anchor, and evidence inputs.
+- `data/registry/employers.json`: deterministic generated 37-employer production registry.
+- `data/registry/manifest.json`: minimum count and SHA-256 integrity metadata.
+- `src/data/approved-employer-registry.ts`: strict generated-artifact import boundary.
+- `public/logos/`: optional reviewed employer-owned assets; missing logos use monograms.
 
 Candidate status is time-scoped. Re-run live checks before release or after changing the registry.

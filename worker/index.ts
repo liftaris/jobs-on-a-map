@@ -1,4 +1,3 @@
-import { approvedEmployerRegistry } from '../src/data/approved-employer-registry'
 import { publishFinalizedRun } from './feed/publish'
 import {
   handleFeedRequest,
@@ -25,11 +24,11 @@ export default {
     const { pathname } = new URL(request.url)
 
     if (pathname === '/api/jobs/feed') {
-      return handleFeedRequest(request, env, { registry: approvedEmployerRegistry })
+      return handleFeedRequest(request, env, {})
     }
 
     if (pathname === '/api/jobs/refresh') {
-      return handleRefreshRequest(request, env, { registry: approvedEmployerRegistry })
+      return handleRefreshRequest(request, env)
     }
 
     if (pathname === '/api/health') {
@@ -45,14 +44,13 @@ export default {
 
   async queue(batch, env) {
     await consumeRefreshBatch(batch, env, {
-      registry: approvedEmployerRegistry,
       publishFinalizedRun: (runId) => publishFinalizedRun(env, runId).then(() => undefined),
     })
   },
 
   scheduled(_controller, env, context) {
     context.waitUntil(
-      startRefreshRun(env, 'scheduled', approvedEmployerRegistry).then(logScheduledResult),
+      startRefreshRun(env, 'scheduled').then(logScheduledResult),
     )
   },
 } satisfies ExportedHandler<Env, RefreshQueueMessage>

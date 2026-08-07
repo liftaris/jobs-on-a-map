@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { OfficeViewProvider } from '@/components/map/office-view-context'
 import { testDataset } from '@/test/fixtures/job-dataset'
+import { companyAnchorText } from '@/data/company-anchor'
 import { SearchBar } from '@/components/search/search-bar'
 import { DesktopJobDetailPanel } from './desktop-job-detail-panel'
 import { EmptyResults } from './empty-results'
@@ -89,7 +90,7 @@ describe('job browsing components', () => {
     )
 
     expect(screen.getByText('Office Address')).toBeInTheDocument()
-    expect(screen.getByText(company.office.address)).toBeInTheDocument()
+    expect(screen.getByText(companyAnchorText(company))).toBeInTheDocument()
     expect(screen.queryByText('Source location')).not.toBeInTheDocument()
     expect(screen.queryByText(job.locationLabel)).not.toBeInTheDocument()
   })
@@ -161,7 +162,7 @@ describe('job browsing components', () => {
 
     expect(within(dialog).getAllByText(company.name, { exact: true })).toHaveLength(1)
     expect(within(dialog).getByText('Office Address')).toBeInTheDocument()
-    expect(within(dialog).getByText(company.office.address)).toBeInTheDocument()
+    expect(within(dialog).getByText(companyAnchorText(company))).toBeInTheDocument()
     expect(within(dialog).getByText('Published')).toBeInTheDocument()
     expect(
       within(dialog).queryByText(
@@ -190,7 +191,7 @@ describe('job browsing components', () => {
     expect(screen.getByRole('heading', { name: 'Other jobs' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: new RegExp(relatedJob.title) })).toBeInTheDocument()
     expect(
-      screen.queryByText(`${company.name} roles attached to ${company.office.address}`),
+      screen.queryByText(`${company.name} roles attached to ${companyAnchorText(company)}`),
     ).not.toBeInTheDocument()
     expect(screen.queryByText('1')).not.toBeInTheDocument()
     expect(screen.queryByText(relatedJob.locationLabel)).not.toBeInTheDocument()
@@ -283,7 +284,7 @@ describe('job browsing components', () => {
 
     expect(within(detail).getAllByText(company.name, { exact: true })).toHaveLength(1)
     expect(within(detail).getByText('Office Address')).toBeInTheDocument()
-    expect(within(detail).getByText(company.office.address)).toBeInTheDocument()
+    expect(within(detail).getByText(companyAnchorText(company))).toBeInTheDocument()
     expect(within(detail).getByText('Published')).toBeInTheDocument()
     expect(
       within(detail).queryByText(/^(Greenhouse|Ashby|Lever|Company site)$/),

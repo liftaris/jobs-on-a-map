@@ -10,10 +10,14 @@ const companies: Company[] = [
     domain: 'squarespace.example',
     logoPath: '/logos/squarespace.png',
     office: {
+      kind: 'exact',
+      confidence: 'verified',
       label: 'Fixture office A',
       address: '225 Varick Street, New York, NY 10014',
+      borough: 'manhattan',
       latitude: 40.7401,
       longitude: -73.9901,
+      evidenceDate: FIXTURE_CAPTURED_AT,
     },
   },
   {
@@ -22,10 +26,14 @@ const companies: Company[] = [
     domain: 'algolia.example',
     logoPath: '/logos/algolia.png',
     office: {
+      kind: 'exact',
+      confidence: 'verified',
       label: 'Fixture office B',
       address: '79 Fifth Avenue, New York, NY 10003',
+      borough: 'manhattan',
       latitude: 40.7402,
       longitude: -73.9902,
+      evidenceDate: FIXTURE_CAPTURED_AT,
     },
   },
   {
@@ -34,10 +42,14 @@ const companies: Company[] = [
     domain: 'klaviyo.example',
     logoPath: '/logos/klaviyo.png',
     office: {
+      kind: 'exact',
+      confidence: 'verified',
       label: 'Fixture office C',
       address: '1251 Avenue of the Americas, New York, NY 10020',
+      borough: 'manhattan',
       latitude: 40.741,
       longitude: -73.991,
+      evidenceDate: FIXTURE_CAPTURED_AT,
     },
   },
   {
@@ -46,10 +58,14 @@ const companies: Company[] = [
     domain: 'mixpanel.example',
     logoPath: '/logos/mixpanel.png',
     office: {
+      kind: 'borough-centroid',
+      confidence: 'borough',
       label: 'Fixture outer-borough office',
-      address: '27-01 Queens Plaza North, Long Island City, NY 11101',
+      address: null,
+      borough: 'queens',
       latitude: 40.7493,
       longitude: -73.82,
+      evidenceDate: FIXTURE_CAPTURED_AT,
     },
   },
 ]
