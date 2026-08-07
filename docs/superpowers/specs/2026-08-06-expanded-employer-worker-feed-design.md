@@ -1,8 +1,9 @@
 # Expanded employer Worker feed design
 
-**Status:** Approved for implementation
+**Status:** Implemented; exact-address publication gate superseded on 2026-08-07
 **Date:** 2026-08-06
 **Supersedes:** The acquisition, browser-cache, Manhattan-only eligibility, fixed-registry-size, and Cloudflare-deferred decisions in `2026-08-06-direct-job-board-data-design.md` and `2026-08-02-job-on-a-map-design.md`
+**Superseded by:** `2026-08-07-scalable-confidence-tiered-employer-anchors-design.md` for address confidence, centroid fallbacks, generated-registry publication, and optional logos.
 
 ## Goal
 
