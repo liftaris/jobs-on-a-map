@@ -1,7 +1,7 @@
-export type RefreshQueueMessage = {
-  runId: string
-  companyId: string
-}
+import { approvedEmployerRegistry } from '../src/data/approved-employer-registry'
+import { consumeRefreshBatch } from './refresh/consumer'
+import type { RefreshQueueMessage } from './refresh/message'
+import { startRefreshRun } from './refresh/run'
 
 type ApiMethod = 'GET' | 'POST'
 
@@ -35,19 +35,19 @@ export default {
     return env.ASSETS.fetch(request)
   },
 
-  queue(batch) {
-    console.info({
-      event: 'worker.queue.placeholder',
-      queue: batch.queue,
-      messageCount: batch.messages.length,
-    })
+  async queue(batch, env) {
+    await consumeRefreshBatch(batch, env, { registry: approvedEmployerRegistry })
   },
 
-  scheduled(controller) {
-    console.info({
-      event: 'worker.scheduled.placeholder',
-      cron: controller.cron,
-      scheduledTime: controller.scheduledTime,
-    })
+  async scheduled(_controller, env) {
+    const result = await startRefreshRun(env, 'scheduled', approvedEmployerRegistry)
+    console.info(
+      JSON.stringify({
+        event: 'refresh-run-scheduled',
+        status: result.status,
+        queuedCount: result.queuedCount,
+        ...('runId' in result ? { runId: result.runId } : {}),
+      }),
+    )
   },
 } satisfies ExportedHandler<Env, RefreshQueueMessage>

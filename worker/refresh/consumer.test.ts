@@ -1,0 +1,595 @@
+import { env } from 'cloudflare:workers'
+import { describe, expect, it, vi } from 'vitest'
+
+import type { BoardSnapshot } from '../../src/data/job-boards/types'
+import type { ApprovedEmployer } from '../../src/data/registry/types'
+import { classifyRole } from '../../src/data/roles/classifier'
+import type { Job } from '../../src/data/types'
+import {
+  applySuccessfulBoard,
+  claimBoardRun,
+  claimRunFinalization,
+  commitPublication,
+  createOrReuseRefreshRun,
+} from '../db/repository'
+import type { ClassifiedJob } from '../db/types'
+import {
+  type OperationScheduler,
+  providerJobIdFromNormalizedJobId,
+} from './fetch-board'
+import {
+  consumeRefreshMessage,
+  type RefreshConsumerDependencies,
+  type RefreshMessageHandle,
+} from './consumer'
+import { parseRefreshQueueMessage } from './message'
+import { startRefreshRun } from './run'
+
+const T0 = '2026-08-06T10:00:00.000Z'
+const T1 = '2026-08-06T10:01:00.000Z'
+const T2 = '2026-08-06T10:02:00.000Z'
+const T3 = '2026-08-06T10:03:00.000Z'
+
+function employer(
+  id: string,
+  sequence: number,
+  provider: 'greenhouse' | 'ashby' | 'lever' = 'greenhouse',
+): ApprovedEmployer {
+  const boardReview = {
+    sourceUrl: `https://${id}.example/careers`,
+    verifiedAt: '2026-08-06',
+  }
+  const board =
+    provider === 'greenhouse'
+      ? { provider, boardToken: `${id}-board`, ...boardReview }
+      : provider === 'ashby'
+        ? { provider, boardName: `${id}-board`, ...boardReview }
+        : { provider, site: `${id}-board`, ...boardReview }
+
+  return {
+    sequence,
+    id,
+    name: `${id} Incorporated`,
+    domain: `${id}.example`,
+    logo: {
+      path: `/logos/${id}.svg`,
+      sourceUrl: `https://${id}.example/logo.svg`,
+      verifiedAt: '2026-08-06',
+    },
+    office: {
+      label: `${id} NYC`,
+      address: `${sequence + 1} Broadway, New York, NY 10001`,
+      borough: 'manhattan',
+      latitude: 40.71 + sequence / 10_000,
+      longitude: -74.01 - sequence / 10_000,
+      evidence: [
+        {
+          url: `https://${id}.example/office`,
+          kind: 'office',
+          verifiedAt: '2026-08-06',
+        },
+      ],
+    },
+    board,
+  }
+}
+
+function boardId(value: ApprovedEmployer): string {
+  switch (value.board.provider) {
+    case 'greenhouse':
+      return value.board.boardToken
+    case 'ashby':
+      return value.board.boardName
+    case 'lever':
+      return value.board.site
+  }
+}
+
+function normalizedJob(
+  company: ApprovedEmployer,
+  providerJobId: string,
+  overrides: Partial<Job> = {},
+): Job {
+  const cacheKey = `${company.board.provider}:${boardId(company)}`
+  return {
+    id: `${cacheKey}:${providerJobId}`,
+    companyId: company.id,
+    title: 'Software Engineer',
+    locationLabel: 'New York, NY',
+    workplaceType: 'hybrid',
+    source: company.board.provider,
+    sourceUrl: `https://jobs.example/${company.id}/${providerJobId}`,
+    capturedAt: '2026-08-06',
+    borough: 'manhattan',
+    locationRuleId: 'alias.manhattan',
+    locationRuleVersion: '2026-08-06.1',
+    ...overrides,
+  }
+}
+
+function snapshot(
+  company: ApprovedEmployer,
+  jobs: Job[] = [],
+  fetchedAt = T1,
+): BoardSnapshot {
+  return {
+    cacheKey: `${company.board.provider}:${boardId(company)}`,
+    companyId: company.id,
+    provider: company.board.provider,
+    fetchedAt,
+    jobs,
+  }
+}
+
+function message(body: unknown, id = 'message-1'): RefreshMessageHandle {
+  return {
+    id,
+    body,
+    ack: vi.fn(),
+    retry: vi.fn(),
+  }
+}
+
+function immediateScheduler(): OperationScheduler {
+  return {
+    wait: vi.fn(async () => undefined),
+    setDeadline: vi.fn(() => 1),
+    clearDeadline: vi.fn(),
+  }
+}
+
+function dependencies(
+  registry: readonly ApprovedEmployer[],
+  fetchResult: (company: ApprovedEmployer, signal: AbortSignal) => Promise<BoardSnapshot>,
+  overrides: Partial<RefreshConsumerDependencies> = {},
+): RefreshConsumerDependencies {
+  return {
+    registry,
+    fetchBoard: async (_config, company, signal) => {
+      const approved = registry.find((candidate) => candidate.id === company.id)
+      if (approved === undefined) throw new Error('missing test employer')
+      return fetchResult(approved, signal)
+    },
+    scheduler: immediateScheduler(),
+    now: () => T1,
+    logger: { info: vi.fn(), error: vi.fn() },
+    ...overrides,
+  }
+}
+
+async function createRun(registry: readonly ApprovedEmployer[], runId: string): Promise<void> {
+  await createOrReuseRefreshRun(env.DB, 'test', registry, T0, () => runId)
+}
+
+async function seedLastGood(company: ApprovedEmployer, job: Job): Promise<void> {
+  const runId = `last-good-${company.id}`
+  await createRun([company], runId)
+  const claim = await claimBoardRun(env.DB, runId, company.id, T0, 60_000, () => 'seed-token')
+  if (claim === null) throw new Error('seed claim failed')
+  const decision = classifyRole({
+    providerJobId: providerJobIdFromNormalizedJobId(job.id, `${company.board.provider}:${boardId(company)}`),
+    title: job.title,
+    team: job.team,
+    department: job.department,
+  })
+  const classified: ClassifiedJob[] = [{ job, decision }]
+  if (!(await applySuccessfulBoard(env.DB, runId, company, snapshot(company, [job]), classified, claim.token, T1))) {
+    throw new Error('seed success failed')
+  }
+  if (!(await claimRunFinalization(env.DB, runId, T2))) throw new Error('seed finalization failed')
+  if (
+    !(await commitPublication(env.DB, {
+      runId,
+      key: `jobs/${runId}.ndjson`,
+      schemaVersion: 1,
+      generatedAt: T2,
+      totalCompanies: 1,
+      totalJobs: 1,
+    }))
+  ) {
+    throw new Error('seed publication failed')
+  }
+}
+
+describe('refresh Queue message validation', () => {
+  it('accepts only a plain message with exactly runId and companyId', () => {
+    expect(parseRefreshQueueMessage({ runId: 'run-1', companyId: 'alpha' })).toEqual({
+      runId: 'run-1',
+      companyId: 'alpha',
+    })
+
+    for (const invalid of [
+      null,
+      [],
+      { runId: 'run-1' },
+      { companyId: 'alpha' },
+      { runId: '', companyId: 'alpha' },
+      { runId: 'run-1', companyId: 'alpha', payload: {} },
+    ]) {
+      expect(() => parseRefreshQueueMessage(invalid)).toThrow(/queue message/i)
+    }
+  })
+
+  it('acks malformed and unknown-employer poison messages without retrying or logging payloads', async () => {
+    const alpha = employer('alpha', 1)
+    await createRun([alpha], 'run-poison')
+    const logger = { info: vi.fn(), error: vi.fn() }
+    const malformed = message({ runId: 'run-poison', companyId: 'alpha', raw: 'secret-value' })
+    const unknown = message({ runId: 'run-poison', companyId: 'removed-employer' }, 'message-2')
+    const deps = dependencies([alpha], async () => snapshot(alpha), { logger })
+
+    await consumeRefreshMessage(malformed, { DB: env.DB }, deps)
+    await consumeRefreshMessage(unknown, { DB: env.DB }, deps)
+
+    expect(malformed.ack).toHaveBeenCalledOnce()
+    expect(malformed.retry).not.toHaveBeenCalled()
+    expect(unknown.ack).toHaveBeenCalledOnce()
+    expect(unknown.retry).not.toHaveBeenCalled()
+    const logs = logger.info.mock.calls.map(([record]) => String(record))
+    expect(logs.every((record) => JSON.parse(record))).toBe(true)
+    expect(logs.join(' ')).not.toContain('secret-value')
+  })
+})
+
+describe('refresh Queue producer', () => {
+  it('uses fixed Queue batches for more than 100 approved employers', async () => {
+    const registry = Array.from({ length: 205 }, (_, index) =>
+      employer(`company-${String(index + 1).padStart(3, '0')}`, index + 1),
+    )
+    const batches: MessageSendRequest[][] = []
+    const queue = {
+      sendBatch: vi.fn(async (messages: Iterable<MessageSendRequest>) => {
+        batches.push(Array.from(messages))
+        return {
+          metadata: {
+            metrics: { backlogCount: 0, backlogBytes: 0 },
+          },
+        }
+      }),
+    }
+
+    const result = await startRefreshRun(
+      { DB: env.DB, JOB_REFRESH_QUEUE: queue },
+      'test',
+      registry,
+      { now: T0, createId: () => 'run-batched' },
+    )
+
+    expect(result).toMatchObject({ status: 'queued', runId: 'run-batched', queuedCount: 205 })
+    expect(batches.map((batch) => batch.length)).toEqual([100, 100, 5])
+    expect(batches.flat().map(({ body }) => body)).toEqual(
+      registry.map((company) => ({ runId: 'run-batched', companyId: company.id })),
+    )
+    expect(batches.flat().every(({ contentType }) => contentType === 'json')).toBe(true)
+  })
+
+  it('settles an empty approved registry explicitly without creating an active run', async () => {
+    const queue = { sendBatch: vi.fn() }
+
+    await expect(
+      startRefreshRun({ DB: env.DB, JOB_REFRESH_QUEUE: queue }, 'scheduled', []),
+    ).resolves.toEqual({ status: 'empty-registry', queuedCount: 0 })
+    expect(queue.sendBatch).not.toHaveBeenCalled()
+    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM refresh_runs').first<number>('count')).toBe(0)
+  })
+})
+
+describe('refresh Queue consumer', () => {
+  it('resolves one exact employer, claims once, and makes duplicate delivery a no-op', async () => {
+    const alpha = employer('alpha', 1)
+    await createRun([alpha], 'run-one')
+    const fetchBoard = vi.fn(async () => snapshot(alpha, [normalizedJob(alpha, 'one')]))
+    const deps = dependencies([alpha], fetchBoard)
+    const first = message({ runId: 'run-one', companyId: alpha.id })
+    const duplicate = message({ runId: 'run-one', companyId: alpha.id }, 'message-duplicate')
+
+    await consumeRefreshMessage(first, { DB: env.DB }, deps)
+    await consumeRefreshMessage(duplicate, { DB: env.DB }, deps)
+
+    expect(first.ack).toHaveBeenCalledOnce()
+    expect(duplicate.ack).toHaveBeenCalledOnce()
+    expect(first.retry).not.toHaveBeenCalled()
+    expect(duplicate.retry).not.toHaveBeenCalled()
+    expect(fetchBoard).toHaveBeenCalledOnce()
+    expect(
+      await env.DB.prepare(
+        'SELECT state, attempt_count FROM board_runs WHERE run_id = ? AND company_id = ?',
+      )
+        .bind('run-one', alpha.id)
+        .first(),
+    ).toEqual({ state: 'succeeded', attempt_count: 1 })
+  })
+
+  it('acks a claim that becomes stale before its terminal write without retrying it forever', async () => {
+    const alpha = employer('alpha', 1)
+    const queued = message({ runId: 'run-stale', companyId: alpha.id })
+
+    await consumeRefreshMessage(
+      queued,
+      { DB: env.DB },
+      dependencies([alpha], async () => snapshot(alpha), {
+        repository: {
+          claimBoardRun: vi.fn(async () => ({ token: 'stale-token', leaseExpiresAt: T2 })),
+          applySuccessfulBoard: vi.fn(async () => false),
+        },
+      }),
+    )
+
+    expect(queued.ack).toHaveBeenCalledOnce()
+    expect(queued.retry).not.toHaveBeenCalled()
+  })
+
+  it('aborts the complete operation at 15 seconds and durably retains last-good jobs', async () => {
+    const alpha = employer('alpha', 1)
+    const retained = normalizedJob(alpha, 'retained')
+    await seedLastGood(alpha, retained)
+    await createRun([alpha], 'run-timeout')
+    let deadline: (() => void) | undefined
+    let notifyDeadlineScheduled: (() => void) | undefined
+    const deadlineScheduled = new Promise<void>((resolve) => {
+      notifyDeadlineScheduled = resolve
+    })
+    const scheduler: OperationScheduler = {
+      wait: vi.fn(async () => undefined),
+      setDeadline: vi.fn((callback, milliseconds) => {
+        expect(milliseconds).toBe(15_000)
+        deadline = callback
+        notifyDeadlineScheduled?.()
+        return 1
+      }),
+      clearDeadline: vi.fn(),
+    }
+    const fetchBoard = vi.fn(
+      async (_company: ApprovedEmployer, signal: AbortSignal): Promise<BoardSnapshot> =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener(
+            'abort',
+            () => reject(new DOMException('aborted', 'AbortError')),
+            { once: true },
+          )
+        }),
+    )
+    const queued = message({ runId: 'run-timeout', companyId: alpha.id })
+    const consumption = consumeRefreshMessage(
+      queued,
+      { DB: env.DB },
+      dependencies([alpha], fetchBoard, { scheduler }),
+    )
+
+    await deadlineScheduled
+    expect(deadline).toBeTypeOf('function')
+    deadline?.()
+    await consumption
+
+    expect(queued.ack).toHaveBeenCalledOnce()
+    expect(queued.retry).not.toHaveBeenCalled()
+    expect(
+      await env.DB.prepare(
+        'SELECT state, error_code, error_message FROM board_runs WHERE run_id = ?',
+      )
+        .bind('run-timeout')
+        .first(),
+    ).toEqual({
+      state: 'failed',
+      error_code: 'operation-timeout',
+      error_message: 'Board operation exceeded its 15 second deadline',
+    })
+    expect(await env.DB.prepare('SELECT active FROM jobs WHERE id = ?').bind(retained.id).first()).toEqual({
+      active: 1,
+    })
+  })
+
+  it('requests Queue retry for unexpected D1/runtime failures without acknowledging success', async () => {
+    const alpha = employer('alpha', 1)
+    const queued = message({ runId: 'run-internal', companyId: alpha.id })
+    const claimFailure = new Error('internal d1 failure')
+
+    await consumeRefreshMessage(
+      queued,
+      { DB: env.DB },
+      dependencies([alpha], async () => snapshot(alpha), {
+        repository: {
+          claimBoardRun: vi.fn(async () => {
+            throw claimFailure
+          }),
+        },
+      }),
+    )
+
+    expect(queued.retry).toHaveBeenCalledOnce()
+    expect(queued.ack).not.toHaveBeenCalled()
+  })
+
+  it('paces Lever through the injected scheduler without a real sleep', async () => {
+    const alpha = employer('alpha', 1, 'lever')
+    await createRun([alpha], 'run-lever')
+    const scheduler = immediateScheduler()
+    const queued = message({ runId: 'run-lever', companyId: alpha.id })
+
+    await consumeRefreshMessage(
+      queued,
+      { DB: env.DB },
+      dependencies([alpha], async () => snapshot(alpha), { scheduler }),
+    )
+
+    expect(scheduler.wait).toHaveBeenCalledOnce()
+    expect(scheduler.wait).toHaveBeenCalledWith(1_000, expect.any(AbortSignal))
+    expect(queued.ack).toHaveBeenCalledOnce()
+  })
+
+  it('persists eligible and ineligible NYC roles without raw descriptions', async () => {
+    const alpha = employer('alpha', 1)
+    await createRun([alpha], 'run-roles')
+    const eligible = normalizedJob(alpha, 'eligible', { title: 'Software Engineer' })
+    const ineligible = normalizedJob(alpha, 'ineligible', { title: 'Operations Coordinator' })
+    const queued = message({ runId: 'run-roles', companyId: alpha.id })
+
+    await consumeRefreshMessage(
+      queued,
+      { DB: env.DB },
+      dependencies([alpha], async () => snapshot(alpha, [eligible, ineligible])),
+    )
+
+    const rows = await env.DB.prepare(
+      'SELECT id, role_eligible, role_family, role_rule_id FROM jobs ORDER BY id',
+    ).all<{
+      id: string
+      role_eligible: number
+      role_family: string | null
+      role_rule_id: string
+    }>()
+    expect(rows.results).toEqual([
+      {
+        id: eligible.id,
+        role_eligible: 1,
+        role_family: 'engineering',
+        role_rule_id: 'include.engineering',
+      },
+      {
+        id: ineligible.id,
+        role_eligible: 0,
+        role_family: null,
+        role_rule_id: 'exclude.ambiguous',
+      },
+    ])
+    const columns = await env.DB.prepare('PRAGMA table_info(jobs)').all<{ name: string }>()
+    expect(columns.results.map(({ name }) => name)).not.toContain('description')
+    expect(columns.results.map(({ name }) => name)).not.toContain('raw_payload')
+  })
+
+  it('re-applies reviewed exact-label location overrides before persistence', async () => {
+    const alpha: ApprovedEmployer = {
+      ...employer('alpha', 1),
+      locationOverrides: [
+        {
+          label: 'New York, NY',
+          borough: 'brooklyn',
+          reason: 'Reviewed provider label for the Brooklyn office',
+          reviewedAt: '2026-08-06',
+        },
+      ],
+    }
+    await createRun([alpha], 'run-location-override')
+    const overridden = normalizedJob(alpha, 'override')
+
+    await consumeRefreshMessage(
+      message({ runId: 'run-location-override', companyId: alpha.id }),
+      { DB: env.DB },
+      dependencies([alpha], async () => snapshot(alpha, [overridden])),
+    )
+
+    expect(
+      await env.DB.prepare(
+        'SELECT borough, location_rule_id, location_rule_version FROM jobs WHERE id = ?',
+      )
+        .bind(overridden.id)
+        .first(),
+    ).toEqual({
+      borough: 'brooklyn',
+      location_rule_id: 'override.reviewed-label',
+      location_rule_version: '2026-08-06.1',
+    })
+  })
+
+  it('normalizes provider failures without persisting URLs or credentials', async () => {
+    const alpha = employer('alpha', 1)
+    await createRun([alpha], 'run-provider-failure')
+    const queued = message({ runId: 'run-provider-failure', companyId: alpha.id })
+
+    await consumeRefreshMessage(
+      queued,
+      { DB: env.DB },
+      dependencies([alpha], async () => {
+        throw new Error('fetch https://user:secret@provider.example/private?token=secret failed')
+      }),
+    )
+
+    const failure = await env.DB.prepare(
+      'SELECT error_code, error_message FROM board_runs WHERE run_id = ?',
+    )
+      .bind('run-provider-failure')
+      .first<{ error_code: string; error_message: string }>()
+    expect(failure).toEqual({
+      error_code: 'provider-request-failed',
+      error_message: 'greenhouse board request or response failed',
+    })
+    expect(JSON.stringify(failure)).not.toContain('https://')
+    expect(JSON.stringify(failure)).not.toContain('secret')
+  })
+
+  it('resumes an interrupted finalization callback on Queue retry without losing the handoff', async () => {
+    const alpha = employer('alpha', 1)
+    await createRun([alpha], 'run-finalize-retry')
+    let publicationAttempts = 0
+    const publishFinalizedRun = vi.fn(async (runId: string) => {
+      publicationAttempts += 1
+      if (publicationAttempts === 1) throw new Error('temporary publication failure')
+      const committed = await commitPublication(env.DB, {
+        runId,
+        key: `jobs/${runId}.ndjson`,
+        schemaVersion: 1,
+        generatedAt: T2,
+        totalCompanies: 1,
+        totalJobs: 0,
+      })
+      if (!committed) throw new Error('publication commit failed')
+    })
+    const deps = dependencies([alpha], async () => snapshot(alpha), { publishFinalizedRun })
+    const first = message({ runId: 'run-finalize-retry', companyId: alpha.id }, 'message-first')
+    const retry = message({ runId: 'run-finalize-retry', companyId: alpha.id }, 'message-retry')
+
+    await consumeRefreshMessage(first, { DB: env.DB }, deps)
+    expect(first.retry).toHaveBeenCalledOnce()
+    expect(first.ack).not.toHaveBeenCalled()
+    expect(
+      await env.DB.prepare('SELECT state FROM refresh_runs WHERE id = ?')
+        .bind('run-finalize-retry')
+        .first(),
+    ).toEqual({ state: 'finalizing' })
+
+    await consumeRefreshMessage(retry, { DB: env.DB }, deps)
+
+    expect(retry.ack).toHaveBeenCalledOnce()
+    expect(retry.retry).not.toHaveBeenCalled()
+    expect(publishFinalizedRun).toHaveBeenCalledTimes(2)
+    expect(
+      await env.DB.prepare('SELECT state FROM refresh_runs WHERE id = ?')
+        .bind('run-finalize-retry')
+        .first(),
+    ).toEqual({ state: 'completed' })
+  })
+
+  it('claims finalization once on the last settled board and invokes the callback once', async () => {
+    const alpha = employer('alpha', 1)
+    const beta = employer('beta', 2)
+    await createRun([alpha, beta], 'run-finalize')
+    const publishFinalizedRun = vi.fn(async () => undefined)
+    const deps = dependencies(
+      [alpha, beta],
+      async (company) => snapshot(company),
+      { publishFinalizedRun },
+    )
+
+    await consumeRefreshMessage(
+      message({ runId: 'run-finalize', companyId: alpha.id }, 'message-alpha'),
+      { DB: env.DB },
+      deps,
+    )
+    expect(publishFinalizedRun).not.toHaveBeenCalled()
+
+    await consumeRefreshMessage(
+      message({ runId: 'run-finalize', companyId: beta.id }, 'message-beta'),
+      { DB: env.DB },
+      deps,
+    )
+
+    expect(publishFinalizedRun).toHaveBeenCalledOnce()
+    expect(publishFinalizedRun).toHaveBeenCalledWith('run-finalize')
+    expect(await claimRunFinalization(env.DB, 'run-finalize', T3)).toBe(false)
+    expect(
+      await env.DB.prepare('SELECT state FROM refresh_runs WHERE id = ?')
+        .bind('run-finalize')
+        .first(),
+    ).toEqual({ state: 'finalizing' })
+  })
+})

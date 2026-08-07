@@ -376,8 +376,8 @@ export async function createOrReuseRefreshRun(
     boardId: boardId(employer),
   }))
   // Reserve D1 queries for the active-run read, run insert, created-run read,
-  // and the uniqueness-race recovery read.
-  const boardChunks = serializeD1Chunks(boardRows, 1, 4, 'approved employer registry')
+  // uniqueness-race recovery, and the producer's queued-board read.
+  const boardChunks = serializeD1Chunks(boardRows, 1, 5, 'approved employer registry')
   const statements: D1PreparedStatement[] = [
     db
       .prepare(

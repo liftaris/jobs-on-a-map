@@ -1,0 +1,225 @@
+import {
+  fetchBoard as fetchNormalizedBoard,
+  getBoardIdentity,
+} from '../../src/data/job-boards/adapters'
+import { classifyNycLocation } from '../../src/data/job-boards/location'
+import type { BoardSnapshot } from '../../src/data/job-boards/types'
+import { assertBoardSnapshot } from '../../src/data/job-boards/validation'
+import type { ApprovedEmployer } from '../../src/data/registry/types'
+import { classifyRole } from '../../src/data/roles/classifier'
+import type { BoardConfig, Company } from '../../src/data/types'
+import type { ClassifiedJob, SanitizedBoardError } from '../db/types'
+
+export const BOARD_OPERATION_DEADLINE_MS = 15_000
+export const LEVER_PACING_MS = 1_000
+
+type DeadlineHandle = ReturnType<typeof setTimeout>
+
+export type OperationScheduler = {
+  wait(milliseconds: number, signal: AbortSignal): Promise<void>
+  setDeadline(callback: () => void, milliseconds: number): DeadlineHandle
+  clearDeadline(handle: DeadlineHandle): void
+}
+
+export type FetchBoard = (
+  config: BoardConfig,
+  company: Company,
+  signal: AbortSignal,
+) => Promise<BoardSnapshot>
+
+export type FetchedApprovedBoard = {
+  snapshot: BoardSnapshot
+  classifiedJobs: ClassifiedJob[]
+}
+
+export class BoardOperationFailure extends Error {
+  readonly boardError: SanitizedBoardError
+
+  constructor(boardError: SanitizedBoardError) {
+    super(boardError.message)
+    this.name = 'BoardOperationFailure'
+    this.boardError = boardError
+  }
+}
+
+export class RefreshOperationInterrupted extends Error {
+  constructor() {
+    super('Refresh operation interrupted')
+    this.name = 'RefreshOperationInterrupted'
+  }
+}
+
+const defaultScheduler: OperationScheduler = {
+  wait(milliseconds, signal) {
+    return scheduler.wait(milliseconds, { signal })
+  },
+  setDeadline(callback, milliseconds) {
+    return setTimeout(callback, milliseconds)
+  },
+  clearDeadline(handle) {
+    clearTimeout(handle)
+  },
+}
+
+export function companyFromApprovedEmployer(employer: ApprovedEmployer): Company {
+  return {
+    id: employer.id,
+    name: employer.name,
+    domain: employer.domain,
+    logoPath: employer.logo.path,
+    office: {
+      label: employer.office.label,
+      address: employer.office.address,
+      latitude: employer.office.latitude,
+      longitude: employer.office.longitude,
+    },
+  }
+}
+
+export function boardConfigFromApprovedEmployer(employer: ApprovedEmployer): BoardConfig {
+  switch (employer.board.provider) {
+    case 'greenhouse':
+      return { provider: 'greenhouse', boardToken: employer.board.boardToken }
+    case 'ashby':
+      return { provider: 'ashby', boardName: employer.board.boardName }
+    case 'lever':
+      return { provider: 'lever', site: employer.board.site }
+  }
+}
+
+export function providerJobIdFromNormalizedJobId(jobId: string, cacheKey: string): string {
+  const prefix = `${cacheKey}:`
+  if (!jobId.startsWith(prefix) || jobId.length === prefix.length) {
+    throw new Error('Normalized job id does not match its board cache key')
+  }
+  return jobId.slice(prefix.length)
+}
+
+function normalizeAndClassify(
+  employer: ApprovedEmployer,
+  config: BoardConfig,
+  value: BoardSnapshot,
+): FetchedApprovedBoard {
+  const snapshot = assertBoardSnapshot(value)
+  const identity = getBoardIdentity(config)
+  if (
+    snapshot.companyId !== employer.id ||
+    snapshot.provider !== config.provider ||
+    snapshot.cacheKey !== identity.cacheKey
+  ) {
+    throw new Error('Normalized board snapshot identity does not match the approved employer')
+  }
+
+  const jobs = snapshot.jobs.flatMap((job) => {
+    const location = classifyNycLocation([job.locationLabel], employer.locationOverrides)
+    if (!location.eligible) return []
+    return [
+      {
+        ...job,
+        locationLabel: location.label,
+        borough: location.borough,
+        locationRuleId: location.ruleId,
+        locationRuleVersion: location.ruleVersion,
+      },
+    ]
+  })
+  const normalizedSnapshot = assertBoardSnapshot({ ...snapshot, jobs })
+  const classifiedJobs = normalizedSnapshot.jobs.map((job): ClassifiedJob => ({
+    job,
+    decision: classifyRole(
+      {
+        providerJobId: providerJobIdFromNormalizedJobId(job.id, normalizedSnapshot.cacheKey),
+        title: job.title,
+        team: job.team,
+        department: job.department,
+      },
+      employer.roleOverrides,
+    ),
+  }))
+
+  return { snapshot: normalizedSnapshot, classifiedJobs }
+}
+
+function deadlineFailure(): BoardOperationFailure {
+  return new BoardOperationFailure({
+    code: 'operation-timeout',
+    message: 'Board operation exceeded its 15 second deadline',
+  })
+}
+
+function providerFailure(provider: BoardConfig['provider']): BoardOperationFailure {
+  return new BoardOperationFailure({
+    code: 'provider-request-failed',
+    message: `${provider} board request or response failed`,
+  })
+}
+
+function validationFailure(): BoardOperationFailure {
+  return new BoardOperationFailure({
+    code: 'invalid-board-snapshot',
+    message: 'Normalized board response failed validation',
+  })
+}
+
+export async function fetchApprovedBoard(
+  employer: ApprovedEmployer,
+  outerSignal: AbortSignal,
+  options: {
+    fetchBoard?: FetchBoard
+    scheduler?: OperationScheduler
+  } = {},
+): Promise<FetchedApprovedBoard> {
+  if (outerSignal.aborted) throw new RefreshOperationInterrupted()
+
+  const scheduler = options.scheduler ?? defaultScheduler
+  const fetchBoard = options.fetchBoard ?? fetchNormalizedBoard
+  const config = boardConfigFromApprovedEmployer(employer)
+  const company = companyFromApprovedEmployer(employer)
+  const controller = new AbortController()
+  let timedOut = false
+  const onOuterAbort = (): void => controller.abort()
+  outerSignal.addEventListener('abort', onOuterAbort, { once: true })
+
+  let rejectDeadline: (reason: BoardOperationFailure) => void = () => undefined
+  const deadline = new Promise<never>((_resolve, reject) => {
+    rejectDeadline = reject
+  })
+  const deadlineHandle = scheduler.setDeadline(() => {
+    timedOut = true
+    controller.abort()
+    rejectDeadline(deadlineFailure())
+  }, BOARD_OPERATION_DEADLINE_MS)
+
+  const operation = (async (): Promise<FetchedApprovedBoard> => {
+    if (config.provider === 'lever') {
+      await scheduler.wait(LEVER_PACING_MS, controller.signal)
+    }
+
+    let snapshot: BoardSnapshot
+    try {
+      snapshot = await fetchBoard(config, company, controller.signal)
+    } catch (error) {
+      if (timedOut) throw deadlineFailure()
+      if (outerSignal.aborted) throw new RefreshOperationInterrupted()
+      if (controller.signal.aborted && error instanceof RefreshOperationInterrupted) throw error
+      throw providerFailure(config.provider)
+    }
+
+    try {
+      return normalizeAndClassify(employer, config, snapshot)
+    } catch {
+      throw validationFailure()
+    }
+  })()
+
+  try {
+    return await Promise.race([operation, deadline])
+  } catch (error) {
+    if (timedOut) throw deadlineFailure()
+    if (outerSignal.aborted) throw new RefreshOperationInterrupted()
+    throw error
+  } finally {
+    scheduler.clearDeadline(deadlineHandle)
+    outerSignal.removeEventListener('abort', onOuterAbort)
+  }
+}
