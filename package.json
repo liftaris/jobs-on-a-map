@@ -13,9 +13,9 @@
     "db:migrate:local": "wrangler d1 migrations apply DB --local --config wrangler.jsonc",
     "db:bootstrap:local": "wrangler d1 execute DB --local --config wrangler.jsonc --file scripts/bootstrap-local.sql",
     "worker:dry-run": "wrangler deploy --dry-run --config wrangler.jsonc",
-    "test": "vitest",
-    "test:run": "vitest run",
-    "test:worker": "vitest run --passWithNoTests worker",
+    "test": "bun run test:run && bun run test:worker",
+    "test:run": "NODE_ENV=test vitest run",
+    "test:worker": "NODE_ENV=test vitest run --config vitest.worker.config.ts",
     "test:e2e": "playwright test",
     "test:google-live": "playwright test --config=playwright.google-live.config.ts",
     "preview": "vite preview"

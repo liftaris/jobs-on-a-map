@@ -12,7 +12,14 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
-    exclude: ['e2e/**', 'e2e-live/**', '.worktrees/**', 'node_modules/**', 'dist/**'],
+    exclude: [
+      'e2e/**',
+      'e2e-live/**',
+      'worker/**',
+      '.worktrees/**',
+      'node_modules/**',
+      'dist/**',
+    ],
     css: true,
     restoreMocks: true,
   },

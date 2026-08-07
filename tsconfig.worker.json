@@ -4,7 +4,7 @@
     "target": "ES2023",
     "lib": ["ES2023"],
     "module": "ESNext",
-    "types": ["@cloudflare/workers-types"],
+    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-pool-workers/types"],
     "allowArbitraryExtensions": true,
     "skipLibCheck": true,
     "moduleResolution": "bundler",
@@ -23,5 +23,5 @@
     "noFallthroughCasesInSwitch": true
   },
   "include": ["worker/**/*.ts", "src/data/**/*.ts", "worker-configuration.d.ts"],
-  "exclude": ["worker/**/*.test.ts", "src/**/*.test.ts"]
+  "exclude": ["src/**/*.test.ts"]
 }

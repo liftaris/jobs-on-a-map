@@ -1,0 +1,125 @@
+import type { BoardProvider, BoardSnapshot } from '../../src/data/job-boards/types'
+import type { RoleDecision } from '../../src/data/roles/classifier'
+import type {
+  JobSource,
+  Company,
+  NycBorough,
+  RoleFamily,
+  WorkplaceType,
+} from '../../src/data/types'
+
+export type RefreshSource = 'request' | 'scheduled' | 'bootstrap' | 'test'
+
+export type RefreshRunState =
+  | 'queued'
+  | 'running'
+  | 'finalizing'
+  | 'completed'
+  | 'partial'
+  | 'failed'
+
+export type RefreshRun = {
+  id: string
+  source: RefreshSource
+  state: RefreshRunState
+  expectedCount: number
+  settledCount: number
+  successfulCount: number
+  failedCount: number
+  createdAt: string
+  startedAt: string | null
+  completedAt: string | null
+  publishedAt: string | null
+  publicationKey: string | null
+  publicationVersion: number | null
+}
+
+export type BoardRunClaim = {
+  token: string
+  leaseExpiresAt: string
+}
+
+export type ClassifiedJob = {
+  job: BoardSnapshot['jobs'][number]
+  decision: RoleDecision
+}
+
+export type SanitizedBoardError = {
+  code: string
+  message: string
+}
+
+export type PublicationMetadata = {
+  runId: string
+  key: string
+  schemaVersion: number
+  generatedAt: string
+  totalCompanies: number
+  totalJobs: number
+}
+
+export type PublicationState = {
+  key: string | null
+  schemaVersion: number | null
+  runId: string | null
+  generatedAt: string | null
+  totalCompanies: number
+  totalJobs: number
+}
+
+export type PublishableJobRow = {
+  sequence: number
+  companyId: string
+  companyName: string
+  companyDomain: string
+  logoPath: string
+  officeLabel: string
+  officeAddress: string
+  officeBorough: NycBorough
+  officeLatitude: number
+  officeLongitude: number
+  id: string
+  title: string
+  locationLabel: string
+  team: string | null
+  department: string | null
+  workplaceType: WorkplaceType
+  source: JobSource
+  sourceUrl: string
+  publishedAt: string | null
+  capturedAt: string
+  borough: NycBorough
+  locationRuleId: string
+  locationRuleVersion: string
+  roleFamily: RoleFamily
+  roleRuleId: string
+  roleRuleVersion: string
+}
+
+export type PublishedCompanyData = {
+  sequence: number
+  company: Company
+  source: {
+    provider: BoardProvider
+    boardId: string
+    lastGoodAt: string
+    state: 'fresh' | 'retained'
+  }
+  jobs: PublishableJobRow[]
+}
+
+export type ColdBoardProgress = {
+  companyId: string
+  sequence: number
+  state: 'succeeded' | 'failed'
+  fetchedAt: string | null
+  jobCount: number | null
+  errorCode: string | null
+  errorMessage: string | null
+}
+
+export type ColdProgress = {
+  run: RefreshRun
+  boards: ColdBoardProgress[]
+  hasMore: boolean
+}
