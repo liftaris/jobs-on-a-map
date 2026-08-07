@@ -113,6 +113,20 @@ describe('layoutMarkers', () => {
     }
   })
 
+  it('keeps marker geometry clear of a reserved top-right control region', () => {
+    const mobileViewport = { width: 412, height: 750 }
+    const anchor = point('near-controls', 390, 30)
+    const [layout] = layoutMarkers([anchor], mobileViewport, {
+      reservedTopRight: { width: 72, height: 100 },
+    })
+    const target = {
+      x: anchor.x + (layout?.offsetX ?? 0),
+      y: anchor.y + (layout?.offsetY ?? 0),
+    }
+
+    expect(target.x + 44 <= 340 || target.y - 25 >= 100).toBe(true)
+  })
+
   it('keeps randomized mobile camera layouts in-bounds and non-overlapping', () => {
     const mobileViewport = { width: 412, height: 750 }
     let seed = 0x5eed1234

@@ -35,10 +35,6 @@ export type Company = {
   office: CompanyOffice
 }
 
-/** Browser-direct registry shape retained until evidence-complete entries are promoted. */
-export type CompanyRegistryEntry = Company & {
-  board: BoardConfig
-}
 
 export type Salary = {
   min: number

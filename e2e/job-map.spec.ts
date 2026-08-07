@@ -94,11 +94,11 @@ test.describe('job map workflow', () => {
     await page.getByRole('button', { name: 'Zoom in' }).click()
 
     const markers = page.locator('[data-company-marker-id]')
-    await expect.poll(() => markers.count()).toBeLessThan(initialPointCount)
+    await expect.poll(() => markers.count()).toBeGreaterThan(1)
+    expect(await markers.count()).toBeLessThan(initialPointCount)
     const visibleIds = await markers.evaluateAll((elements) =>
       elements.map((element) => (element as HTMLElement).dataset.companyMarkerId),
     )
-    expect(visibleIds.length).toBeGreaterThan(1)
 
     const first = markers.first()
     await first.focus()

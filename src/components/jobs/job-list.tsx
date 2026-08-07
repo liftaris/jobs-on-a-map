@@ -48,9 +48,10 @@ export function JobList({
   const [collapsedCompanyIds, setCollapsedCompanyIds] = useState<Set<string>>(() => new Set())
   const groupRefs = useRef(new Map<string, HTMLElement>())
   const handledFocusRef = useRef<string | undefined>(undefined)
+  const selectedGroupAvailable = groups.some(({ company }) => company.id === selectedCompanyId)
 
   useEffect(() => {
-    if (!selectedCompanyId) return
+    if (!selectedCompanyId || !selectedGroupAvailable) return
     const focusKey = `${selectedCompanyId}:${companyFocusRevision}`
     if (handledFocusRef.current === focusKey) return
     handledFocusRef.current = focusKey
@@ -69,7 +70,7 @@ export function JobList({
       groupRefs.current.get(selectedCompanyId)?.scrollIntoView({ block: 'start', behavior })
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [companyFocusRevision, selectedCompanyId])
+  }, [companyFocusRevision, selectedCompanyId, selectedGroupAvailable])
 
   const toggleCompany = (companyId: string) => {
     setCollapsedCompanyIds((current) => {

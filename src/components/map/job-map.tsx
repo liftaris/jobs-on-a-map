@@ -192,6 +192,7 @@ function useIdentityMarkerLayouts({
           selectedId: selectedCompanyId ? `company:${selectedCompanyId}` : undefined,
           collisionRadius: 92,
           viewportPadding: 50,
+          reservedTopRight: { width: 72, height: 100 },
         },
       )
       const nextVisibleIds = new Set(nodeLayouts.map(({ id }) => id))
@@ -560,7 +561,7 @@ function TestJobMap({
       data-camera-mode={cameraState.mode}
       className="absolute inset-0 overflow-hidden bg-muted"
     >
-      <div className="absolute top-3 right-3 z-20 flex flex-col gap-1">
+      <div className="absolute top-3 right-3 z-[10000] flex flex-col gap-1">
         <Button
           aria-label="Zoom in"
           size="icon-sm"

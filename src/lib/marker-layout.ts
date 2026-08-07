@@ -13,6 +13,7 @@ export type MarkerLayoutOptions = {
   collisionRadius?: number
   selectedId?: string
   viewportPadding?: number
+  reservedTopRight?: { width: number; height: number }
 }
 
 export type MarkerLayout = {
@@ -92,6 +93,7 @@ function resolveGlobalCollisions(
   pointById: Map<string, MarkerPoint>,
   viewport: ViewportSize,
   _padding: number,
+  reservedTopRight?: { width: number; height: number },
 ): MarkerLayout[] {
   const markerWidthWithGap = 88
   const markerHeightWithGap = 50
@@ -108,13 +110,17 @@ function resolveGlobalCollisions(
       preferredY: (anchor?.y ?? 0) + layout.offsetY,
     }
   })
+  const overlapsReservedControl = (x: number, y: number): boolean =>
+    reservedTopRight !== undefined &&
+    x + markerWidthWithGap / 2 > viewport.width - reservedTopRight.width &&
+    y - markerHeightWithGap / 2 < reservedTopRight.height
   const needsPacking = targets.some((target, index) => {
     const outside =
       target.preferredX < minimumX ||
       target.preferredX > maximumX ||
       target.preferredY < minimumY ||
       target.preferredY > maximumY
-    if (outside) return true
+    if (outside || overlapsReservedControl(target.preferredX, target.preferredY)) return true
     return targets.slice(index + 1).some(
       (other) =>
         Math.abs(target.preferredX - other.preferredX) < markerWidthWithGap &&
@@ -131,7 +137,7 @@ function resolveGlobalCollisions(
   for (let y = minimumY; y <= maximumY; y += markerHeightWithGap, row += 1) {
     const rowOffset = row % 2 === 0 ? 0 : markerWidthWithGap / 2
     for (let x = minimumX + rowOffset; x <= maximumX; x += markerWidthWithGap) {
-      grid.push({ x, y })
+      if (!overlapsReservedControl(x, y)) grid.push({ x, y })
     }
   }
   if (grid.length < targets.length) {
@@ -257,5 +263,6 @@ export function layoutMarkers(
     new Map(points.map((point) => [point.id, point])),
     viewport,
     padding,
+    options.reservedTopRight,
   )
 }

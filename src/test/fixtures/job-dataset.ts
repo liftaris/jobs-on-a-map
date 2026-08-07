@@ -1,8 +1,58 @@
-import { companyRegistry } from '@/data/company-registry'
 import type { Company, Dataset, Job } from '@/data/types'
 
 const FIXTURE_CAPTURED_AT = '2026-01-15'
 const FIXTURE_PUBLISHED_AT = '2026-01-15T12:00:00.000Z'
+
+const companies: Company[] = [
+  {
+    id: 'squarespace',
+    name: 'Squarespace',
+    domain: 'squarespace.example',
+    logoPath: '/logos/squarespace.png',
+    office: {
+      label: 'Fixture office A',
+      address: '225 Varick Street, New York, NY 10014',
+      latitude: 40.7401,
+      longitude: -73.9901,
+    },
+  },
+  {
+    id: 'algolia',
+    name: 'Algolia',
+    domain: 'algolia.example',
+    logoPath: '/logos/algolia.png',
+    office: {
+      label: 'Fixture office B',
+      address: '79 Fifth Avenue, New York, NY 10003',
+      latitude: 40.7402,
+      longitude: -73.9902,
+    },
+  },
+  {
+    id: 'klaviyo',
+    name: 'Klaviyo',
+    domain: 'klaviyo.example',
+    logoPath: '/logos/klaviyo.png',
+    office: {
+      label: 'Fixture office C',
+      address: '1251 Avenue of the Americas, New York, NY 10020',
+      latitude: 40.741,
+      longitude: -73.991,
+    },
+  },
+  {
+    id: 'mixpanel',
+    name: 'Mixpanel',
+    domain: 'mixpanel.example',
+    logoPath: '/logos/mixpanel.png',
+    office: {
+      label: 'Fixture outer-borough office',
+      address: '27-01 Queens Plaza North, Long Island City, NY 11101',
+      latitude: 40.7493,
+      longitude: -73.82,
+    },
+  },
+]
 
 function createFixtureJob(companyId: string, fixtureJobId: string, title: string): Job {
   return {
@@ -18,32 +68,8 @@ function createFixtureJob(companyId: string, fixtureJobId: string, title: string
   }
 }
 
-const companies: Company[] = companyRegistry.map(({ id, name, domain, logoPath, office }) => ({
-  id,
-  name,
-  domain,
-  logoPath,
-  office: { ...office },
-}))
-
 const jobs: Job[] = [
   createFixtureJob('squarespace', 'software-engineer', 'Software Engineer'),
-  createFixtureJob('squarespace', 'product-designer', 'Product Designer'),
-  createFixtureJob('cockroach-labs', 'database-engineer', 'Database Engineer'),
-  createFixtureJob('yext', 'customer-success-manager', 'Customer Success Manager'),
-  createFixtureJob('vts', 'account-executive', 'Account Executive'),
-  createFixtureJob('seatgeek', 'product-manager', 'Product Manager'),
-  createFixtureJob('triplelift', 'data-analyst', 'Data Analyst'),
-  createFixtureJob('doubleverify', 'qa-specialist', 'QA Specialist'),
-  createFixtureJob('maven-clinic', 'care-advocate', 'Care Advocate'),
-  createFixtureJob('formation-bio', 'clinical-operations-manager', 'Clinical Operations Manager'),
-  createFixtureJob('fireblocks', 'security-analyst', 'Security Analyst'),
-  createFixtureJob('fanatics', 'merchandising-manager', 'Merchandising Manager'),
-  createFixtureJob('glossier', 'brand-designer', 'Brand Designer'),
-  createFixtureJob('peloton', 'product-designer', 'Product Designer'),
-  createFixtureJob('lyft', 'operations-manager', 'Operations Manager'),
-  createFixtureJob('asana', 'product-manager', 'Product Manager'),
-  createFixtureJob('pinterest', 'data-scientist', 'Data Scientist'),
   createFixtureJob('algolia', 'solutions-architect', 'Solutions Architect'),
   createFixtureJob(
     'klaviyo',
@@ -55,8 +81,7 @@ const jobs: Job[] = [
     'account-executive-mid-enterprise',
     'Account Executive, Mid-Enterprise',
   ),
-  createFixtureJob('mixpanel', 'customer-success-manager', 'Customer Success Manager'),
-  createFixtureJob('komodo-health', 'data-analyst', 'Data Analyst'),
+  createFixtureJob('mixpanel', 'data-analyst', 'Data Analyst'),
 ]
 
 export const testDataset: Dataset = {
