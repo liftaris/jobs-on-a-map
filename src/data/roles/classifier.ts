@@ -3,7 +3,7 @@ import type { RoleOverride } from '../registry/types'
 
 export type { RoleOverride } from '../registry/types'
 
-export const ROLE_RULE_VERSION = '2026-08-06.1'
+export const ROLE_RULE_VERSION = '2026-08-07.1'
 
 export type RoleClassificationInput = {
   providerJobId?: string
@@ -84,6 +84,15 @@ export function classifyRole(
   }
   if (/\b(?:recruiter|recruiting|talent acquisition|talent partner|sourcer)\b/.test(title)) {
     return exclude('exclude.talent')
+  }
+  if (
+    /\b(?:account executive|business development|customer success|finance|financial|accounting|general counsel|legal counsel|attorney|human resources|people partner|partnerships?|strategic sourcing|procurement)\b/.test(
+      title,
+    ) ||
+    /\b(?:sales|marketing) (?:manager|director|lead|specialist|representative)\b/.test(title) ||
+    /\b(?:revenue|sales|business) operations\b/.test(title)
+  ) {
+    return exclude('exclude.non-technical-title')
   }
   if (
     /\b(?:civil|mechanical|facilities|building|construction) engineer\b|\bengineer\b.*\b(?:civil|mechanical|facilities|building|construction)\b/.test(

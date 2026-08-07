@@ -1,5 +1,5 @@
-import path from 'node:path'
 import { spawn } from 'node:child_process'
+import path from 'node:path'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { sha256File } from './contracts'
@@ -17,12 +17,19 @@ function value(name: string): string | undefined {
 }
 
 async function main(): Promise<void> {
-  const inputs = values('--input')
+  const disclosures = values('--disclosure')
+  const worksites = values('--worksite')
   const output = value('--output')
   const runDate = value('--run-date')
-  if (inputs.length === 0 || !output || !runDate || !/^\d{4}-\d{2}-\d{2}$/.test(runDate)) {
+  if (
+    disclosures.length === 0 ||
+    disclosures.length !== worksites.length ||
+    !output ||
+    !runDate ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(runDate)
+  ) {
     throw new Error(
-      'Usage: bun discover-dol.ts --input <LCA.xlsx> [--input <LCA.xlsx>...] --output <json> --run-date YYYY-MM-DD',
+      'Usage: bun discover-dol.ts --disclosure <LCA.xlsx> --worksite <Worksites.xlsx> [repeat pairs] --output <json> --run-date YYYY-MM-DD',
     )
   }
 
@@ -31,7 +38,8 @@ async function main(): Promise<void> {
     'python3',
     [
       extractor,
-      ...inputs.flatMap((input) => ['--input', input]),
+      ...disclosures.flatMap((input) => ['--disclosure', input]),
+      ...worksites.flatMap((input) => ['--worksite', input]),
       '--output',
       output,
       '--run-date',
@@ -50,16 +58,17 @@ async function main(): Promise<void> {
     throw new Error('DOL extractor produced an invalid root value')
   }
   const sourceFiles = await Promise.all(
-    inputs.map(async (input) => ({
-      file: path.basename(input),
-      bytes: (await stat(input)).size,
-      sha256: await sha256File(input),
+    [
+      ...disclosures.map((file) => ({ role: 'disclosure' as const, file })),
+      ...worksites.map((file) => ({ role: 'worksite' as const, file })),
+    ].map(async ({ role, file }) => ({
+      role,
+      file: path.basename(file),
+      bytes: (await stat(file)).size,
+      sha256: await sha256File(file),
     })),
   )
-  await writeFile(
-    output,
-    `${JSON.stringify({ ...extracted, sourceFiles }, null, 2)}\n`,
-  )
+  await writeFile(output, `${JSON.stringify({ ...extracted, sourceFiles }, null, 2)}\n`)
 }
 
 await main()

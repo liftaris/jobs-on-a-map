@@ -63,7 +63,10 @@ describe('approved employer registry validation', () => {
   it.each([
     ['logo source URL', (value: ReturnType<typeof approvedEmployer>) => (value.logo.sourceUrl = 'http://synthetic.test/brand')],
     ['office evidence URL', (value: ReturnType<typeof approvedEmployer>) => (value.office.evidence[0]!.url = 'https://user:secret@synthetic.test/contact')],
+    ['third-party office evidence', (value: ReturnType<typeof approvedEmployer>) => (value.office.evidence[0]!.url = 'https://directory.example/synthetic')],
     ['board source URL', (value: ReturnType<typeof approvedEmployer>) => (value.board.sourceUrl = 'https://synthetic.test/careers/../jobs')],
+    ['third-party board source', (value: ReturnType<typeof approvedEmployer>) => (value.board.sourceUrl = 'https://directory.example/jobs')],
+    ['non-NYC latitude', (value: ReturnType<typeof approvedEmployer>) => (value.office.latitude = 0)],
     ['logo verification date', (value: ReturnType<typeof approvedEmployer>) => (value.logo.verifiedAt = '2026-02-30')],
     ['office verification date', (value: ReturnType<typeof approvedEmployer>) => (value.office.evidence[0]!.verifiedAt = '2026-08-06T12:00:00Z')],
     ['board verification date', (value: ReturnType<typeof approvedEmployer>) => (value.board.verifiedAt = 'August 6, 2026')],
@@ -96,7 +99,10 @@ describe('approved employer registry validation', () => {
   it('rejects duplicate company IDs and stable registry sequences', () => {
     const first = approvedEmployer(1)
     const duplicateId = { ...approvedEmployer(2), sequence: 2 }
-    const duplicateSequence = { ...approvedEmployer(1), id: 'other-labs', domain: 'other.test' }
+    const duplicateSequence = approvedEmployer(1)
+    duplicateSequence.id = 'other-labs'
+    duplicateSequence.domain = 'other.test'
+    duplicateSequence.office.evidence[0]!.url = 'https://other.test/contact'
 
     expect(() => assertApprovedEmployerRegistry([first, duplicateId])).toThrow(/duplicate company id/i)
     expect(() => assertApprovedEmployerRegistry([first, duplicateSequence])).toThrow(

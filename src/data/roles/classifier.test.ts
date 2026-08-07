@@ -34,6 +34,22 @@ const exclusionCases: Array<[RoleClassificationInput, string]> = [
   [{ title: 'Fashion Designer' }, 'exclude.non-product-design'],
   [{ title: 'Customer Support Representative' }, 'exclude.nontechnical-support'],
   [{ title: 'Senior Technical Recruiter' }, 'exclude.talent'],
+  [
+    { title: 'Account Executive', department: 'Platform Engineering' },
+    'exclude.non-technical-title',
+  ],
+  [
+    { title: 'Partnerships Manager', team: 'Data Science' },
+    'exclude.non-technical-title',
+  ],
+  [
+    { title: 'Security Sales Manager', department: 'Cybersecurity' },
+    'exclude.non-technical-title',
+  ],
+  [
+    { title: 'Manager, Strategic Sourcing, AI Infrastructure & Services' },
+    'exclude.non-technical-title',
+  ],
   [{ title: 'Civil Engineer' }, 'exclude.non-software-engineering'],
   [{ title: 'Mechanical Engineer, Building Systems' }, 'exclude.non-software-engineering'],
   [{ title: 'Engineer' }, 'exclude.ambiguous'],

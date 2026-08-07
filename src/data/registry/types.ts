@@ -1,6 +1,5 @@
 import type {
   BoardConfig,
-  CompanyRegistryEntry,
   NycBorough,
   RoleFamily,
 } from '../types'
@@ -65,12 +64,10 @@ export type ApprovedEmployer = {
   id: string
   name: string
   domain: string
+  evidenceDomains?: string[]
   logo: LogoEvidence
   office: ApprovedOffice
   board: ApprovedBoardConfig
   locationOverrides?: LocationOverride[]
   roleOverrides?: RoleOverride[]
 }
-
-/** Original browser-direct registry retained until evidence-complete promotion. */
-export type LegacyUnapprovedEmployer = CompanyRegistryEntry

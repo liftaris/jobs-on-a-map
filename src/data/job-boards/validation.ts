@@ -133,6 +133,22 @@ export function expectHttpsUrl(value: unknown, context: string): string {
   return value
 }
 
+export function expectCanonicalJobUrl(
+  value: unknown,
+  context: string,
+  companyDomain: string,
+  providerHosts: readonly string[],
+): string {
+  const normalized = expectHttpsUrl(value, context)
+  const hostname = new URL(normalized).hostname.toLowerCase()
+  const employerDomain = expectString(companyDomain, 'Company domain').toLowerCase()
+  const employerOwned = hostname === employerDomain || hostname.endsWith(`.${employerDomain}`)
+  if (!employerOwned && !providerHosts.includes(hostname)) {
+    throw new Error(`${context} must use the approved employer or provider host`)
+  }
+  return normalized
+}
+
 function isJobSource(value: unknown): value is JobSource {
   return value === 'greenhouse' || value === 'ashby' || value === 'lever' || value === 'company'
 }

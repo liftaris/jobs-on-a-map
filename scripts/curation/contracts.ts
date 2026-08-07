@@ -2,22 +2,31 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 
 export type CandidateStatus = 'nominated' | 'approved' | 'pending' | 'rejected'
+export type CandidateReason =
+  | 'board-unverified'
+  | 'no-current-eligible-role'
+  | 'exact-address-missing'
+  | 'office-source-missing'
+  | 'logo-source-missing'
+  | 'coordinates-unreviewed'
+
 export type CandidateRecord = {
   id: string
   name: string
+  aliases: string[]
   status: CandidateStatus
-  provider: 'greenhouse' | 'ashby' | 'lever'
-  boardId: string
+  provider: 'greenhouse' | 'ashby' | 'lever' | null
+  boardId: string | null
   representativeJob: {
     providerJobId: string
     title: string
     location: string
     url: string
   } | null
-  officeAddress: string
-  addressEvidenceNeedle: string
+  officeAddress: string | null
+  addressEvidenceNeedle: string | null
   evidenceUrls: string[]
-  reasons: string[]
+  reasons: CandidateReason[]
 }
 
 export type CandidateFile = {
@@ -34,6 +43,15 @@ export type CurationManifest = {
   limitations: string[]
 }
 
+const CANDIDATE_REASONS = new Set<CandidateReason>([
+  'board-unverified',
+  'no-current-eligible-role',
+  'exact-address-missing',
+  'office-source-missing',
+  'logo-source-missing',
+  'coordinates-unreviewed',
+])
+
 function record(value: unknown, label: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new Error(`${label} must be an object`)
@@ -46,6 +64,10 @@ function string(value: unknown, label: string): string {
     throw new Error(`${label} must be a non-empty trimmed string`)
   }
   return value
+}
+
+function nullableString(value: unknown, label: string): string | null {
+  return value === null ? null : string(value, label)
 }
 
 function date(value: unknown, label: string): string {
@@ -74,8 +96,8 @@ function parseCandidate(value: unknown, index: number): CandidateRecord {
   if (!['nominated', 'approved', 'pending', 'rejected'].includes(status)) {
     throw new Error(`candidates[${index}].status is unsupported`)
   }
-  const provider = string(item.provider, `candidates[${index}].provider`)
-  if (!['greenhouse', 'ashby', 'lever'].includes(provider)) {
+  const provider = nullableString(item.provider, `candidates[${index}].provider`)
+  if (provider !== null && !['greenhouse', 'ashby', 'lever'].includes(provider)) {
     throw new Error(`candidates[${index}].provider is unsupported`)
   }
   let representativeJob: CandidateRecord['representativeJob'] = null
@@ -88,22 +110,30 @@ function parseCandidate(value: unknown, index: number): CandidateRecord {
       url: httpsUrl(job.url, `candidates[${index}].representativeJob.url`),
     }
   }
+  const reasons = stringArray(item.reasons, `candidates[${index}].reasons`)
+  for (const reason of reasons) {
+    if (!CANDIDATE_REASONS.has(reason as CandidateReason)) {
+      throw new Error(`candidates[${index}].reasons contains unsupported reason: ${reason}`)
+    }
+  }
   return {
     id: string(item.id, `candidates[${index}].id`),
     name: string(item.name, `candidates[${index}].name`),
+    aliases:
+      item.aliases === undefined ? [] : stringArray(item.aliases, `candidates[${index}].aliases`),
     status: status as CandidateStatus,
     provider: provider as CandidateRecord['provider'],
-    boardId: string(item.boardId, `candidates[${index}].boardId`),
+    boardId: nullableString(item.boardId, `candidates[${index}].boardId`),
     representativeJob,
-    officeAddress: string(item.officeAddress, `candidates[${index}].officeAddress`),
-    addressEvidenceNeedle: string(
+    officeAddress: nullableString(item.officeAddress, `candidates[${index}].officeAddress`),
+    addressEvidenceNeedle: nullableString(
       item.addressEvidenceNeedle,
       `candidates[${index}].addressEvidenceNeedle`,
     ),
     evidenceUrls: stringArray(item.evidenceUrls, `candidates[${index}].evidenceUrls`).map(
       (url, urlIndex) => httpsUrl(url, `candidates[${index}].evidenceUrls[${urlIndex}]`),
     ),
-    reasons: stringArray(item.reasons, `candidates[${index}].reasons`),
+    reasons: reasons as CandidateReason[],
   }
 }
 
@@ -117,8 +147,20 @@ export async function loadCandidateFile(path: string): Promise<CandidateFile> {
   for (const candidate of candidates) {
     if (ids.has(candidate.id)) throw new Error(`Duplicate candidate id: ${candidate.id}`)
     ids.add(candidate.id)
-    if (candidate.status === 'approved' && candidate.representativeJob === null) {
-      throw new Error(`Approved candidate ${candidate.id} has no representative job`)
+    if (
+      candidate.status === 'approved' &&
+      (candidate.representativeJob === null ||
+        candidate.provider === null ||
+        candidate.boardId === null ||
+        candidate.officeAddress === null ||
+        candidate.addressEvidenceNeedle === null ||
+        candidate.evidenceUrls.length === 0 ||
+        candidate.reasons.length > 0)
+    ) {
+      throw new Error(`Approved candidate ${candidate.id} is missing approval evidence`)
+    }
+    if (candidate.status !== 'approved' && candidate.reasons.length === 0) {
+      throw new Error(`Unapproved candidate ${candidate.id} must record gate reasons`)
     }
   }
   return { schemaVersion: 1, reviewedOn: date(root.reviewedOn, 'reviewedOn'), candidates }

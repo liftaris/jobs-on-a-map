@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Extract a bounded technical-NYC employer nomination set from DOL LCA XLSX files.
+"""Join DOL LCA disclosure/worksite XLSX files into NYC employer nominations.
 
-Uses only the Python standard library and never emits raw worker/job payloads.
+Uses only the Python standard library and never emits worker, wage, address,
+or raw application payloads.
 """
 
 import argparse
@@ -19,9 +20,14 @@ ELIGIBLE_STATUSES = {"CERTIFIED", "CERTIFIED - WITHDRAWN"}
 TECHNICAL_SOC_PREFIXES = ("15-", "17-")
 
 
+class EligibleCase(TypedDict):
+    employerName: str
+    matchedNycWorksite: bool
+
+
 class CandidateState(TypedDict):
     name: str
-    caseCount: int
+    caseNumbers: set[str]
     sources: set[str]
     counties: set[str]
 
@@ -41,7 +47,7 @@ def shared_strings(archive: zipfile.ZipFile) -> list[str]:
         return []
     values: list[str] = []
     with archive.open("xl/sharedStrings.xml") as source:
-        for event, element in ET.iterparse(source, events=("end",)):
+        for _, element in ET.iterparse(source, events=("end",)):
             if element.tag == f"{NS}si":
                 values.append("".join(node.text or "" for node in element.iter(f"{NS}t")))
                 element.clear()
@@ -53,7 +59,9 @@ def worksheet_path(archive: zipfile.ZipFile) -> str:
     sheet = workbook.find(f"{NS}sheets/{NS}sheet")
     if sheet is None:
         raise RuntimeError("Workbook has no worksheet")
-    relationship_id = sheet.attrib["{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"]
+    relationship_id = sheet.attrib[
+        "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+    ]
     relationships = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
     for relationship in relationships.findall(f"{REL_NS}Relationship"):
         if relationship.attrib.get("Id") == relationship_id:
@@ -96,83 +104,121 @@ def normalized(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
+def table(path: Path, required: set[str]):
+    iterator = rows(path)
+    header = [normalized(value).upper() for value in next(iterator)]
+    index = {name: position for position, name in enumerate(header)}
+    missing = required - index.keys()
+    if missing:
+        raise RuntimeError(f"{path} is missing columns: {sorted(missing)}")
+
+    def value(row: list[str], name: str) -> str:
+        position = index.get(name)
+        return normalized(row[position]) if position is not None and position < len(row) else ""
+
+    return iterator, value
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--input", action="append", required=True)
+    parser.add_argument("--disclosure", action="append", required=True)
+    parser.add_argument("--worksite", action="append", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--run-date", required=True)
     args = parser.parse_args()
 
+    if len(args.disclosure) != len(args.worksite):
+        raise RuntimeError("Provide one matching worksite file for every disclosure file")
+
+    cases: dict[str, EligibleCase] = {}
     candidates: dict[str, CandidateState] = {}
-    seen_cases: set[str] = set()
-    accepted_cases = 0
 
-    for input_name in args.input:
-        path = Path(input_name)
-        iterator = rows(path)
-        header = [normalized(value).upper() for value in next(iterator)]
-        index = {name: position for position, name in enumerate(header)}
-        required = {
-            "CASE_NUMBER",
-            "CASE_STATUS",
-            "SOC_CODE",
-            "EMPLOYER_NAME",
-            "WORKSITE_STATE",
-            "WORKSITE_COUNTY",
-        }
-        missing = required - index.keys()
-        if missing:
-            raise RuntimeError(f"{path} is missing columns: {sorted(missing)}")
+    def add_candidate(name: str, case_number: str, source: str, county: str) -> None:
+        if not name:
+            return
+        key = name.casefold()
+        current = candidates.setdefault(
+            key,
+            {
+                "name": name,
+                "caseNumbers": set(),
+                "sources": set(),
+                "counties": set(),
+            },
+        )
+        current["caseNumbers"].add(case_number)
+        current["sources"].add(source)
+        current["counties"].add(county.title())
 
-        def value(row: list[str], name: str) -> str:
-            position = index.get(name)
-            return normalized(row[position]) if position is not None and position < len(row) else ""
+    def apply_worksite(
+        case_number: str,
+        state: str,
+        county: str,
+        secondary_flag: str,
+        secondary_name: str,
+    ) -> None:
+        case = cases.get(case_number)
+        if case is None or state.upper() != "NY" or county.upper() not in NYC_COUNTIES:
+            return
+        case["matchedNycWorksite"] = True
+        add_candidate(case["employerName"], case_number, "employer", county)
+        if secondary_flag.upper() in {"Y", "YES", "TRUE", "1"} and secondary_name:
+            add_candidate(secondary_name, case_number, "secondary-entity", county)
 
+    disclosure_required = {"CASE_NUMBER", "CASE_STATUS", "SOC_CODE", "EMPLOYER_NAME"}
+    for input_name in args.disclosure:
+        iterator, value = table(Path(input_name), disclosure_required)
         for row in iterator:
             case_number = value(row, "CASE_NUMBER")
-            if not case_number or case_number in seen_cases:
+            if not case_number or case_number in cases:
                 continue
-            seen_cases.add(case_number)
             if value(row, "CASE_STATUS").upper() not in ELIGIBLE_STATUSES:
                 continue
             if not value(row, "SOC_CODE").startswith(TECHNICAL_SOC_PREFIXES):
                 continue
-            if value(row, "WORKSITE_STATE").upper() != "NY":
+            employer_name = value(row, "EMPLOYER_NAME")
+            if not employer_name:
                 continue
-            if value(row, "WORKSITE_COUNTY").upper() not in NYC_COUNTIES:
-                continue
+            cases[case_number] = {
+                "employerName": employer_name,
+                "matchedNycWorksite": False,
+            }
+            apply_worksite(
+                case_number,
+                value(row, "WORKSITE_STATE"),
+                value(row, "WORKSITE_COUNTY"),
+                value(row, "SECONDARY_ENTITY"),
+                value(row, "SECONDARY_ENTITY_BUSINESS_NAME"),
+            )
 
-            accepted_cases += 1
-            names = [(value(row, "EMPLOYER_NAME"), "employer")]
-            secondary = value(row, "SECONDARY_ENTITY_BUSINESS_NAME")
-            if value(row, "SECONDARY_ENTITY").upper() in {"Y", "YES", "TRUE", "1"} and secondary:
-                names.append((secondary, "secondary-entity"))
-            for name, source in names:
-                if not name:
-                    continue
-                key = name.casefold()
-                current = candidates.setdefault(
-                    key,
-                    {"name": name, "caseCount": 0, "sources": set(), "counties": set()},
-                )
-                current["caseCount"] += 1
-                current["sources"].add(source)
-                current["counties"].add(value(row, "WORKSITE_COUNTY").title())
+    worksite_required = {"CASE_NUMBER", "WORKSITE_STATE", "WORKSITE_COUNTY"}
+    for input_name in args.worksite:
+        iterator, value = table(Path(input_name), worksite_required)
+        for row in iterator:
+            apply_worksite(
+                value(row, "CASE_NUMBER"),
+                value(row, "WORKSITE_STATE"),
+                value(row, "WORKSITE_COUNTY"),
+                value(row, "SECONDARY_ENTITY"),
+                value(row, "SECONDARY_ENTITY_BUSINESS_NAME"),
+            )
 
+    accepted_cases = sum(1 for case in cases.values() if case["matchedNycWorksite"])
     output = {
         "schemaVersion": 1,
         "runDate": args.run_date,
+        "joinKey": "CASE_NUMBER",
         "technicalSocPrefixes": list(TECHNICAL_SOC_PREFIXES),
         "acceptedCaseCount": accepted_cases,
         "candidateCount": len(candidates),
         "candidates": [
             {
                 "name": candidate["name"],
-                "caseCount": candidate["caseCount"],
+                "caseCount": len(candidate["caseNumbers"]),
                 "sources": sorted(candidate["sources"]),
                 "counties": sorted(candidate["counties"]),
             }
-            for candidate in sorted(candidates.values(), key=lambda item: str(item["name"]).casefold())
+            for candidate in sorted(candidates.values(), key=lambda item: item["name"].casefold())
         ],
     }
     Path(args.output).write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")

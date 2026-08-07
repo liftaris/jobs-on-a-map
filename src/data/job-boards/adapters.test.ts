@@ -253,4 +253,24 @@ describe('job-board adapter contract', () => {
       },
     ])
   })
+
+  it('rejects a canonical link outside the provider or employer domain', () => {
+    expect(() =>
+      parseGreenhouseBoard(
+        {
+          jobs: [
+            {
+              id: 301,
+              title: 'Software Engineer',
+              absolute_url: 'https://unrelated.example/phishing',
+              location: { name: 'New York, NY' },
+            },
+          ],
+        },
+        greenhouseConfig,
+        company,
+        fetchedAt,
+      ),
+    ).toThrow(/approved employer or provider host/)
+  })
 })

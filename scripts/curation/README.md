@@ -73,7 +73,7 @@ bun scripts/curation/discover-common-crawl.ts \
   --output .curation/common-crawl-tenants.json
 ```
 
-The output contains only provider, tenant identifier, a bounded sample of public source URLs, and a canonical digest. It is a candidate list, not a verified registry.
+The output contains only Greenhouse/Ashby provider and tenant identifiers plus canonical digests. Query strings, fragments, credentials, and source URLs are not persisted. Lever candidates enter review only through an exact employer-owned careers link. The pinned run yielded 386 distinct tenant candidates; it is not a verified registry.
 
 ### DOL LCA discovery
 
@@ -81,15 +81,19 @@ Download the exact files recorded in `data/curation/manifest.json`, verify their
 
 ```bash
 bun scripts/curation/discover-dol.ts \
-  --input .curation/raw/LCA_Disclosure_Data_FY2025_Q1.xlsx \
-  --input .curation/raw/LCA_Disclosure_Data_FY2025_Q2.xlsx \
-  --input .curation/raw/LCA_Disclosure_Data_FY2025_Q3.xlsx \
-  --input .curation/raw/LCA_Disclosure_Data_FY2025_Q4.xlsx \
+  --disclosure .curation/raw/LCA_Disclosure_Data_FY2025_Q1.xlsx \
+  --worksite .curation/raw/LCA_Worksites_FY2025_Q1.xlsx \
+  --disclosure .curation/raw/LCA_Disclosure_Data_FY2025_Q2.xlsx \
+  --worksite .curation/raw/LCA_Worksites_FY2025_Q2.xlsx \
+  --disclosure .curation/raw/LCA_Disclosure_Data_FY2025_Q3.xlsx \
+  --worksite .curation/raw/LCA_Worksites_FY2025_Q3.xlsx \
+  --disclosure .curation/raw/LCA_Disclosure_Data_FY2025_Q4.xlsx \
+  --worksite .curation/raw/LCA_Worksites_FY2025_Q4.xlsx \
   --run-date 2026-08-07 \
   --output .curation/dol-nyc-technical-employers.json
 ```
 
-The standard-library XLSX reader selects certified cases with NYC worksites and SOC prefixes `15-` or `17-`, deduplicates by case number, and emits employer/secondary-entity names only. It does not emit worker data, wages, application details, or raw rows.
+The standard-library XLSX reader joins each complete disclosure/worksite pair by `CASE_NUMBER`, selects certified cases with NYC worksites and SOC prefixes `15-` or `17-`, deduplicates cases, and emits employer/secondary-entity names only. The pinned annual union yielded 4,296 employer candidates across 14,978 eligible cases. It does not emit worker data, addresses, wages, application details, or raw rows.
 
 ## Checked-in artifacts
 

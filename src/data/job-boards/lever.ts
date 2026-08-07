@@ -5,8 +5,8 @@ import type { BoardAdapter, BoardSnapshot, LeverBoardConfig } from './types'
 import {
   dateOnlyFromIso,
   expectArray,
+  expectCanonicalJobUrl,
   expectFullIsoTimestamp,
-  expectHttpsUrl,
   expectOptionalString,
   expectRecord,
   expectString,
@@ -51,7 +51,12 @@ export function parseLeverBoard(
     const record = expectRecord(rawRecord, context)
     const providerJobId = expectStringId(record.id, `${context} id`)
     const title = expectString(record.text, `${context} text`)
-    const sourceUrl = expectHttpsUrl(record.hostedUrl, `${context} hostedUrl`)
+    const sourceUrl = expectCanonicalJobUrl(
+      record.hostedUrl,
+      `${context} hostedUrl`,
+      company.domain,
+      ['jobs.lever.co'],
+    )
     const categories = expectRecord(record.categories, `${context} categories`)
     const primaryLocation = expectOptionalString(
       categories.location,

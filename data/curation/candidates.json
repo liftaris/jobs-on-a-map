@@ -9,14 +9,16 @@
       "provider": "greenhouse",
       "boardId": "point72",
       "representativeJob": {
-        "providerJobId": "8448402002",
-        "title": "AI Validation Engineer, Macro Technology",
-        "location": "New York, NY; Stamford, CT",
-        "url": "https://boards.greenhouse.io/point72/jobs/8448402002?gh_jid=8448402002"
+        "providerJobId": "8448917002",
+        "title": "Data Engineer, Knowledge Graph",
+        "location": "New York, NY",
+        "url": "https://boards.greenhouse.io/point72/jobs/8448917002?gh_jid=8448917002"
       },
       "officeAddress": "55 Hudson Yards, 10th Floor, New York, NY 10001",
       "addressEvidenceNeedle": "55 Hudson Yards",
-      "evidenceUrls": ["https://point72.com/locations/"],
+      "evidenceUrls": [
+        "https://point72.com/locations/"
+      ],
       "reasons": []
     },
     {
@@ -37,7 +39,11 @@
         "https://www.mammothbrands.com/termsofuse",
         "https://www.mammothbrands.com/news/press-release-harry-s-inc-rebrands-as-mammoth-brands-to-reflect-growing-portfolio-of-brands"
       ],
-      "reasons": []
+      "reasons": [],
+      "aliases": [
+        "Harry's",
+        "Harry's Inc."
+      ]
     },
     {
       "id": "datadog",
@@ -46,14 +52,16 @@
       "provider": "greenhouse",
       "boardId": "datadog",
       "representativeJob": {
-        "providerJobId": "6572669",
-        "title": "AI Research Scientist - Datadog AI Research (DAIR)",
+        "providerJobId": "8098939",
+        "title": "Engineering Manager I, Commercial Audit",
         "location": "New York, New York, USA",
-        "url": "https://careers.datadoghq.com/detail/6572669/?gh_jid=6572669"
+        "url": "https://careers.datadoghq.com/detail/8098939/?gh_jid=8098939"
       },
       "officeAddress": "620 8th Avenue, 45th Floor, New York, NY 10018",
       "addressEvidenceNeedle": "620 8th Ave 45th Floor",
-      "evidenceUrls": ["https://www.datadoghq.com/about/contact/"],
+      "evidenceUrls": [
+        "https://www.datadoghq.com/about/contact/"
+      ],
       "reasons": []
     },
     {
@@ -70,7 +78,9 @@
       },
       "officeAddress": "1633 Broadway, 38th Floor, New York, NY 10019",
       "addressEvidenceNeedle": "1633 Broadway, 38th Floor",
-      "evidenceUrls": ["https://www.mongodb.com/company/office-locations"],
+      "evidenceUrls": [
+        "https://www.mongodb.com/company/office-locations"
+      ],
       "reasons": []
     },
     {
@@ -87,7 +97,9 @@
       },
       "officeAddress": "28 West 23rd Street, Floor 2, New York, NY 10010",
       "addressEvidenceNeedle": "28 West 23rd Street, Floor 2",
-      "evidenceUrls": ["https://ramp.com/careers"],
+      "evidenceUrls": [
+        "https://ramp.com/careers"
+      ],
       "reasons": []
     },
     {
@@ -97,14 +109,16 @@
       "provider": "lever",
       "boardId": "spotify",
       "representativeJob": {
-        "providerJobId": "a0fa7da3-4c3c-4fa2-97bd-7d6eb01eb9e5",
-        "title": "Android Engineer - Advertising",
+        "providerJobId": "5e91f92c-7487-40c5-92d8-b335b3b52ae9",
+        "title": "Data Scientist",
         "location": "New York, NY",
-        "url": "https://jobs.lever.co/spotify/a0fa7da3-4c3c-4fa2-97bd-7d6eb01eb9e5"
+        "url": "https://jobs.lever.co/spotify/5e91f92c-7487-40c5-92d8-b335b3b52ae9"
       },
       "officeAddress": "4 World Trade Center, New York, NY 10007",
       "addressEvidenceNeedle": "4 World Trade Centre",
-      "evidenceUrls": ["https://www.lifeatspotify.com/find-your-team/locations/new-york"],
+      "evidenceUrls": [
+        "https://www.lifeatspotify.com/find-your-team/locations/new-york"
+      ],
       "reasons": []
     },
     {
@@ -120,7 +134,10 @@
         "https://help.nytimes.com/policies/115014893428-Terms-of-Service",
         "https://help.nytimes.com/policies/10940941449492-The-New-York-Times-Company-Privacy-Policy"
       ],
-      "reasons": ["unsupported-current-board"]
+      "reasons": [
+        "board-unverified",
+        "no-current-eligible-role"
+      ]
     },
     {
       "id": "braze",
@@ -135,7 +152,10 @@
         "https://www.braze.com/company/contact",
         "https://www.braze.com/company/legal/privacy"
       ],
-      "reasons": ["unsupported-current-board"]
+      "reasons": [
+        "board-unverified",
+        "no-current-eligible-role"
+      ]
     },
     {
       "id": "soundcloud",
@@ -146,8 +166,108 @@
       "representativeJob": null,
       "officeAddress": "2 Gansevoort Street, 6th Floor, New York, NY 10014",
       "addressEvidenceNeedle": "2 Gansevoort St, 6th Floor",
-      "evidenceUrls": ["https://soundcloud.com/terms-of-use"],
-      "reasons": ["unsupported-current-board"]
+      "evidenceUrls": [
+        "https://soundcloud.com/terms-of-use"
+      ],
+      "reasons": [
+        "board-unverified",
+        "no-current-eligible-role"
+      ]
+    },
+    {
+      "id": "figma",
+      "name": "Figma",
+      "status": "pending",
+      "provider": null,
+      "boardId": null,
+      "representativeJob": null,
+      "officeAddress": null,
+      "addressEvidenceNeedle": null,
+      "evidenceUrls": [],
+      "reasons": [
+        "board-unverified",
+        "no-current-eligible-role",
+        "exact-address-missing",
+        "office-source-missing",
+        "logo-source-missing",
+        "coordinates-unreviewed"
+      ]
+    },
+    {
+      "id": "brex",
+      "name": "Brex",
+      "status": "pending",
+      "provider": null,
+      "boardId": null,
+      "representativeJob": null,
+      "officeAddress": null,
+      "addressEvidenceNeedle": null,
+      "evidenceUrls": [],
+      "reasons": [
+        "board-unverified",
+        "no-current-eligible-role",
+        "exact-address-missing",
+        "office-source-missing",
+        "logo-source-missing",
+        "coordinates-unreviewed"
+      ]
+    },
+    {
+      "id": "rent-the-runway",
+      "name": "Rent the Runway",
+      "status": "pending",
+      "provider": null,
+      "boardId": null,
+      "representativeJob": null,
+      "officeAddress": null,
+      "addressEvidenceNeedle": null,
+      "evidenceUrls": [],
+      "reasons": [
+        "board-unverified",
+        "no-current-eligible-role",
+        "exact-address-missing",
+        "office-source-missing",
+        "logo-source-missing",
+        "coordinates-unreviewed"
+      ]
+    },
+    {
+      "id": "vox-media",
+      "name": "Vox Media",
+      "status": "pending",
+      "provider": null,
+      "boardId": null,
+      "representativeJob": null,
+      "officeAddress": null,
+      "addressEvidenceNeedle": null,
+      "evidenceUrls": [],
+      "reasons": [
+        "board-unverified",
+        "no-current-eligible-role",
+        "exact-address-missing",
+        "office-source-missing",
+        "logo-source-missing",
+        "coordinates-unreviewed"
+      ]
+    },
+    {
+      "id": "vsa-partners",
+      "name": "VSA Partners",
+      "status": "pending",
+      "provider": null,
+      "boardId": null,
+      "representativeJob": null,
+      "officeAddress": null,
+      "addressEvidenceNeedle": null,
+      "evidenceUrls": [],
+      "reasons": [
+        "board-unverified",
+        "no-current-eligible-role",
+        "exact-address-missing",
+        "office-source-missing",
+        "logo-source-missing",
+        "coordinates-unreviewed"
+      ]
     }
   ]
 }

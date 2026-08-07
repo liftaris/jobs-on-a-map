@@ -97,8 +97,14 @@ async function verifyEmployerLive(employer: ApprovedEmployer, representativeJobI
   if (!classified.some(({ decision }) => decision.eligible)) {
     throw new Error(`No current eligible NYC technical role for ${employer.id}`)
   }
-  if (!snapshot.jobs.some((job) => job.id === `${snapshot.cacheKey}:${representativeJobId}`)) {
+  const representative = classified.find(
+    ({ job }) => job.id === `${snapshot.cacheKey}:${representativeJobId}`,
+  )
+  if (!representative) {
     throw new Error(`Representative job is no longer current for ${employer.id}`)
+  }
+  if (!representative.decision.eligible) {
+    throw new Error(`Representative job is not role-eligible for ${employer.id}`)
   }
 }
 
@@ -118,7 +124,13 @@ async function main(): Promise<void> {
 
   for (const employer of approvedEmployerRegistry) {
     const candidate = approvedCandidates.find(({ id }) => id === employer.id)
-    if (!candidate?.representativeJob) throw new Error(`Candidate evidence missing for ${employer.id}`)
+    if (
+      !candidate?.representativeJob ||
+      candidate.officeAddress === null ||
+      candidate.addressEvidenceNeedle === null
+    ) {
+      throw new Error(`Candidate evidence missing for ${employer.id}`)
+    }
     const logo = path.join(ROOT, 'public', employer.logo.path.replace(/^\//, ''))
     if ((await stat(logo)).size < 1) throw new Error(`Logo is empty for ${employer.id}`)
     if (candidate.officeAddress !== employer.office.address) {

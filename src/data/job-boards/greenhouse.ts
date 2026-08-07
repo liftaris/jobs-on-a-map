@@ -5,8 +5,8 @@ import type { BoardAdapter, BoardSnapshot, GreenhouseBoardConfig } from './types
 import {
   dateOnlyFromIso,
   expectArray,
+  expectCanonicalJobUrl,
   expectFullIsoTimestamp,
-  expectHttpsUrl,
   expectNumericId,
   expectOptionalTimestamp,
   expectRecord,
@@ -16,7 +16,11 @@ import {
 
 const PROVIDER = 'greenhouse'
 
-function normalizeSourceUrl(value: unknown, context: string): string {
+function normalizeSourceUrl(
+  value: unknown,
+  context: string,
+  companyDomain: string,
+): string {
   const sourceUrl = expectString(value, context)
   let protocol: string
 
@@ -26,11 +30,23 @@ function normalizeSourceUrl(value: unknown, context: string): string {
     throw new Error(`${context} must be a valid URL`)
   }
 
-  if (protocol === 'https:') return expectHttpsUrl(sourceUrl, context)
+  if (protocol === 'https:') {
+    return expectCanonicalJobUrl(
+      sourceUrl,
+      context,
+      companyDomain,
+      ['boards.greenhouse.io', 'job-boards.greenhouse.io'],
+    )
+  }
   if (protocol !== 'http:') throw new Error(`${context} must be an HTTP or HTTPS URL`)
 
   // Some Greenhouse custom boards return HTTP canonicals that redirect protocol-only to HTTPS.
-  return expectHttpsUrl(sourceUrl.replace(/^http:/i, 'https:'), context)
+  return expectCanonicalJobUrl(
+    sourceUrl.replace(/^http:/i, 'https:'),
+    context,
+    companyDomain,
+    ['boards.greenhouse.io', 'job-boards.greenhouse.io'],
+  )
 }
 
 export function parseGreenhouseBoard(
@@ -53,7 +69,11 @@ export function parseGreenhouseBoard(
     const record = expectRecord(rawRecord, context)
     const providerJobId = expectNumericId(record.id, `${context} id`)
     const title = expectString(record.title, `${context} title`)
-    const sourceUrl = normalizeSourceUrl(record.absolute_url, `${context} absolute_url`)
+    const sourceUrl = normalizeSourceUrl(
+      record.absolute_url,
+      `${context} absolute_url`,
+      company.domain,
+    )
     const location = expectRecord(record.location, `${context} location`)
     const locationLabel = expectString(location.name, `${context} location.name`)
     const publishedAt = expectOptionalTimestamp(

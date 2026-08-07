@@ -12,11 +12,6 @@ const PROVIDERS = [
     pattern: 'jobs.ashbyhq.com/*',
     hosts: new Set(['jobs.ashbyhq.com']),
   },
-  {
-    provider: 'lever',
-    pattern: 'jobs.lever.co/*',
-    hosts: new Set(['jobs.lever.co']),
-  },
 ] as const
 
 type Args = {
@@ -75,6 +70,7 @@ function tenantFromUrl(value: string, hosts: ReadonlySet<string>): string | unde
   } catch {
     return undefined
   }
+  if (url.username || url.password) return undefined
   if (!hosts.has(url.hostname.toLowerCase())) return undefined
   const tenant = url.pathname.split('/').filter(Boolean)[0]
   return tenant && /^[a-z0-9_-]+$/i.test(tenant) ? tenant : undefined
@@ -82,7 +78,7 @@ function tenantFromUrl(value: string, hosts: ReadonlySet<string>): string | unde
 
 async function main(): Promise<void> {
   const options = args()
-  const tenants = new Map<string, { provider: string; tenant: string; sourceUrls: Set<string> }>()
+  const tenants = new Map<string, { provider: string; tenant: string }>()
   let acceptedRows = 0
 
   outer: for (const definition of PROVIDERS) {
@@ -105,13 +101,7 @@ async function main(): Promise<void> {
         const tenant = tenantFromUrl(row.url, definition.hosts)
         if (!tenant) continue
         const key = `${definition.provider}:${tenant.toLowerCase()}`
-        const current = tenants.get(key) ?? {
-          provider: definition.provider,
-          tenant,
-          sourceUrls: new Set<string>(),
-        }
-        if (current.sourceUrls.size < 3) current.sourceUrls.add(row.url)
-        tenants.set(key, current)
+        tenants.set(key, tenants.get(key) ?? { provider: definition.provider, tenant })
         acceptedRows += 1
         if (acceptedRows >= options.maxRows) break outer
       }
@@ -122,7 +112,6 @@ async function main(): Promise<void> {
     .map((candidate) => ({
       provider: candidate.provider,
       tenant: candidate.tenant,
-      sourceUrls: [...candidate.sourceUrls].toSorted(),
     }))
     .toSorted(
       (left, right) =>

@@ -67,6 +67,18 @@ function expectHttpsUrl(value: unknown, path: string): string {
   return value
 }
 
+function hostnameMatchesDomain(hostname: string, domain: string): boolean {
+  return hostname === domain || hostname.endsWith(`.${domain}`)
+}
+
+function expectEmployerOwnedUrl(value: unknown, path: string, domains: readonly string[]): string {
+  const normalized = expectHttpsUrl(value, path)
+  if (!domains.some((domain) => hostnameMatchesDomain(new URL(normalized).hostname.toLowerCase(), domain))) {
+    fail(path, 'must use the approved employer domain')
+  }
+  return normalized
+}
+
 function expectDomain(value: unknown, path: string): string {
   const domain = expectString(value, path)
   if (domain !== domain.toLowerCase() || domain.includes('/') || !domain.includes('.')) {
@@ -131,7 +143,7 @@ function validateLogo(value: unknown, path: string): void {
   expectDateOnly(logo.verifiedAt, `${path}.verifiedAt`)
 }
 
-function validateOffice(value: unknown, path: string): void {
+function validateOffice(value: unknown, path: string, domains: readonly string[]): void {
   const office = expectRecord(value, path)
   expectOnlyKeys(
     office,
@@ -141,8 +153,8 @@ function validateOffice(value: unknown, path: string): void {
   expectString(office.label, `${path}.label`)
   expectString(office.address, `${path}.address`)
   expectBorough(office.borough, `${path}.borough`)
-  expectCoordinate(office.latitude, `${path}.latitude`, -90, 90)
-  expectCoordinate(office.longitude, `${path}.longitude`, -180, 180)
+  expectCoordinate(office.latitude, `${path}.latitude`, 40.49, 40.93)
+  expectCoordinate(office.longitude, `${path}.longitude`, -74.27, -73.68)
 
   if (!Array.isArray(office.evidence) || office.evidence.length === 0) {
     fail(`${path}.evidence`, 'must contain at least one reviewed source')
@@ -152,7 +164,7 @@ function validateOffice(value: unknown, path: string): void {
     const evidencePath = `${path}.evidence[${index}]`
     const evidence = expectRecord(evidenceValue, evidencePath)
     expectOnlyKeys(evidence, ['url', 'kind', 'verifiedAt'], evidencePath)
-    expectHttpsUrl(evidence.url, `${evidencePath}.url`)
+    expectEmployerOwnedUrl(evidence.url, `${evidencePath}.url`, domains)
     if (typeof evidence.kind !== 'string' || !evidenceKinds.has(evidence.kind)) {
       fail(`${evidencePath}.kind`, 'must be a supported office evidence kind')
     }
@@ -160,25 +172,37 @@ function validateOffice(value: unknown, path: string): void {
   }
 }
 
-function validateBoard(value: unknown, path: string): void {
+function validateBoard(value: unknown, path: string, domains: readonly string[]): void {
   const board = expectRecord(value, path)
+  let providerHosts: readonly string[]
   switch (board.provider) {
     case 'greenhouse':
       expectOnlyKeys(board, ['provider', 'boardToken', 'sourceUrl', 'verifiedAt'], path)
       expectString(board.boardToken, `${path}.boardToken`)
+      providerHosts = [
+        'boards-api.greenhouse.io',
+        'boards.greenhouse.io',
+        'job-boards.greenhouse.io',
+      ]
       break
     case 'ashby':
       expectOnlyKeys(board, ['provider', 'boardName', 'sourceUrl', 'verifiedAt'], path)
       expectString(board.boardName, `${path}.boardName`)
+      providerHosts = ['api.ashbyhq.com', 'jobs.ashbyhq.com']
       break
     case 'lever':
       expectOnlyKeys(board, ['provider', 'site', 'sourceUrl', 'verifiedAt'], path)
       expectString(board.site, `${path}.site`)
+      providerHosts = ['api.lever.co', 'jobs.lever.co']
       break
     default:
       fail(`${path}.provider`, 'must be greenhouse, ashby, or lever')
   }
-  expectHttpsUrl(board.sourceUrl, `${path}.sourceUrl`)
+  const sourceUrl = expectHttpsUrl(board.sourceUrl, `${path}.sourceUrl`)
+  const hostname = new URL(sourceUrl).hostname.toLowerCase()
+  if (!domains.some((domain) => hostnameMatchesDomain(hostname, domain)) && !providerHosts.includes(hostname)) {
+    fail(`${path}.sourceUrl`, 'must use the approved employer or provider host')
+  }
   expectDateOnly(board.verifiedAt, `${path}.verifiedAt`)
 }
 
@@ -236,6 +260,7 @@ export function parseApprovedEmployer(value: unknown): ApprovedEmployer {
       'id',
       'name',
       'domain',
+      'evidenceDomains',
       'logo',
       'office',
       'board',
@@ -247,10 +272,23 @@ export function parseApprovedEmployer(value: unknown): ApprovedEmployer {
   expectSequence(employer.sequence, 'employer.sequence')
   expectString(employer.id, 'employer.id')
   expectString(employer.name, 'employer.name')
-  expectDomain(employer.domain, 'employer.domain')
+  const domain = expectDomain(employer.domain, 'employer.domain')
+  const evidenceDomains = [domain]
+  if ('evidenceDomains' in employer) {
+    if (!Array.isArray(employer.evidenceDomains)) {
+      fail('employer.evidenceDomains', 'must be an array')
+    }
+    for (const [index, value] of employer.evidenceDomains.entries()) {
+      const evidenceDomain = expectDomain(value, `employer.evidenceDomains[${index}]`)
+      if (evidenceDomains.includes(evidenceDomain)) {
+        fail(`employer.evidenceDomains[${index}]`, 'must not duplicate an approved domain')
+      }
+      evidenceDomains.push(evidenceDomain)
+    }
+  }
   validateLogo(employer.logo, 'employer.logo')
-  validateOffice(employer.office, 'employer.office')
-  validateBoard(employer.board, 'employer.board')
+  validateOffice(employer.office, 'employer.office', evidenceDomains)
+  validateBoard(employer.board, 'employer.board', evidenceDomains)
   if ('locationOverrides' in employer) {
     validateLocationOverrides(employer.locationOverrides, 'employer.locationOverrides')
   }

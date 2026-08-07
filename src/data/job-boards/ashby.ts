@@ -6,8 +6,8 @@ import {
   dateOnlyFromIso,
   expectArray,
   expectBoolean,
+  expectCanonicalJobUrl,
   expectFullIsoTimestamp,
-  expectHttpsUrl,
   expectOptionalString,
   expectOptionalTimestamp,
   expectRecord,
@@ -52,7 +52,12 @@ export function parseAshbyBoard(
     const record = expectRecord(rawRecord, context)
     const providerJobId = expectStringId(record.id, `${context} id`)
     const title = expectString(record.title, `${context} title`)
-    const sourceUrl = expectHttpsUrl(record.jobUrl, `${context} jobUrl`)
+    const sourceUrl = expectCanonicalJobUrl(
+      record.jobUrl,
+      `${context} jobUrl`,
+      company.domain,
+      ['jobs.ashbyhq.com'],
+    )
     const primaryLocation = expectString(record.location, `${context} location`)
     const rawSecondaryLocations = expectArray(
       record.secondaryLocations,

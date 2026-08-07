@@ -18,6 +18,7 @@ test-results
 .superpowers/
 .worktrees/
 .wrangler/
+.curation/
 
 # Editor directories and files
 .vscode/*

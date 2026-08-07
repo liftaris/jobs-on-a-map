@@ -165,6 +165,7 @@ const reviewedEmployers = [
     id: 'spotify',
     name: 'Spotify',
     domain: 'spotify.com',
+    evidenceDomains: ['lifeatspotify.com'],
     logo: {
       path: '/logos/spotify.png',
       sourceUrl: 'https://www.lifeatspotify.com/favicon-32x32.png',

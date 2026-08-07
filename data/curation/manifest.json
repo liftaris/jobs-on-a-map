@@ -3,50 +3,90 @@
   "runDate": "2026-08-07",
   "registryVersion": "2026-08-07.1",
   "parserVersions": {
-    "commonCrawl": "1.0.0",
-    "dolLca": "1.0.0",
-    "candidateReview": "1.0.0",
+    "commonCrawl": "1.1.0",
+    "dolLca": "1.1.0",
+    "candidateReview": "1.1.0",
     "locationRules": "2026-08-06.1",
-    "roleRules": "2026-08-06.1"
+    "roleRules": "2026-08-07.1"
   },
   "commonCrawl": {
     "collection": "CC-MAIN-2026-30",
     "indexUrl": "https://index.commoncrawl.org/CC-MAIN-2026-30-index",
     "queries": [
       "job-boards.greenhouse.io/*",
-      "jobs.ashbyhq.com/*",
-      "jobs.lever.co/*"
+      "jobs.ashbyhq.com/*"
     ],
-    "purpose": "Candidate ATS tenant discovery only",
-    "outputDigest": null
+    "bounds": {
+      "maxPagesPerProvider": 1,
+      "maxAcceptedRows": 5000
+    },
+    "purpose": "Candidate ATS tenant discovery only; Lever requires an exact employer-owned careers link",
+    "candidateCount": 386,
+    "candidateDigest": "95f761d254022f3fa134f7a0c0891bb554d57826c4baa52a323a30953565d4e6",
+    "outputSha256": "bf61077510bcb2b9a8549e8082b57a5175c99e091d0cc1d04b19c271198aaf5f"
   },
   "dolLca": {
     "release": "FY2025 Q1-Q4 final annual union",
+    "retrievedOn": "2026-08-07",
     "joinKey": "CASE_NUMBER",
     "technicalSocPrefixes": ["15-", "17-"],
-    "sources": [
+    "quarters": [
       {
-        "url": "https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Disclosure_Data_FY2025_Q1.xlsx",
-        "bytes": 87690398,
-        "sha256": "17c08eccf8b2d543f502553f502b8165d85e3e93d86de6f7dbaed3e87c86911d"
+        "quarter": "FY2025 Q1",
+        "disclosure": {
+          "url": "https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Disclosure_Data_FY2025_Q1.xlsx",
+          "bytes": 87690398,
+          "sha256": "17c08eccf8b2d543f502553f502b8165d85e3e93d86de6f7dbaed3e87c86911d"
+        },
+        "worksite": {
+          "url": "https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Worksites_FY2025_Q1.xlsx",
+          "bytes": 16620460,
+          "sha256": "c43498aff602b928900de2f1af5e0e209c05b01ed482598eefdf37bfa83f85f9"
+        }
       },
       {
-        "url": "https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Disclosure_Data_FY2025_Q2.xlsx",
-        "bytes": 106951050,
-        "sha256": "bc5aaf90fa89ee2666757fe8b065ae95a8b40dde785df04adba226b4fb388d30"
+        "quarter": "FY2025 Q2",
+        "disclosure": {
+          "url": "https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Disclosure_Data_FY2025_Q2.xlsx",
+          "bytes": 106951050,
+          "sha256": "bc5aaf90fa89ee2666757fe8b065ae95a8b40dde785df04adba226b4fb388d30"
+        },
+        "worksite": {
+          "url": "https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Worksites_FY2025_Q2.xlsx",
+          "bytes": 32211778,
+          "sha256": "7dd48a1e9e3f7b40b2312c603ae0739d6d77fc8fe232014bf95a1285e1191df4"
+        }
       },
       {
-        "url": "https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Disclosure_Data_FY2025_Q3.xlsx",
-        "bytes": 143867250,
-        "sha256": "fcabedf38c8cc3036334b7d38981878d29afb3d8ad7455ec12f127ed091a0d5e"
+        "quarter": "FY2025 Q3",
+        "disclosure": {
+          "url": "https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Disclosure_Data_FY2025_Q3.xlsx",
+          "bytes": 143867250,
+          "sha256": "fcabedf38c8cc3036334b7d38981878d29afb3d8ad7455ec12f127ed091a0d5e"
+        },
+        "worksite": {
+          "url": "https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Worksites_FY2025_Q3.xlsx",
+          "bytes": 48767848,
+          "sha256": "05b272ad8dd9b533bd98e005aa4638678caf41f9ee295443a2ad7b255bc98f10"
+        }
       },
       {
-        "url": "https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Disclosure_Data_FY2025_Q4.xlsx",
-        "bytes": 79134156,
-        "sha256": "81ebf97d471014b91ae685cb7eb505369d7c80af2de67944ddd7531814976370"
+        "quarter": "FY2025 Q4",
+        "disclosure": {
+          "url": "https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Disclosure_Data_FY2025_Q4.xlsx",
+          "bytes": 79134156,
+          "sha256": "81ebf97d471014b91ae685cb7eb505369d7c80af2de67944ddd7531814976370"
+        },
+        "worksite": {
+          "url": "https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Worksites_FY2025_Q4.xlsx",
+          "bytes": 92635388,
+          "sha256": "87f012902dbadbd14c98be65d498e3ca9ea66490d35b865d171228e538b153d8"
+        }
       }
     ],
-    "outputDigest": null
+    "acceptedCaseCount": 14978,
+    "candidateCount": 4296,
+    "outputSha256": "45df8385cc7511c3e4d5179c9277da33b997bc4c227f57c038656e5cd935c124"
   },
   "officeNominationSources": [
     {
@@ -113,5 +153,5 @@
     "Built In, GLEIF, SEC metadata, NYC/NYS datasets, geocoders, and search snippets nominate or corroborate; they do not bypass employer-owned address review.",
     "Provider postings and office evidence are revalidated before registry promotion."
   ],
-  "candidatesSha256": "3ae98639d1a90f0e3c3ced8beb900e06fdb006c9c5cf429251b8d2d2f1a906b0"
+  "candidatesSha256": "c43dec31f1e1d9b34c8e031b222e168dccea4fd92e3a8034bb14308c44cb6328"
 }
