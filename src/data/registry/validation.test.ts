@@ -10,6 +10,10 @@ function approvedEmployer(sequence = 1) {
     logo: {
       path: '/logos/synthetic-labs.svg',
       sourceUrl: 'https://synthetic.test/brand',
+      sha256: 'a'.repeat(64),
+      mediaType: 'image/png' as const,
+      width: 32,
+      height: 32,
       verifiedAt: '2026-08-06',
     },
     office: {
@@ -66,6 +70,7 @@ describe('approved employer registry validation', () => {
     ['third-party office evidence', (value: ReturnType<typeof approvedEmployer>) => (value.office.evidence[0]!.url = 'https://directory.example/synthetic')],
     ['board source URL', (value: ReturnType<typeof approvedEmployer>) => (value.board.sourceUrl = 'https://synthetic.test/careers/../jobs')],
     ['third-party board source', (value: ReturnType<typeof approvedEmployer>) => (value.board.sourceUrl = 'https://directory.example/jobs')],
+    ['mismatched provider board source', (value: ReturnType<typeof approvedEmployer>) => (value.board.sourceUrl = 'https://boards.greenhouse.io/other-board')],
     ['non-NYC latitude', (value: ReturnType<typeof approvedEmployer>) => (value.office.latitude = 0)],
     ['logo verification date', (value: ReturnType<typeof approvedEmployer>) => (value.logo.verifiedAt = '2026-02-30')],
     ['office verification date', (value: ReturnType<typeof approvedEmployer>) => (value.office.evidence[0]!.verifiedAt = '2026-08-06T12:00:00Z')],

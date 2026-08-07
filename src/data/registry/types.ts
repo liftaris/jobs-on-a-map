@@ -9,6 +9,10 @@ export type EvidenceDate = string
 export type LogoEvidence = {
   path: string
   sourceUrl: string
+  sha256: string
+  mediaType: 'image/png' | 'image/x-icon'
+  width: number
+  height: number
   verifiedAt: EvidenceDate
 }
 

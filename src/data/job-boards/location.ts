@@ -140,7 +140,12 @@ export function classifyNycLocation(
   for (const label of labels) {
     const override = overrideByLabel.get(normalizedLabel(label))
     if (override) return eligible(override.borough, label, 'override.reviewed-label')
-
+  }
+  for (const label of labels) {
+    const decision = classifyOne(label)
+    if (!decision.eligible && decision.ruleId === 'exclude.remote-new-york') return decision
+  }
+  for (const label of labels) {
     const decision = classifyOne(label)
     if (decision.eligible) return decision
     firstExclusion ??= decision

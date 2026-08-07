@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
+import { atomicWriteJson } from './atomic-write'
 
 const PROVIDERS = [
   {
@@ -20,6 +21,7 @@ type Args = {
   maxRows: number
   output: string
   runDate: string
+  manifest: string
 }
 
 function argument(name: string): string | undefined {
@@ -48,6 +50,37 @@ function args(): Args {
     maxRows: positiveInteger(argument('--max-rows'), 5_000, 'max-rows'),
     output,
     runDate,
+    manifest: argument('--manifest') ?? 'data/curation/manifest.json',
+  }
+}
+
+async function verifyManifestPin(options: Args): Promise<void> {
+  const value: unknown = JSON.parse(await readFile(options.manifest, 'utf8'))
+  if (typeof value !== 'object' || value === null || !('commonCrawl' in value)) {
+    throw new Error('Curation manifest has no Common Crawl pin')
+  }
+  const commonCrawl = value.commonCrawl
+  if (
+    typeof commonCrawl !== 'object' ||
+    commonCrawl === null ||
+    !('bounds' in commonCrawl) ||
+    !('collection' in commonCrawl)
+  ) {
+    throw new Error('Curation manifest Common Crawl pin is invalid')
+  }
+  const bounds = commonCrawl.bounds
+  if (
+    typeof bounds !== 'object' ||
+    bounds === null ||
+    !('maxPagesPerProvider' in bounds) ||
+    !('maxAcceptedTenantsPerProvider' in bounds) ||
+    commonCrawl.collection !== options.collection ||
+    bounds.maxPagesPerProvider !== options.maxPages ||
+    bounds.maxAcceptedTenantsPerProvider !== options.maxRows ||
+    !('runDate' in value) ||
+    value.runDate !== options.runDate
+  ) {
+    throw new Error('Common Crawl arguments do not match the curation manifest pin')
   }
 }
 
@@ -55,7 +88,17 @@ async function fetchPage(url: string): Promise<string> {
   let lastStatus = 0
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const response = await fetch(url, { headers: { 'User-Agent': 'JobOnAMap-curation/1.0' } })
-    if (response.ok) return response.text()
+    if (response.ok) {
+      const body = await response.text()
+      try {
+        for (const line of body.split('\n')) if (line) JSON.parse(line)
+        return body
+      } catch {
+        lastStatus = response.status
+        await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt))
+        continue
+      }
+    }
     lastStatus = response.status
     if (![429, 502, 503, 504].includes(response.status)) break
     await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt))
@@ -78,10 +121,13 @@ function tenantFromUrl(value: string, hosts: ReadonlySet<string>): string | unde
 
 async function main(): Promise<void> {
   const options = args()
+  await verifyManifestPin(options)
   const tenants = new Map<string, { provider: string; tenant: string }>()
-  let acceptedRows = 0
+  const truncatedProviders: string[] = []
 
-  outer: for (const definition of PROVIDERS) {
+  for (const definition of PROVIDERS) {
+    let acceptedTenants = 0
+    let truncated = false
     for (let page = 0; page < options.maxPages; page += 1) {
       const query = new URLSearchParams({
         url: definition.pattern,
@@ -101,11 +147,17 @@ async function main(): Promise<void> {
         const tenant = tenantFromUrl(row.url, definition.hosts)
         if (!tenant) continue
         const key = `${definition.provider}:${tenant.toLowerCase()}`
-        tenants.set(key, tenants.get(key) ?? { provider: definition.provider, tenant })
-        acceptedRows += 1
-        if (acceptedRows >= options.maxRows) break outer
+        if (tenants.has(key)) continue
+        tenants.set(key, { provider: definition.provider, tenant })
+        acceptedTenants += 1
+        if (acceptedTenants >= options.maxRows) {
+          truncated = true
+          break
+        }
       }
+      if (truncated) break
     }
+    if (truncated) truncatedProviders.push(definition.provider)
   }
 
   const candidates = [...tenants.values()]
@@ -122,12 +174,16 @@ async function main(): Promise<void> {
     schemaVersion: 1,
     runDate: options.runDate,
     collection: options.collection,
-    boundedAt: { maxPagesPerProvider: options.maxPages, maxAcceptedRows: options.maxRows },
+    boundedAt: {
+      maxPagesPerProvider: options.maxPages,
+      maxAcceptedTenantsPerProvider: options.maxRows,
+      truncatedProviders,
+    },
     candidateCount: candidates.length,
     candidatesSha256: createHash('sha256').update(canonical).digest('hex'),
     candidates,
   }
-  await writeFile(options.output, `${JSON.stringify(output, null, 2)}\n`)
+  await atomicWriteJson(options.output, output)
   console.info(JSON.stringify({ output: options.output, candidateCount: candidates.length }))
 }
 

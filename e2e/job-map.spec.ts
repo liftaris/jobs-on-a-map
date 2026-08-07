@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures'
 
 test.describe('job map workflow', () => {
   test('dense default map keeps every company marker visible without anonymous clusters', async ({ page }, testInfo) => {

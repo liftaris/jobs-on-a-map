@@ -127,6 +127,10 @@ function approvedEmployer(): ApprovedEmployer {
     logo: {
       path: '/logos/alpha.svg',
       sourceUrl: 'https://alpha.example/logo.svg',
+      sha256: 'a'.repeat(64),
+      mediaType: 'image/png',
+      width: 32,
+      height: 32,
       verifiedAt: '2026-08-06',
     },
     office: {

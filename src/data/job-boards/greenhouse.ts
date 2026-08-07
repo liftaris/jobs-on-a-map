@@ -22,15 +22,15 @@ function normalizeSourceUrl(
   companyDomain: string,
 ): string {
   const sourceUrl = expectString(value, context)
-  let protocol: string
+  let parsed: URL
 
   try {
-    protocol = new URL(sourceUrl).protocol
+    parsed = new URL(sourceUrl)
   } catch {
     throw new Error(`${context} must be a valid URL`)
   }
 
-  if (protocol === 'https:') {
+  if (parsed.protocol === 'https:') {
     return expectCanonicalJobUrl(
       sourceUrl,
       context,
@@ -38,7 +38,10 @@ function normalizeSourceUrl(
       ['boards.greenhouse.io', 'job-boards.greenhouse.io'],
     )
   }
-  if (protocol !== 'http:') throw new Error(`${context} must be an HTTP or HTTPS URL`)
+  if (parsed.protocol !== 'http:') throw new Error(`${context} must be an HTTP or HTTPS URL`)
+  if (!['boards.greenhouse.io', 'job-boards.greenhouse.io'].includes(parsed.hostname.toLowerCase())) {
+    throw new Error(`${context} has an unverified HTTP host`)
+  }
 
   // Some Greenhouse custom boards return HTTP canonicals that redirect protocol-only to HTTPS.
   return expectCanonicalJobUrl(

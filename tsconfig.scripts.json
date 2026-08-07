@@ -18,5 +18,9 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["scripts/curation/**/*.ts", "scripts/smoke-local-worker.ts"]
+  "include": [
+    "scripts/check-production-bundle.ts",
+    "scripts/curation/**/*.ts",
+    "scripts/smoke-local-worker.ts"
+  ]
 }

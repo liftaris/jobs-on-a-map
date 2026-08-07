@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { LOCATION_RULE_VERSION } from '../../src/data/job-boards/location'
+import { ROLE_RULE_VERSION } from '../../src/data/roles/classifier'
+
+export const CURATION_PARSER_VERSIONS = {
+  commonCrawl: '1.1.0',
+  dolLca: '1.1.0',
+  candidateReview: '1.1.0',
+} as const
 
 export type CandidateStatus = 'nominated' | 'approved' | 'pending' | 'rejected'
 export type CandidateReason =
@@ -22,6 +30,9 @@ export type CandidateRecord = {
     title: string
     location: string
     url: string
+    roleFamily: string
+    ruleId: string
+    ruleVersion: string
   } | null
   officeAddress: string | null
   addressEvidenceNeedle: string | null
@@ -39,6 +50,10 @@ export type CurationManifest = {
   schemaVersion: 1
   runDate: string
   registryVersion: string
+  parserVersions: typeof CURATION_PARSER_VERSIONS & {
+    locationRules: string
+    roleRules: string
+  }
   candidatesSha256: string
   limitations: string[]
 }
@@ -57,6 +72,11 @@ function record(value: unknown, label: string): Record<string, unknown> {
     throw new Error(`${label} must be an object`)
   }
   return value as Record<string, unknown>
+}
+
+function onlyKeys(value: Record<string, unknown>, allowed: readonly string[], label: string): void {
+  const undeclared = Object.keys(value).find((key) => !allowed.includes(key))
+  if (undeclared) throw new Error(`${label} has undeclared key: ${undeclared}`)
 }
 
 function string(value: unknown, label: string): string {
@@ -84,7 +104,7 @@ function stringArray(value: unknown, label: string): string[] {
 function httpsUrl(value: unknown, label: string): string {
   const normalized = string(value, label)
   const url = new URL(normalized)
-  if (url.protocol !== 'https:' || url.username || url.password) {
+  if (url.protocol !== 'https:' || url.username || url.password || url.href !== normalized) {
     throw new Error(`${label} must be an HTTPS URL without credentials`)
   }
   return url.href
@@ -92,6 +112,23 @@ function httpsUrl(value: unknown, label: string): string {
 
 function parseCandidate(value: unknown, index: number): CandidateRecord {
   const item = record(value, `candidates[${index}]`)
+  onlyKeys(
+    item,
+    [
+      'id',
+      'name',
+      'aliases',
+      'status',
+      'provider',
+      'boardId',
+      'representativeJob',
+      'officeAddress',
+      'addressEvidenceNeedle',
+      'evidenceUrls',
+      'reasons',
+    ],
+    `candidates[${index}]`,
+  )
   const status = string(item.status, `candidates[${index}].status`)
   if (!['nominated', 'approved', 'pending', 'rejected'].includes(status)) {
     throw new Error(`candidates[${index}].status is unsupported`)
@@ -103,11 +140,19 @@ function parseCandidate(value: unknown, index: number): CandidateRecord {
   let representativeJob: CandidateRecord['representativeJob'] = null
   if (item.representativeJob !== null) {
     const job = record(item.representativeJob, `candidates[${index}].representativeJob`)
+    onlyKeys(
+      job,
+      ['providerJobId', 'title', 'location', 'url', 'roleFamily', 'ruleId', 'ruleVersion'],
+      `candidates[${index}].representativeJob`,
+    )
     representativeJob = {
       providerJobId: string(job.providerJobId, `candidates[${index}].representativeJob.providerJobId`),
       title: string(job.title, `candidates[${index}].representativeJob.title`),
       location: string(job.location, `candidates[${index}].representativeJob.location`),
       url: httpsUrl(job.url, `candidates[${index}].representativeJob.url`),
+      roleFamily: string(job.roleFamily, `candidates[${index}].representativeJob.roleFamily`),
+      ruleId: string(job.ruleId, `candidates[${index}].representativeJob.ruleId`),
+      ruleVersion: string(job.ruleVersion, `candidates[${index}].representativeJob.ruleVersion`),
     }
   }
   const reasons = stringArray(item.reasons, `candidates[${index}].reasons`)
@@ -140,6 +185,7 @@ function parseCandidate(value: unknown, index: number): CandidateRecord {
 export async function loadCandidateFile(path: string): Promise<CandidateFile> {
   const value: unknown = JSON.parse(await readFile(path, 'utf8'))
   const root = record(value, 'candidate file')
+  onlyKeys(root, ['schemaVersion', 'reviewedOn', 'candidates'], 'candidate file')
   if (root.schemaVersion !== 1) throw new Error('candidate file schemaVersion must be 1')
   if (!Array.isArray(root.candidates)) throw new Error('candidate file candidates must be an array')
   const candidates = root.candidates.map(parseCandidate)
@@ -169,13 +215,61 @@ export async function loadCandidateFile(path: string): Promise<CandidateFile> {
 export async function loadManifest(path: string): Promise<CurationManifest> {
   const value: unknown = JSON.parse(await readFile(path, 'utf8'))
   const root = record(value, 'manifest')
+  onlyKeys(
+    root,
+    [
+      'schemaVersion',
+      'runDate',
+      'registryVersion',
+      'parserVersions',
+      'commonCrawl',
+      'dolLca',
+      'officeNominationSources',
+      'approvalPolicy',
+      'limitations',
+      'candidatesSha256',
+    ],
+    'manifest',
+  )
   if (root.schemaVersion !== 1) throw new Error('manifest schemaVersion must be 1')
+  const parserVersions = record(root.parserVersions, 'manifest.parserVersions')
+  onlyKeys(
+    parserVersions,
+    ['commonCrawl', 'dolLca', 'candidateReview', 'locationRules', 'roleRules'],
+    'manifest.parserVersions',
+  )
+  const expectedVersions = {
+    ...CURATION_PARSER_VERSIONS,
+    locationRules: LOCATION_RULE_VERSION,
+    roleRules: ROLE_RULE_VERSION,
+  }
+  for (const [name, expected] of Object.entries(expectedVersions)) {
+    if (parserVersions[name] !== expected) {
+      throw new Error(`manifest.parserVersions.${name} must equal ${expected}`)
+    }
+  }
+  const approvalPolicy = record(root.approvalPolicy, 'manifest.approvalPolicy')
+  onlyKeys(
+    approvalPolicy,
+    [
+      'requiresSupportedAnonymousBoard',
+      'requiresCurrentEligibleNycRole',
+      'requiresEmployerOwnedExactAddress',
+      'requiresLocalEmployerLogo',
+      'thirdPartyDirectoriesNominateOnly',
+    ],
+    'manifest.approvalPolicy',
+  )
+  if (Object.values(approvalPolicy).some((value) => value !== true)) {
+    throw new Error('manifest.approvalPolicy gates must all be true')
+  }
   const digest = string(root.candidatesSha256, 'candidatesSha256')
   if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error('candidatesSha256 must be SHA-256 hex')
   return {
     schemaVersion: 1,
     runDate: date(root.runDate, 'runDate'),
     registryVersion: string(root.registryVersion, 'registryVersion'),
+    parserVersions: expectedVersions,
     candidatesSha256: digest,
     limitations: stringArray(root.limitations, 'limitations'),
   }

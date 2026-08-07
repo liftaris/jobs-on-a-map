@@ -12,7 +12,10 @@
         "providerJobId": "8448917002",
         "title": "Data Engineer, Knowledge Graph",
         "location": "New York, NY",
-        "url": "https://boards.greenhouse.io/point72/jobs/8448917002?gh_jid=8448917002"
+        "url": "https://boards.greenhouse.io/point72/jobs/8448917002?gh_jid=8448917002",
+        "roleFamily": "data-ai",
+        "ruleId": "include.data-ai",
+        "ruleVersion": "2026-08-07.1"
       },
       "officeAddress": "55 Hudson Yards, 10th Floor, New York, NY 10001",
       "addressEvidenceNeedle": "55 Hudson Yards",
@@ -31,7 +34,10 @@
         "providerJobId": "8103381",
         "title": "Manager, Quality Validation Engineering",
         "location": "New York, NY",
-        "url": "https://job-boards.greenhouse.io/mammothbrands/jobs/8103381"
+        "url": "https://job-boards.greenhouse.io/mammothbrands/jobs/8103381",
+        "roleFamily": "it-qa",
+        "ruleId": "include.it-qa",
+        "ruleVersion": "2026-08-07.1"
       },
       "officeAddress": "75 Varick Street, Floor 9, New York, NY 10013",
       "addressEvidenceNeedle": "75 Varick Street, Floor 9",
@@ -55,7 +61,10 @@
         "providerJobId": "8098939",
         "title": "Engineering Manager I, Commercial Audit",
         "location": "New York, New York, USA",
-        "url": "https://careers.datadoghq.com/detail/8098939/?gh_jid=8098939"
+        "url": "https://careers.datadoghq.com/detail/8098939/?gh_jid=8098939",
+        "roleFamily": "engineering",
+        "ruleId": "include.engineering",
+        "ruleVersion": "2026-08-07.1"
       },
       "officeAddress": "620 8th Avenue, 45th Floor, New York, NY 10018",
       "addressEvidenceNeedle": "620 8th Ave 45th Floor",
@@ -74,7 +83,10 @@
         "providerJobId": "8098695",
         "title": "Product Security Engineer, Server",
         "location": "New York City; Seattle; United States",
-        "url": "https://www.mongodb.com/careers/job/?gh_jid=8098695"
+        "url": "https://www.mongodb.com/careers/job/?gh_jid=8098695",
+        "roleFamily": "security",
+        "ruleId": "include.security",
+        "ruleVersion": "2026-08-07.1"
       },
       "officeAddress": "1633 Broadway, 38th Floor, New York, NY 10019",
       "addressEvidenceNeedle": "1633 Broadway, 38th Floor",
@@ -92,8 +104,11 @@
       "representativeJob": {
         "providerJobId": "4e64ab86-4e30-403b-b1b9-41dc052570ce",
         "title": "Software Engineer, Frontend",
-        "location": "New York, NY (HQ); Remote (Canada); San Francisco, CA; Remote (US); Miami, FL",
-        "url": "https://jobs.ashbyhq.com/ramp/4e64ab86-4e30-403b-b1b9-41dc052570ce"
+        "location": "New York, NY (HQ)",
+        "url": "https://jobs.ashbyhq.com/ramp/4e64ab86-4e30-403b-b1b9-41dc052570ce",
+        "roleFamily": "engineering",
+        "ruleId": "include.engineering",
+        "ruleVersion": "2026-08-07.1"
       },
       "officeAddress": "28 West 23rd Street, Floor 2, New York, NY 10010",
       "addressEvidenceNeedle": "28 West 23rd Street, Floor 2",
@@ -112,7 +127,10 @@
         "providerJobId": "5e91f92c-7487-40c5-92d8-b335b3b52ae9",
         "title": "Data Scientist",
         "location": "New York, NY",
-        "url": "https://jobs.lever.co/spotify/5e91f92c-7487-40c5-92d8-b335b3b52ae9"
+        "url": "https://jobs.lever.co/spotify/5e91f92c-7487-40c5-92d8-b335b3b52ae9",
+        "roleFamily": "data-ai",
+        "ruleId": "include.data-ai",
+        "ruleVersion": "2026-08-07.1"
       },
       "officeAddress": "4 World Trade Center, New York, NY 10007",
       "addressEvidenceNeedle": "4 World Trade Centre",

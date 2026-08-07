@@ -17,6 +17,10 @@ const controlledRegistry: ApprovedEmployer[] = [
     logo: {
       path: '/logos/alpha-labs.svg',
       sourceUrl: 'https://alpha.example/logo.svg',
+      sha256: 'a'.repeat(64),
+      mediaType: 'image/png',
+      width: 32,
+      height: 32,
       verifiedAt: VERIFIED_AT,
     },
     office: {
@@ -44,6 +48,10 @@ const controlledRegistry: ApprovedEmployer[] = [
     logo: {
       path: '/logos/beta-systems.svg',
       sourceUrl: 'https://beta.example/logo.svg',
+      sha256: 'b'.repeat(64),
+      mediaType: 'image/png',
+      width: 32,
+      height: 32,
       verifiedAt: VERIFIED_AT,
     },
     office: {

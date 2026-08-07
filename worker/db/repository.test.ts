@@ -37,6 +37,10 @@ function employer(id: string, sequence: number): ApprovedEmployer {
     logo: {
       path: `/logos/${id}.svg`,
       sourceUrl: `https://${id}.example/logo.svg`,
+      sha256: 'a'.repeat(64),
+      mediaType: 'image/png',
+      width: 32,
+      height: 32,
       verifiedAt: '2026-08-06',
     },
     office: {

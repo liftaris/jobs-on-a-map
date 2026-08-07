@@ -273,4 +273,24 @@ describe('job-board adapter contract', () => {
       ),
     ).toThrow(/approved employer or provider host/)
   })
+
+  it('does not upgrade an unverified employer HTTP canonical', () => {
+    expect(() =>
+      parseGreenhouseBoard(
+        {
+          jobs: [
+            {
+              id: 302,
+              title: 'Software Engineer',
+              absolute_url: 'http://fixture.test/jobs/302',
+              location: { name: 'New York, NY' },
+            },
+          ],
+        },
+        greenhouseConfig,
+        company,
+        fetchedAt,
+      ),
+    ).toThrow(/unverified HTTP host/)
+  })
 })

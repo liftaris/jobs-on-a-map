@@ -60,13 +60,13 @@ describe('five-borough location classifier', () => {
     })
   })
 
-  it('continues past an excluded primary label to an explicit borough secondary label', () => {
-    expect(classifyNycLocation(['Remote - New York', 'Brooklyn, NY'])).toMatchObject({
-      eligible: true,
-      borough: 'brooklyn',
-      label: 'Brooklyn, NY',
+  it('rejects contradictory remote-New-York and physical-borough labels', () => {
+    expect(classifyNycLocation(['Remote - New York', 'Brooklyn, NY'])).toEqual({
+      eligible: false,
+      ruleId: 'exclude.remote-new-york',
+      ruleVersion: LOCATION_RULE_VERSION,
     })
-    expect(findEligibleNycLocation(['Remote - New York', 'Brooklyn, NY'])).toBe('Brooklyn, NY')
+    expect(findEligibleNycLocation(['Remote - New York', 'Brooklyn, NY'])).toBeUndefined()
   })
 
   it('uses an exact reviewed neighborhood override before generic exclusions', () => {

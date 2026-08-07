@@ -221,6 +221,58 @@ describe('App', () => {
     expect(await screen.findByLabelText('Search job titles or companies')).toBeInTheDocument()
   })
 
+  it('announces one summary only after progressive feed completion', async () => {
+    window.history.replaceState(null, '', '/')
+    const started = deferred<void>()
+    let emitState: ((state: JobDataState) => void) | undefined
+    const source: JobDataSource = {
+      load(signal, emit) {
+        emitState = (state) => {
+          if (!signal.aborted) emit(state)
+        }
+        started.resolve(undefined)
+        return new Promise<void>((resolve) => {
+          signal.addEventListener('abort', () => resolve(), { once: true })
+        })
+      },
+    }
+    const { container } = render(<App jobDataSource={source} />)
+    await started.promise
+    const partialDataset = {
+      ...testDataset,
+      companies: testDataset.companies.slice(0, 1),
+      jobs: testDataset.jobs.filter((job) => job.companyId === testDataset.companies[0]?.id),
+    }
+    const emitProgress = (complete: boolean, dataset = partialDataset) => {
+      if (!emitState) throw new Error('Progressive source has not started')
+      emitState({
+        status: 'ready',
+        dataset,
+        progress: {
+          runId: 'progressive-run',
+          complete,
+          companyCount: dataset.companies.length,
+          jobCount: dataset.jobs.length,
+          errorCount: 0,
+          retainedCompanyIds: [],
+        },
+        errors: [],
+      })
+    }
+
+    await act(async () => emitProgress(false))
+    const liveRegion = () => container.querySelector<HTMLElement>('[aria-live="polite"]')!
+    expect(liveRegion()).toHaveTextContent('')
+    await act(async () => emitProgress(false, testDataset))
+    expect(liveRegion()).toHaveTextContent('')
+    await act(async () => emitProgress(true, testDataset))
+    await waitFor(() =>
+      expect(liveRegion()).toHaveTextContent(
+        `${testDataset.jobs.length} jobs at ${testDataset.companies.length} companies`,
+      ),
+    )
+  })
+
   it('retries a terminal feed error and renders the recovered dataset', async () => {
     const user = userEvent.setup()
     const failure = new Error('Squarespace public board request failed')

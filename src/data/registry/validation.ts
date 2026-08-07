@@ -137,9 +137,21 @@ function expectRoleFamily(value: unknown, path: string): RoleFamily {
 
 function validateLogo(value: unknown, path: string): void {
   const logo = expectRecord(value, path)
-  expectOnlyKeys(logo, ['path', 'sourceUrl', 'verifiedAt'], path)
+  expectOnlyKeys(
+    logo,
+    ['path', 'sourceUrl', 'sha256', 'mediaType', 'width', 'height', 'verifiedAt'],
+    path,
+  )
   expectLogoPath(logo.path, `${path}.path`)
   expectHttpsUrl(logo.sourceUrl, `${path}.sourceUrl`)
+  if (typeof logo.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(logo.sha256)) {
+    fail(`${path}.sha256`, 'must be SHA-256 hex')
+  }
+  if (logo.mediaType !== 'image/png' && logo.mediaType !== 'image/x-icon') {
+    fail(`${path}.mediaType`, 'must be a supported image media type')
+  }
+  expectSequence(logo.width, `${path}.width`)
+  expectSequence(logo.height, `${path}.height`)
   expectDateOnly(logo.verifiedAt, `${path}.verifiedAt`)
 }
 
@@ -175,10 +187,11 @@ function validateOffice(value: unknown, path: string, domains: readonly string[]
 function validateBoard(value: unknown, path: string, domains: readonly string[]): void {
   const board = expectRecord(value, path)
   let providerHosts: readonly string[]
+  let providerIdentifier: string
   switch (board.provider) {
     case 'greenhouse':
       expectOnlyKeys(board, ['provider', 'boardToken', 'sourceUrl', 'verifiedAt'], path)
-      expectString(board.boardToken, `${path}.boardToken`)
+      providerIdentifier = expectString(board.boardToken, `${path}.boardToken`)
       providerHosts = [
         'boards-api.greenhouse.io',
         'boards.greenhouse.io',
@@ -187,21 +200,32 @@ function validateBoard(value: unknown, path: string, domains: readonly string[])
       break
     case 'ashby':
       expectOnlyKeys(board, ['provider', 'boardName', 'sourceUrl', 'verifiedAt'], path)
-      expectString(board.boardName, `${path}.boardName`)
+      providerIdentifier = expectString(board.boardName, `${path}.boardName`)
       providerHosts = ['api.ashbyhq.com', 'jobs.ashbyhq.com']
       break
     case 'lever':
       expectOnlyKeys(board, ['provider', 'site', 'sourceUrl', 'verifiedAt'], path)
-      expectString(board.site, `${path}.site`)
+      providerIdentifier = expectString(board.site, `${path}.site`)
       providerHosts = ['api.lever.co', 'jobs.lever.co']
       break
     default:
       fail(`${path}.provider`, 'must be greenhouse, ashby, or lever')
   }
   const sourceUrl = expectHttpsUrl(board.sourceUrl, `${path}.sourceUrl`)
-  const hostname = new URL(sourceUrl).hostname.toLowerCase()
+  const parsedSource = new URL(sourceUrl)
+  const hostname = parsedSource.hostname.toLowerCase()
   if (!domains.some((domain) => hostnameMatchesDomain(hostname, domain)) && !providerHosts.includes(hostname)) {
     fail(`${path}.sourceUrl`, 'must use the approved employer or provider host')
+  }
+  if (
+    providerHosts.includes(hostname) &&
+    !parsedSource.pathname
+      .split('/')
+      .filter(Boolean)
+      .map((segment) => decodeURIComponent(segment).toLowerCase())
+      .includes(providerIdentifier.toLowerCase())
+  ) {
+    fail(`${path}.sourceUrl`, 'must contain the reviewed board identifier')
   }
   expectDateOnly(board.verifiedAt, `${path}.verifiedAt`)
 }

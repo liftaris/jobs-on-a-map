@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto'
 import path from 'node:path'
-import { stat } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
 import { approvedEmployerRegistry } from '../../src/data/approved-employer-registry'
@@ -7,7 +8,12 @@ import { fetchBoard, getBoardIdentity } from '../../src/data/job-boards/adapters
 import type { BoardConfig, Company } from '../../src/data/types'
 import { classifyRole } from '../../src/data/roles/classifier'
 import type { ApprovedEmployer } from '../../src/data/registry/types'
-import { loadCandidateFile, loadManifest, sha256File } from './contracts'
+import {
+  loadCandidateFile,
+  loadManifest,
+  sha256File,
+  type CandidateRecord,
+} from './contracts'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const CANDIDATES_PATH = path.join(ROOT, 'data/curation/candidates.json')
@@ -50,6 +56,31 @@ function normalizedText(value: string): string {
     .toLowerCase()
 }
 
+function logoMetadata(bytes: Uint8Array): {
+  mediaType: 'image/png' | 'image/x-icon'
+  width: number
+  height: number
+} {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (
+    bytes.length >= 24 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return { mediaType: 'image/png', width: view.getUint32(16), height: view.getUint32(20) }
+  }
+  if (bytes.length >= 22 && view.getUint16(0, true) === 0 && view.getUint16(2, true) === 1) {
+    return {
+      mediaType: 'image/x-icon',
+      width: bytes[6] === 0 ? 256 : bytes[6]!,
+      height: bytes[7] === 0 ? 256 : bytes[7]!,
+    }
+  }
+  throw new Error('Logo is not a supported PNG or ICO asset')
+}
+
 async function verifyOfficeEvidence(urls: readonly string[], needle: string): Promise<void> {
   const expected = normalizedText(needle)
   for (const url of urls) {
@@ -63,7 +94,10 @@ async function verifyOfficeEvidence(urls: readonly string[], needle: string): Pr
   throw new Error(`No employer-owned evidence contained address needle: ${needle}`)
 }
 
-async function verifyEmployerLive(employer: ApprovedEmployer, representativeJobId: string): Promise<void> {
+async function verifyEmployerLive(
+  employer: ApprovedEmployer,
+  expected: NonNullable<CandidateRecord['representativeJob']>,
+): Promise<void> {
   const config = boardConfig(employer)
   if (config.provider === 'lever') {
     await new Promise((resolve) => setTimeout(resolve, 1_000))
@@ -98,13 +132,26 @@ async function verifyEmployerLive(employer: ApprovedEmployer, representativeJobI
     throw new Error(`No current eligible NYC technical role for ${employer.id}`)
   }
   const representative = classified.find(
-    ({ job }) => job.id === `${snapshot.cacheKey}:${representativeJobId}`,
+    ({ job }) => job.id === `${snapshot.cacheKey}:${expected.providerJobId}`,
   )
   if (!representative) {
     throw new Error(`Representative job is no longer current for ${employer.id}`)
   }
   if (!representative.decision.eligible) {
     throw new Error(`Representative job is not role-eligible for ${employer.id}`)
+  }
+  const driftedFields = [
+    representative.job.title.trim() === expected.title ? undefined : 'title',
+    representative.job.locationLabel.trim() === expected.location ? undefined : 'location',
+    representative.job.sourceUrl === expected.url ? undefined : 'url',
+    representative.decision.roleFamily === expected.roleFamily ? undefined : 'roleFamily',
+    representative.decision.ruleId === expected.ruleId ? undefined : 'ruleId',
+    representative.decision.ruleVersion === expected.ruleVersion ? undefined : 'ruleVersion',
+  ].filter((field): field is string => field !== undefined)
+  if (driftedFields.length > 0) {
+    throw new Error(
+      `Representative job evidence drifted for ${employer.id}: ${driftedFields.join(', ')}`,
+    )
   }
 }
 
@@ -132,13 +179,31 @@ async function main(): Promise<void> {
       throw new Error(`Candidate evidence missing for ${employer.id}`)
     }
     const logo = path.join(ROOT, 'public', employer.logo.path.replace(/^\//, ''))
-    if ((await stat(logo)).size < 1) throw new Error(`Logo is empty for ${employer.id}`)
+    const logoBytes = await readFile(logo)
+    const logoHash = createHash('sha256').update(logoBytes).digest('hex')
+    const metadata = logoMetadata(logoBytes)
+    if (
+      logoHash !== employer.logo.sha256 ||
+      metadata.mediaType !== employer.logo.mediaType ||
+      metadata.width !== employer.logo.width ||
+      metadata.height !== employer.logo.height
+    ) {
+      throw new Error(`Logo integrity evidence differs for ${employer.id}`)
+    }
     if (candidate.officeAddress !== employer.office.address) {
       throw new Error(`Candidate and registry office addresses differ for ${employer.id}`)
     }
+    const identity = getBoardIdentity(boardConfig(employer))
+    if (candidate.provider !== employer.board.provider || candidate.boardId !== identity.boardId) {
+      throw new Error(`Candidate and registry board identities differ for ${employer.id}`)
+    }
+    const candidateEvidence = new Set(candidate.evidenceUrls)
+    if (employer.office.evidence.some(({ url }) => !candidateEvidence.has(url))) {
+      throw new Error(`Candidate omits registry office evidence for ${employer.id}`)
+    }
     if (!live) continue
     await verifyOfficeEvidence(candidate.evidenceUrls, candidate.addressEvidenceNeedle)
-    await verifyEmployerLive(employer, candidate.representativeJob.providerJobId)
+    await verifyEmployerLive(employer, candidate.representativeJob)
   }
 
   console.info(

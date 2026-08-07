@@ -14,6 +14,10 @@ const reviewedEmployers = [
       path: '/logos/point72.png',
       sourceUrl:
         'https://point72.com/wp-content/uploads/2025/09/cropped-point72-favicon-270x270.png',
+      sha256: '0cdc2bdaf9f2bc8610a64693e1a50c2324e04143ecc50e6350291e17a6b6ddfb',
+      mediaType: 'image/png',
+      width: 270,
+      height: 270,
       verifiedAt: VERIFIED_AT,
     },
     office: {
@@ -42,6 +46,10 @@ const reviewedEmployers = [
       path: '/logos/mammoth-brands.png',
       sourceUrl:
         'https://cdn.sanity.io/images/xo0k3v4q/production/c4a04b0d2919757ff10fdc3d96d577a136c6fa2d-256x256.png',
+      sha256: '1c9c0de74395e2918048a60cfd67d71113f64bab0e5665960b7a358443c01758',
+      mediaType: 'image/png',
+      width: 256,
+      height: 256,
       verifiedAt: VERIFIED_AT,
     },
     office: {
@@ -79,6 +87,10 @@ const reviewedEmployers = [
       path: '/logos/datadog.png',
       sourceUrl:
         'https://corp.dd-static.net/img/dd_logo_n_70x75.png?ch=Width,DPR&fit=max&auto=format&w=70&h=75',
+      sha256: '33353b3c4c8ea40cea251df2f6013798dca326fc085898761a5cef2f1b2179ac',
+      mediaType: 'image/png',
+      width: 70,
+      height: 75,
       verifiedAt: VERIFIED_AT,
     },
     office: {
@@ -110,6 +122,10 @@ const reviewedEmployers = [
     logo: {
       path: '/logos/mongodb.ico',
       sourceUrl: 'https://www.mongodb.com/assets/images/global/favicon.ico',
+      sha256: '1143ff8a5619ad9d016e3d94462f44ae9047ab4ac4c39722d265c88961591a1a',
+      mediaType: 'image/x-icon',
+      width: 64,
+      height: 64,
       verifiedAt: VERIFIED_AT,
     },
     office: {
@@ -141,6 +157,10 @@ const reviewedEmployers = [
     logo: {
       path: '/logos/ramp.png',
       sourceUrl: 'https://ramp.com/favicon-32x32.png',
+      sha256: '73a88497be61ace6361ea3a52661561d6f86c3b67c9df98982b0750cff3c59b9',
+      mediaType: 'image/png',
+      width: 32,
+      height: 32,
       verifiedAt: VERIFIED_AT,
     },
     office: {
@@ -169,6 +189,10 @@ const reviewedEmployers = [
     logo: {
       path: '/logos/spotify.png',
       sourceUrl: 'https://www.lifeatspotify.com/favicon-32x32.png',
+      sha256: '0f1d5de26aff428d871556018ec68118f0ee62ef7d3fcb677e53eb2ca72c8d5b',
+      mediaType: 'image/png',
+      width: 32,
+      height: 32,
       verifiedAt: VERIFIED_AT,
     },
     office: {

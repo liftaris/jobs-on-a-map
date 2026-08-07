@@ -56,6 +56,16 @@ The Google Cloud project must have billing plus the Maps JavaScript API and Aeri
 
 Aerial View media and its short-lived signed URLs are runtime-only and are never persisted. An available flyover autoplays muted and inline, retains native controls, and does not loop.
 
+### Optional reviewed-board refresh
+
+With the local Worker running, trigger the approved registry explicitly:
+
+```bash
+curl -X POST http://127.0.0.1:5173/api/jobs/refresh
+```
+
+A new run returns HTTP `202`; an existing active run is reused. Local Queue consumers then issue anonymous live GET requests to the reviewed Greenhouse, Ashby, and Lever boards. This is separate from deterministic tests and requires network access, but no job-data credentials.
+
 ## Quality commands
 
 ```bash

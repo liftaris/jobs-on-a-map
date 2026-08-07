@@ -6,7 +6,7 @@ The canonical provider posting remains authoritative for availability and full d
 
 ## Approved production registry
 
-The production trust boundary is `src/data/approved-employer-registry.ts`. Each entry has a reviewed board identity, current eligible NYC role evidence, exact employer-owned office evidence, curated coordinates, and a local employer-owned logo asset.
+The production trust boundary is `src/data/approved-employer-registry.ts`. Each entry has a reviewed board identity, current eligible NYC role evidence, exact employer-owned office evidence, curated coordinates, and a local employer-owned logo asset with pinned SHA-256, media type, and dimensions.
 
 | Company | Provider | Reviewed board identifier | Employer-owned office evidence |
 |---|---|---|---|
@@ -82,7 +82,7 @@ Checkbook NYC exposes vendor/payee identities but not a general vendor-address f
 
 `data/curation/manifest.json` pins:
 
-- Common Crawl collection `CC-MAIN-2026-30`, bounded Greenhouse/Ashby queries, and output digests for 386 tenant candidates; Lever enters only through exact employer-owned careers links;
+- Common Crawl collection `CC-MAIN-2026-30`, bounded per-provider Greenhouse/Ashby queries, and output digests for 2,196 tenant candidates; Lever enters only through exact employer-owned careers links;
 - FY2025 Q1-Q4 DOL LCA disclosure/worksite pairs, byte sizes, SHA-256 digests, `CASE_NUMBER` join, and output digest for 4,296 employer candidates across 14,978 eligible cases;
 - rule/parser versions;
 - address nomination sources and limitations;

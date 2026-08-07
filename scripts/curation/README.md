@@ -9,7 +9,7 @@ An approved employer requires all of the following:
 1. A current anonymous Greenhouse, Ashby, or Lever board supported by the Worker adapters.
 2. At least one current five-borough role that passes the versioned technical-role classifier.
 3. An exact NYC address supported by an employer-owned office, headquarters, careers, contact, legal, or corporate page.
-4. Reviewed coordinates and a local logo copied from an employer-owned asset.
+4. Reviewed coordinates and a local logo copied from an employer-owned asset, with SHA-256, media type, and dimensions pinned.
 5. Canonical provider job URLs. No descriptions, raw payloads, application forms, or inferred compensation are retained.
 
 Job location labels, DOL worksites, geocoder results, ATS labels such as `NYC HQ`, and third-party directories never prove an office address by themselves.
@@ -60,7 +60,7 @@ Re-run public board and employer-evidence checks explicitly:
 bun scripts/curation/review-candidates.ts --live
 ```
 
-A live failure leaves the candidate pending; it does not silently retain approval.
+A live failure exits nonzero. Before release, maintainers must demote the affected registry/candidate entry and commit the updated review; the command does not mutate approval state automatically.
 
 ### Bounded Common Crawl ATS discovery
 
@@ -73,7 +73,7 @@ bun scripts/curation/discover-common-crawl.ts \
   --output .curation/common-crawl-tenants.json
 ```
 
-The output contains only Greenhouse/Ashby provider and tenant identifiers plus canonical digests. Query strings, fragments, credentials, and source URLs are not persisted. Lever candidates enter review only through an exact employer-owned careers link. The pinned run yielded 386 distinct tenant candidates; it is not a verified registry.
+The output contains only Greenhouse/Ashby provider and tenant identifiers plus canonical digests. Query strings, fragments, credentials, and source URLs are not persisted. Lever candidates enter review only through an exact employer-owned careers link. The pinned per-provider run yielded 2,196 distinct tenant candidates; it is not a verified registry.
 
 ### DOL LCA discovery
 

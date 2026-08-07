@@ -18,12 +18,13 @@
     ],
     "bounds": {
       "maxPagesPerProvider": 1,
-      "maxAcceptedRows": 5000
+      "maxAcceptedTenantsPerProvider": 5000,
+      "truncatedProviders": []
     },
     "purpose": "Candidate ATS tenant discovery only; Lever requires an exact employer-owned careers link",
-    "candidateCount": 386,
-    "candidateDigest": "95f761d254022f3fa134f7a0c0891bb554d57826c4baa52a323a30953565d4e6",
-    "outputSha256": "bf61077510bcb2b9a8549e8082b57a5175c99e091d0cc1d04b19c271198aaf5f"
+    "candidateCount": 2196,
+    "candidateDigest": "0568be7fea65946b71b0f22f9402f093109b0753d0e406a4d56b101d1e1de4d0",
+    "outputSha256": "fa3a8576a11d64d07a4580949cde5e3fab4f9d6118d93a8c4132843435e38ccd"
   },
   "dolLca": {
     "release": "FY2025 Q1-Q4 final annual union",
@@ -153,5 +154,5 @@
     "Built In, GLEIF, SEC metadata, NYC/NYS datasets, geocoders, and search snippets nominate or corroborate; they do not bypass employer-owned address review.",
     "Provider postings and office evidence are revalidated before registry promotion."
   ],
-  "candidatesSha256": "c43dec31f1e1d9b34c8e031b222e168dccea4fd92e3a8034bb14308c44cb6328"
+  "candidatesSha256": "43fa701cc21d5d3380de16a60fb92f5fa455cb6cd0c1a72fc236d7c2a36efb5a"
 }
