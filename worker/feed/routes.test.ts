@@ -571,13 +571,10 @@ describe('resumable cold feeds', () => {
 })
 
 describe('Worker feed integration', () => {
-  it('serves health and a complete local empty feed through the Worker entrypoint', async () => {
+  it('serves health through the Worker entrypoint without starting provider work', async () => {
     const health = await SELF.fetch('https://joam.test/api/health')
-    const feed = await SELF.fetch('https://joam.test/api/jobs/feed')
 
     expect(health.status).toBe(200)
     expect(await health.json()).toEqual({ status: 'ok', schemaVersion: 1 })
-    expect(feed.status).toBe(200)
-    expect(new TextDecoder().decode(await feed.arrayBuffer())).toContain('"type":"completion"')
   })
 })

@@ -382,12 +382,14 @@ describe('refresh Queue consumer', () => {
   it('requests Queue retry for unexpected D1/runtime failures without acknowledging success', async () => {
     const alpha = employer('alpha', 1)
     const queued = message({ runId: 'run-internal', companyId: alpha.id })
-    const claimFailure = new Error('internal d1 failure')
+    const claimFailure = new Error('internal d1 failure at https://db.test/?token=secret')
+    const logger = { info: vi.fn(), error: vi.fn() }
 
     await consumeRefreshMessage(
       queued,
       { DB: env.DB },
       dependencies([alpha], async () => snapshot(alpha), {
+        logger,
         repository: {
           claimBoardRun: vi.fn(async () => {
             throw claimFailure
@@ -398,6 +400,12 @@ describe('refresh Queue consumer', () => {
 
     expect(queued.retry).toHaveBeenCalledOnce()
     expect(queued.ack).not.toHaveBeenCalled()
+    const logged = JSON.parse(String(logger.error.mock.calls[0]?.[0]))
+    expect(logged).toMatchObject({
+      errorName: 'Error',
+      errorMessage: 'internal d1 failure at [redacted-url]',
+    })
+    expect(JSON.stringify(logged)).not.toContain('secret')
   })
 
   it('paces Lever through the injected scheduler without a real sleep', async () => {

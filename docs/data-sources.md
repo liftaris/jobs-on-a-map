@@ -1,102 +1,106 @@
-# Direct job-board data provenance
+# Job and office data provenance
 
-Job on a Map loads production listings directly from documented anonymous public job-board APIs. A curated company registry supplies stable company identities, reviewed board identifiers, logos, and application-owned NYC office anchors. Provider adapters validate and normalize listings in the browser. No job-data key, backend, database, board discovery, or company discovery is involved.
+Job on a Map serves a normalized same-origin NDJSON feed from a local-first Cloudflare Worker. The Worker refreshes only evidence-complete employers from documented anonymous Greenhouse, Ashby, and Lever boards. D1 stores normalized refresh/last-good state, Queues isolate one board operation per message, and KV stores the current deterministic feed. The browser never contacts provider hosts and does not persist job-board data in Cache Storage.
 
-The current runtime registry uses Greenhouse for all 20 companies. Ashby and Lever adapters implement the same reviewed configuration boundary and are ready for future registry entries, but neither provider is active in the current registry.
+The canonical provider posting remains authoritative for availability and full details. JOAM never persists provider descriptions, application forms, raw payloads, unsupported salary data, benefits, experience requirements, hybrid-policy claims, or commute claims.
 
-## Curated production registry
+## Approved production registry
 
-Board identifiers are retained in `src/data/company-registry.ts` and are never discovered at runtime.
+The production trust boundary is `src/data/approved-employer-registry.ts`. Each entry has a reviewed board identity, current eligible NYC role evidence, exact employer-owned office evidence, curated coordinates, and a local employer-owned logo asset.
 
-| Company | Provider | Reviewed board identifier |
+| Company | Provider | Reviewed board identifier | Employer-owned office evidence |
+|---|---|---|---|
+| Point72 | Greenhouse | `point72` | [Locations](https://point72.com/locations/) |
+| Mammoth Brands | Greenhouse | `mammothbrands` | [Terms](https://www.mammothbrands.com/termsofuse), [Harry's Inc. rebrand announcement](https://www.mammothbrands.com/news/press-release-harry-s-inc-rebrands-as-mammoth-brands-to-reflect-growing-portfolio-of-brands) |
+| Datadog | Greenhouse | `datadog` | [Contact and global headquarters](https://www.datadoghq.com/about/contact/) |
+| MongoDB | Greenhouse | `mongodb` | [Office locations](https://www.mongodb.com/company/office-locations) |
+| Ramp | Ashby | `ramp` | [Careers and corporate footer](https://ramp.com/careers) |
+| Spotify | Lever | `spotify` | [New York office](https://www.lifeatspotify.com/find-your-team/locations/new-york) |
+
+The prior 20-company browser registry remains only as deterministic test-fixture input. It is not a Worker ingestion trust boundary.
+
+Candidates with valid address evidence but no current supported board remain pending. The current review leaves The New York Times Company, Braze, and SoundCloud pending because their formerly observed board identifiers no longer resolve through a supported anonymous endpoint.
+
+## Provider contracts
+
+| Provider | Endpoint | Authentication | Canonical URL and retained fields |
+|---|---|---|---|
+| Greenhouse | `https://boards-api.greenhouse.io/v1/boards/{boardToken}/jobs` | None for public GET board data | `absolute_url`; source location and optional valid `first_published` |
+| Ashby | `https://api.ashbyhq.com/posting-api/job-board/{boardName}` | None for the public posting endpoint | `jobUrl`; primary/secondary locations and valid listed workplace/team/department/publication fields. The Worker sends an honest `JobOnAMap/0.1` user agent because anonymous generic requests currently receive `403`. |
+| Lever | `https://api.lever.co/v0/postings/{site}?mode=json` | None for public postings | `hostedUrl`; primary/all locations and valid workplace/team/department fields. Lever Queue work is paced by at least one second. |
+
+Every board response passes a strict provider adapter before D1 mutation. A complete successful fetch may deactivate missing prior jobs. A provider, deadline, or validation failure preserves the prior last-good jobs and source identity.
+
+## NYC location and technical-role eligibility
+
+Location and role rules are versioned. A provider job is retained in D1 when a primary or secondary provider label conservatively establishes one of New York City's five boroughs:
+
+- Manhattan
+- Brooklyn
+- Queens
+- the Bronx
+- Staten Island
+
+Generic remote-US, New York State, metro-area, Long Island, New Jersey, and ambiguous labels are excluded unless an exact provider-label override has been reviewed and checked in. Job location labels do not prove an employer office.
+
+D1 retains both role-eligible and role-ineligible NYC jobs from a complete board fetch so classification remains auditable. Only eligible technical families enter the published feed. Families include engineering, data/AI, infrastructure/SRE/DevOps, security, IT/QA, product, product/UX design, solutions architecture/engineering, and technical support. Ambiguous business, brand, marketing, sales, operations, and people roles remain excluded unless reviewed by exact provider-job override.
+
+## Refresh, publication, and browser behavior
+
+- Scheduled and request refreshes create or reuse one active D1 run.
+- One plain `{ runId, companyId }` Queue message owns each approved board.
+- Complete board work has a 15-second deadline and a token-fenced lease so stale consumers cannot overwrite a reclaimed attempt.
+- Successful and failed terminal transitions are idempotent and counted once.
+- The final consumer atomically builds a validated deterministic NDJSON feed, writes KV, then commits the D1 publication pointer.
+- Warm browser requests stream the KV object without buffering.
+- A true cold request emits append-only company/error records from D1 and returns a stable continuation cursor when bounded polling expires.
+- The browser validates every NDJSON record and preserves immutable accumulated companies/jobs across continuation requests.
+
+The feed is `no-store` in the browser. KV/D1 provide shared last-good state; per-visitor browser caches are not used.
+
+## Office addresses and coordinates
+
+Office evidence is separate from job eligibility. Every published employer requires an exact address on an employer-owned office, headquarters, careers, contact, legal, or corporate page. Coordinates are curated map anchors produced after address review. They are not evidence that every posting, team, or employee is assigned to that building.
+
+Public datasets and directories are nomination/corroboration sources only:
+
+| Source | Address semantics | Use |
 |---|---|---|
-| Squarespace | Greenhouse | `squarespace` |
-| Cockroach Labs | Greenhouse | `cockroachlabs` |
-| Yext | Greenhouse | `yext` |
-| VTS | Greenhouse | `vts` |
-| SeatGeek | Greenhouse | `seatgeek` |
-| TripleLift | Greenhouse | `triplelift` |
-| DoubleVerify | Greenhouse | `doubleverify` |
-| Maven Clinic | Greenhouse | `mavenclinic` |
-| Formation Bio | Greenhouse | `formationbio` |
-| Fireblocks | Greenhouse | `fireblocks` |
-| Fanatics | Greenhouse | `fanaticsinc` |
-| Glossier | Greenhouse | `glossier` |
-| Peloton | Greenhouse | `peloton` |
-| Lyft | Greenhouse | `lyft` |
-| Asana | Greenhouse | `asana` |
-| Pinterest | Greenhouse | `pinterest` |
-| Algolia | Greenhouse | `algolia` |
-| Klaviyo | Greenhouse | `klaviyo` |
-| Mixpanel | Greenhouse | `mixpanel` |
-| Komodo Health | Greenhouse | `komodohealth` |
+| [NYC SBS Certified Business List `ci93-uc8s`](https://data.cityofnewyork.us/d/ci93-uc8s) | Certified business and mailing address, website, coordinates, BIN/BBL | High-value NYC candidate/domain join |
+| [NYC DCWP Issued Licenses `w7w3-xahh`](https://data.cityofnewyork.us/d/w7w3-xahh) | Licensed premises | Covered-category nomination |
+| [NYS Active Corporations `n9v6-gdp6`](https://data.ny.gov/d/n9v6-gdp6) and [address history `2tms-hftb`](https://data.ny.gov/d/2tms-hftb) | Registration/process/agent/CEO/principal-office address by record type | Legal-name and DOS-ID corroboration |
+| [GLEIF LEI](https://api.gleif.org/api/v1/lei-records) | Legal and headquarters address | Strong nomination when current; records can be stale or wrong |
+| [SEC EDGAR Submissions](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) | Filer business/mailing metadata; filing cover pages may label principal executive office | Regulatory corroboration |
+| [DOL OFLC disclosures](https://www.dol.gov/agencies/eta/foreign-labor/performance) | Employer/application and worker-worksite locations | NYC-employment nomination, never office proof |
+| [Built In NYC](https://www.builtinnyc.com/companies) | Company/city profiles and official-domain links; exact streets are inconsistent | Manual nomination/domain discovery only |
 
-## Provider contract
+Built In is not scraped or redistributed. Its current terms restrict crawling/scraping and substantial copying. A reviewer may use a public profile to identify an official employer domain. Automated evidence discovery then reads permitted employer-domain robots/sitemaps and a bounded set of contact, locations, offices, careers, privacy, terms, legal, or imprint pages. JSON-LD `Organization`/`PostalAddress` and visible footer addresses are candidates for human review.
 
-All three adapters use anonymous GET requests to documented public endpoints. They retain only validated JOAM fields and the provider's canonical posting URL.
+Checkbook NYC exposes vendor/payee identities but not a general vendor-address field. WARN addresses are impacted work sites. PLUTO, DOB, and DOF describe parcels, buildings, permits, or owners rather than a complete tenant directory.
 
-| Provider | Documented endpoint | Authentication | Canonical URL | Location and workplace semantics | Publication semantics |
-|---|---|---|---|---|---|
-| Greenhouse | `https://boards-api.greenhouse.io/v1/boards/{boardToken}/jobs` | None for public GET board data | `absolute_url` | `location.name` is the source location. Workplace type remains `unknown`; no detail-page request is made. | Optional `first_published` is retained when valid. |
-| Ashby | `https://api.ashbyhq.com/posting-api/job-board/{boardName}` | None for the public posting endpoint | `jobUrl` | The primary `location` and `secondaryLocations` are considered. Listed jobs may retain documented workplace type, team, and department values when valid. | Optional `publishedAt` is retained when valid. |
-| Lever | `https://api.lever.co/v0/postings/{site}?mode=json` | None for public postings | `hostedUrl` | `categories.location` and `categories.allLocations` are considered. Documented workplace type, team, and department values are retained when valid. | The current adapter does not assign a publication time because the response fields used here are not treated as canonical publication semantics. |
+## Reproducible curation
 
-### NYC eligibility
+`data/curation/manifest.json` pins:
 
-A posting is eligible only when at least one provider-supplied primary or secondary location label contains the conservative term `New York`, `NYC`, or `Manhattan`, case-insensitively.
+- Common Crawl collection `CC-MAIN-2026-30` and bounded ATS queries;
+- FY2025 Q1-Q4 DOL LCA source URLs, byte sizes, and SHA-256 digests;
+- rule/parser versions;
+- address nomination sources and limitations;
+- the digest of `data/curation/candidates.json`.
 
-- A generic remote-US posting is excluded.
-- A remote or hybrid posting with an explicit eligible NYC location remains eligible, but workplace type does not prove office attendance.
-- The filter does not expand `New York` into Brooklyn, Queens, the Bronx, Staten Island, New Jersey, or a broader metro-area rule.
-- An eligible posting is attached to the selected company's curated office anchor for map navigation only.
+`scripts/curation/README.md` documents offline/live review and bounded Common Crawl/DOL commands. Candidate discovery never promotes directly into the registry. `scripts/curation/review-candidates.ts --live` rechecks exact board identity, representative current role, employer-owned address text, and local logo assets.
 
-### Canonical HTTPS policy
+## Testing and map-media boundary
 
-Canonical posting links must resolve to validated HTTPS URLs supplied by the provider. Ashby `jobUrl` and Lever `hostedUrl` values must already be HTTPS.
+Standard Vitest and Playwright use `VITE_JOB_DATA_TEST_MODE=1` with deterministic local fixtures. They make no provider requests. Worker tests use local Miniflare D1, KV, and Queue bindings with the real migration.
 
-Some Greenhouse custom boards were observed returning an HTTP `absolute_url` that permanently redirects to the identical URL over HTTPS. For that evidence-based case, the Greenhouse adapter upgrades only the protocol from HTTP to HTTPS. The host, path, query, and fragment remain unchanged. The application does not invent routes, swap domains, or perform arbitrary canonical URL rewriting.
-
-## Browser cache and freshness
-
-The production data source uses browser Cache Storage directly, without a service worker. It stores one versioned, normalized JSON snapshot per board and evaluates each snapshot against a six-hour TTL when job data loads on app mount or retry. Cached values contain only JOAM's normalized fields. Raw provider payloads and full descriptions are discarded before persistence.
-
-- **Cold start:** Boards without cache entries are fetched before initial loading settles. Successful boards remain usable if another board fails.
-- **Fresh cache:** On a load or retry, a board younger than six hours renders without a provider request.
-- **Stale cache:** On a load or retry, a board six hours old or older revalidates during that load. Its cached snapshot renders immediately only when every configured board has a cache entry; if any board is uncached, initial loading awaits all initial provider work in both the stale-revalidation and missing-board fetch queues before the first aggregate ready or partial state is emitted.
-- **Refresh failure with cache:** Valid cached jobs remain visible and the board is reported as stale.
-- **Failure without cache:** That board is omitted, successful boards remain visible, and the interface reports partial data.
-- **Total failure without cache:** The interface shows a job-data error with a retry action.
-
-A board's `fetchedAt` timestamp records when a successful response was normalized. Each job's retrieval date is derived from that board timestamp, and the aggregate date is the oldest retrieval date among boards contributing data. Retrieval time is not proof that a posting remains open, and publication time is retained only when the provider exposes a field with the required semantics. The canonical posting remains the authority for current availability and full details.
-
-## Runtime evidence and automation policy
-
-On 2026-08-06, all 20 configured Greenhouse feeds returned successfully, and representative browser cross-origin requests to the Greenhouse provider API host were observed to succeed. This evidence does not claim that every configured feed request was individually CORS-verified. A fixed job total is intentionally not recorded because provider inventories change continuously.
-
-Automation stays within documented public APIs:
-
-- Greenhouse requests use the documented Job Board API. The API host's robots policy disallows `/embed/`, not the board endpoint used here.
-- Lever requests use the documented Postings API. Requests are serialized per provider host, and Lever calls observe its advertised `Crawl-delay: 1`.
-- Ashby's documented posting endpoint is intended to populate public careers pages. The application uses only that configured endpoint and performs no board discovery or crawling.
-
-Standard Vitest and Playwright runs use the explicit deterministic source in `src/test/fixtures/job-data-source.ts` with `src/test/fixtures/job-dataset.ts`. They are zero-network for both job boards and maps, and they make no provider calls.
-
-## Office anchors and map imagery
-
-Primary NYC office addresses are hand-curated application data. Their coordinates were geocoded once and checked in; the runtime does not call a geocoder. An office anchor supports map navigation but is not a claim that a posting, team, or employee reports to that building.
-
-Google Maps, Street View, and Aerial View load at runtime. Their imagery, Aerial View media, and short-lived signed media URLs are not persisted as thumbnails, downloads, screenshots, caches, or application data. Runtime imagery is not evidence of a posting's office assignment.
-
-## Cloudflare boundary
-
-A local PoC or low-traffic static Cloudflare Pages deployment can use direct browser requests. Browser Cache Storage is per visitor, so it does not reduce provider traffic across users.
-
-Before meaningful public traffic, provider fetching should move behind a same-origin Cloudflare Worker or Pages Function that applies the same normalization contract and uses a shared cache. No Worker, Pages Function, deployment configuration, or shared cache is implemented yet.
+Google Maps, Street View, and Aerial View load at runtime. Google imagery, Aerial View media, and short-lived signed media URLs are not persisted as evidence, thumbnails, or application data.
 
 ## First-party references
 
 - [Greenhouse Job Board API](https://developers.greenhouse.io/job-board.html)
-- [Greenhouse API-host robots policy](https://boards-api.greenhouse.io/robots.txt)
 - [Ashby public job posting API](https://developers.ashbyhq.com/docs/public-job-posting-api)
 - [Lever Postings API](https://hire.lever.co/developer/documentation)
-- [Lever API-host robots policy](https://api.lever.co/robots.txt)
+- [Cloudflare D1](https://developers.cloudflare.com/d1/)
+- [Cloudflare Queues](https://developers.cloudflare.com/queues/)
+- [Cloudflare KV](https://developers.cloudflare.com/kv/)

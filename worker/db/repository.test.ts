@@ -308,7 +308,10 @@ describe('D1 refresh repository', () => {
 
   it('persists complete successes, retains ineligible NYC jobs, and deactivates only missing jobs', async () => {
     const company = employer('alpha', 1)
-    const stale = job(company, 'stale')
+    const stale = job(company, 'stale', {
+      title: 'Software Engineer stale  ',
+      publishedAt: '2026-08-01T09:30:00-04:00',
+    })
     const excluded = job(company, 'excluded', { title: 'Operations Coordinator' })
     const run1 = await createRun([company], 'run-success-1')
 
@@ -337,16 +340,32 @@ describe('D1 refresh repository', () => {
     ).toBe(false)
 
     const firstJobs = await env.DB.prepare(
-      'SELECT id, active, role_eligible, role_family FROM jobs ORDER BY id',
+      'SELECT id, title, active, published_at, role_eligible, role_family FROM jobs ORDER BY id',
     ).all<{
       id: string
+      title: string
       active: number
+      published_at: string | null
       role_eligible: number
       role_family: string | null
     }>()
     expect(firstJobs.results).toEqual([
-      { id: excluded.id, active: 1, role_eligible: 0, role_family: null },
-      { id: stale.id, active: 1, role_eligible: 1, role_family: 'engineering' },
+      {
+        id: excluded.id,
+        title: excluded.title,
+        active: 1,
+        published_at: '2026-08-05T12:00:00.000Z',
+        role_eligible: 0,
+        role_family: null,
+      },
+      {
+        id: stale.id,
+        title: 'Software Engineer stale',
+        active: 1,
+        published_at: '2026-08-01T09:30:00-04:00',
+        role_eligible: 1,
+        role_family: 'engineering',
+      },
     ])
     expect(await listPublishableJobs(env.DB)).toMatchObject([{ id: stale.id }])
 

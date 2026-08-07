@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Company } from '../types'
-import { parseAshbyBoard } from './ashby'
+import { fetchAshbyBoard, parseAshbyBoard } from './ashby'
 import { parseGreenhouseBoard } from './greenhouse'
 import { parseLeverBoard } from './lever'
 import { LOCATION_RULE_VERSION } from './location'
@@ -153,6 +153,8 @@ const cases = [
   },
 ] as const
 
+afterEach(() => vi.restoreAllMocks())
+
 describe('job-board adapter contract', () => {
   it.each(cases)('$provider normalizes one eligible job', (contractCase) => {
     const snapshot = contractCase.parse()
@@ -200,5 +202,25 @@ describe('job-board adapter contract', () => {
     expect(job).not.toHaveProperty('descriptionHtml')
     expect(job).not.toHaveProperty('descriptionPlain')
     expect(contractCase.parseMalformed).toThrow()
+  })
+
+  it('identifies the Worker honestly when requesting the anonymous Ashby board', async () => {
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(ashbyPayload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    const controller = new AbortController()
+
+    await fetchAshbyBoard(ashbyConfig, company, controller.signal)
+
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://api.ashbyhq.com/posting-api/job-board/fixture-board',
+      {
+        signal: controller.signal,
+        headers: { Accept: 'application/json', 'User-Agent': 'JobOnAMap/0.1' },
+      },
+    )
   })
 })

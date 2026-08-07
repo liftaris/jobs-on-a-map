@@ -16,6 +16,7 @@ const familyCases: Array<[RoleClassificationInput, string, string]> = [
   ],
   [{ title: 'Application Security Engineer' }, 'security', 'include.security'],
   [{ title: 'QA Automation Engineer' }, 'it-qa', 'include.it-qa'],
+  [{ title: 'Manager, Quality Validation Engineering' }, 'it-qa', 'include.it-qa'],
   [{ title: 'Technical Product Manager' }, 'product', 'include.product'],
   [{ title: 'Senior Product Designer' }, 'product-ux-design', 'include.product-ux-design'],
   [

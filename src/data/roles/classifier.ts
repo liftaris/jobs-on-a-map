@@ -131,7 +131,7 @@ export function classifyRole(
     return include('technical-support', 'include.technical-support')
   }
   if (
-    /\b(?:qa automation|quality assurance|qa engineer|test engineer|software tester|it support|systems administrator|network administrator)\b/.test(
+    /\b(?:qa automation|quality assurance|quality validation engineering?|qa engineer|test engineer|software tester|it support|systems administrator|network administrator)\b/.test(
       context,
     )
   ) {

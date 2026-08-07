@@ -49,6 +49,8 @@ const ROLE_FAMILIES = [
 ] as const
 const TERMINAL_BOARD_STATES = ['succeeded', 'failed'] as const
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/
+const SOURCE_TIMESTAMP =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
 export const BOARD_RUN_LEASE_MS = 5 * 60 * 1_000
 export const D1_JSON_CHUNK_SIZE = 100
 const D1_MAX_BATCH_QUERIES = 50
@@ -213,6 +215,12 @@ function assertTimestamp(value: string, name: string): void {
   }
 }
 
+function assertSourceTimestamp(value: string, name: string): void {
+  if (!SOURCE_TIMESTAMP.test(value) || Number.isNaN(Date.parse(value))) {
+    throw new Error(`${name} must be an ISO timestamp with an explicit offset`)
+  }
+}
+
 function assertDateOnly(value: string, name: string): void {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     throw new Error(`${name} must be a date in YYYY-MM-DD form`)
@@ -285,7 +293,7 @@ function assertJob(job: Job, employer: ApprovedEmployer): void {
   if (!job.sourceUrl.startsWith('https://')) throw new Error(`Job ${job.id} must use an HTTPS URL`)
   assertDateOnly(job.capturedAt, `job ${job.id} capturedAt`)
   if (job.publishedAt !== undefined) {
-    assertTimestamp(job.publishedAt, `job ${job.id} publishedAt`)
+    assertSourceTimestamp(job.publishedAt, `job ${job.id} publishedAt`)
   }
   if (
     job.borough === undefined ||
@@ -495,10 +503,10 @@ export async function applySuccessfulBoard(
   )`
   const jobRows = jobs.map(({ job, decision }) => ({
     id: job.id,
-    title: job.title,
-    locationLabel: job.locationLabel,
-    team: job.team ?? null,
-    department: job.department ?? null,
+    title: job.title.trim(),
+    locationLabel: job.locationLabel.trim(),
+    team: job.team?.trim() ?? null,
+    department: job.department?.trim() ?? null,
     workplaceType: job.workplaceType,
     source: job.source,
     sourceUrl: job.sourceUrl,

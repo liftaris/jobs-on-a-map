@@ -74,6 +74,17 @@ function log(
   logger[level](JSON.stringify(record))
 }
 
+function internalErrorFields(error: unknown): { errorName: string; errorMessage: string } {
+  const normalized = error instanceof Error ? error : new Error('Unknown internal error')
+  return {
+    errorName: normalized.name.slice(0, 80),
+    errorMessage: normalized.message
+      .replace(/https?:\/\/\S+/gi, '[redacted-url]')
+      .replace(/(token|key|secret|password)=[^\s&]+/gi, '$1=[redacted]')
+      .slice(0, 300),
+  }
+}
+
 function findEmployer(
   registry: readonly ApprovedEmployer[],
   companyId: string,
@@ -266,7 +277,7 @@ export async function consumeRefreshMessage(
         'failed',
       )
     }
-  } catch {
+  } catch (error) {
     message.retry()
     log(logger, 'error', {
       event: 'refresh-message-retry',
@@ -274,6 +285,7 @@ export async function consumeRefreshMessage(
       runId: queueMessage.runId,
       companyId: queueMessage.companyId,
       status: 'internal-error',
+      ...internalErrorFields(error),
     })
   }
 }

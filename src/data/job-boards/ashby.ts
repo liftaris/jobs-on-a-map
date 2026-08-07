@@ -111,7 +111,13 @@ export async function fetchAshbyBoard(
   const boardName = expectString(config.boardName, 'Ashby board name')
   const response = await fetch(
     `https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(boardName)}`,
-    { signal },
+    {
+      signal,
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'JobOnAMap/0.1',
+      },
+    },
   )
 
   if (!response.ok) {

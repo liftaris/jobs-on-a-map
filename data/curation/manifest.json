@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "runDate": "2026-08-07",
+  "registryVersion": "2026-08-07.1",
+  "parserVersions": {
+    "commonCrawl": "1.0.0",
+    "dolLca": "1.0.0",
+    "candidateReview": "1.0.0",
+    "locationRules": "2026-08-06.1",
+    "roleRules": "2026-08-06.1"
+  },
+  "commonCrawl": {
+    "collection": "CC-MAIN-2026-30",
+    "indexUrl": "https://index.commoncrawl.org/CC-MAIN-2026-30-index",
+    "queries": [
+      "job-boards.greenhouse.io/*",
+      "jobs.ashbyhq.com/*",
+      "jobs.lever.co/*"
+    ],
+    "purpose": "Candidate ATS tenant discovery only",
+    "outputDigest": null
+  },
+  "dolLca": {
+    "release": "FY2025 Q1-Q4 final annual union",
+    "joinKey": "CASE_NUMBER",
+    "technicalSocPrefixes": ["15-", "17-"],
+    "sources": [
+      {
+        "url": "https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Disclosure_Data_FY2025_Q1.xlsx",
+        "bytes": 87690398,
+        "sha256": "17c08eccf8b2d543f502553f502b8165d85e3e93d86de6f7dbaed3e87c86911d"
+      },
+      {
+        "url": "https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Disclosure_Data_FY2025_Q2.xlsx",
+        "bytes": 106951050,
+        "sha256": "bc5aaf90fa89ee2666757fe8b065ae95a8b40dde785df04adba226b4fb388d30"
+      },
+      {
+        "url": "https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Disclosure_Data_FY2025_Q3.xlsx",
+        "bytes": 143867250,
+        "sha256": "fcabedf38c8cc3036334b7d38981878d29afb3d8ad7455ec12f127ed091a0d5e"
+      },
+      {
+        "url": "https://www.dol.gov/sites/dolgov/files/ETA/oflc/pdfs/LCA_Disclosure_Data_FY2025_Q4.xlsx",
+        "bytes": 79134156,
+        "sha256": "81ebf97d471014b91ae685cb7eb505369d7c80af2de67944ddd7531814976370"
+      }
+    ],
+    "outputDigest": null
+  },
+  "officeNominationSources": [
+    {
+      "name": "NYC SBS Certified Business List",
+      "url": "https://data.cityofnewyork.us/resource/ci93-uc8s.json",
+      "datasetId": "ci93-uc8s",
+      "addressSemantics": "certified business address",
+      "approvalGrade": false
+    },
+    {
+      "name": "NYC DCWP Issued Licenses",
+      "url": "https://data.cityofnewyork.us/resource/w7w3-xahh.json",
+      "datasetId": "w7w3-xahh",
+      "addressSemantics": "licensed premises",
+      "approvalGrade": false
+    },
+    {
+      "name": "NYS Active Corporations",
+      "url": "https://data.ny.gov/resource/n9v6-gdp6.json",
+      "datasetId": "n9v6-gdp6",
+      "addressSemantics": "entity filing address; often process or registration address",
+      "approvalGrade": false
+    },
+    {
+      "name": "NYS Corporation Address History",
+      "url": "https://data.ny.gov/resource/2tms-hftb.json",
+      "datasetId": "2tms-hftb",
+      "addressSemantics": "service, registered agent, CEO, or principal executive office by address type",
+      "approvalGrade": false
+    },
+    {
+      "name": "GLEIF LEI",
+      "url": "https://api.gleif.org/api/v1/lei-records",
+      "datasetId": null,
+      "addressSemantics": "legal and headquarters addresses",
+      "approvalGrade": false
+    },
+    {
+      "name": "SEC EDGAR Submissions",
+      "url": "https://data.sec.gov/submissions/",
+      "datasetId": null,
+      "addressSemantics": "filer business and mailing address; underlying filing may identify principal executive office",
+      "approvalGrade": false
+    },
+    {
+      "name": "Built In NYC",
+      "url": "https://www.builtinnyc.com/companies",
+      "datasetId": null,
+      "addressSemantics": "company and city/location nomination; exact street addresses are inconsistent",
+      "approvalGrade": false
+    }
+  ],
+  "approvalPolicy": {
+    "requiresSupportedAnonymousBoard": true,
+    "requiresCurrentEligibleNycRole": true,
+    "requiresEmployerOwnedExactAddress": true,
+    "requiresLocalEmployerLogo": true,
+    "thirdPartyDirectoriesNominateOnly": true
+  },
+  "limitations": [
+    "The candidate universe is a finite dated union, not all NYC employers.",
+    "DOL worksites and job location labels do not prove an employer office.",
+    "Legal, registered-agent, licensing, and vendor addresses may not be staffed offices.",
+    "Built In, GLEIF, SEC metadata, NYC/NYS datasets, geocoders, and search snippets nominate or corroborate; they do not bypass employer-owned address review.",
+    "Provider postings and office evidence are revalidated before registry promotion."
+  ],
+  "candidatesSha256": "3ae98639d1a90f0e3c3ced8beb900e06fdb006c9c5cf429251b8d2d2f1a906b0"
+}

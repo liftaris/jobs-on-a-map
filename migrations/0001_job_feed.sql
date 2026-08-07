@@ -138,7 +138,7 @@ CREATE TABLE jobs (
   workplace_type TEXT NOT NULL CHECK (workplace_type IN ('onsite', 'hybrid', 'remote', 'unknown')),
   source TEXT NOT NULL CHECK (source IN ('greenhouse', 'ashby', 'lever', 'company')),
   source_url TEXT NOT NULL CHECK (substr(source_url, 1, 8) = 'https://'),
-  published_at TEXT CHECK (published_at IS NULL OR published_at GLOB '????-??-??T??:??:??*Z'),
+  published_at TEXT CHECK (published_at IS NULL OR julianday(published_at) IS NOT NULL),
   captured_at TEXT NOT NULL CHECK (captured_at GLOB '????-??-??'),
   borough TEXT NOT NULL CHECK (borough IN ('manhattan', 'brooklyn', 'queens', 'bronx', 'staten-island')),
   location_rule_id TEXT NOT NULL CHECK (length(location_rule_id) > 0),
