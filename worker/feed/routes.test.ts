@@ -1,0 +1,583 @@
+import { SELF } from 'cloudflare:test'
+import { env } from 'cloudflare:workers'
+import { describe, expect, it, vi } from 'vitest'
+
+import { FEED_MEDIA_TYPE } from '../../src/data/feed/protocol'
+import type { BoardSnapshot } from '../../src/data/job-boards/types'
+import type { ApprovedEmployer } from '../../src/data/registry/types'
+import { classifyRole } from '../../src/data/roles/classifier'
+import type { Job } from '../../src/data/types'
+import {
+  applySuccessfulBoard,
+  claimBoardRun,
+  claimRunFinalization,
+  createOrReuseRefreshRun,
+  readPublicationState,
+} from '../db/repository'
+import type { ColdProgress, PublishedCompanyData, RefreshRun } from '../db/types'
+import { buildColdFeedSegment, ColdFeedInterrupted } from './cold-stream'
+import {
+  buildFeedRecords,
+  encodeFeedRecords,
+  publishFinalizedRun,
+  type FeedRunState,
+} from './publish'
+import { handleFeedRequest, handleRefreshRequest } from './routes'
+
+const T0 = '2026-08-06T10:00:00.000Z'
+const T1 = '2026-08-06T10:01:00.000Z'
+
+function publishedCompany(id: string, sequence: number): PublishedCompanyData {
+  return {
+    sequence,
+    company: {
+      id,
+      name: `${id} Incorporated`,
+      domain: `${id}.example`,
+      logoPath: `/logos/${id}.svg`,
+      office: {
+        label: `${id} NYC`,
+        address: `${sequence} Broadway, New York, NY 10001`,
+        latitude: 40.71 + sequence / 10_000,
+        longitude: -74.01 - sequence / 10_000,
+      },
+    },
+    source: {
+      provider: 'greenhouse',
+      boardId: `${id}-board`,
+      lastGoodAt: T1,
+      state: 'fresh',
+    },
+    jobs: [
+      {
+        sequence,
+        companyId: id,
+        companyName: `${id} Incorporated`,
+        companyDomain: `${id}.example`,
+        logoPath: `/logos/${id}.svg`,
+        officeLabel: `${id} NYC`,
+        officeAddress: `${sequence} Broadway, New York, NY 10001`,
+        officeBorough: 'manhattan',
+        officeLatitude: 40.71 + sequence / 10_000,
+        officeLongitude: -74.01 - sequence / 10_000,
+        id: `greenhouse:${id}-board:job-1`,
+        title: 'Software Engineer',
+        locationLabel: 'New York, NY',
+        team: 'Engineering',
+        department: null,
+        workplaceType: 'hybrid',
+        source: 'greenhouse',
+        sourceUrl: `https://boards.example/${id}/job-1`,
+        publishedAt: null,
+        capturedAt: '2026-08-06',
+        borough: 'manhattan',
+        locationRuleId: 'alias.manhattan',
+        locationRuleVersion: '2026-08-06.1',
+        roleFamily: 'engineering',
+        roleRuleId: 'include.engineering',
+        roleRuleVersion: '2026-08-06.1',
+      },
+    ],
+  }
+}
+
+function runState(overrides: Partial<FeedRunState> = {}): FeedRunState {
+  return {
+    runId: 'run-1',
+    generatedAt: T1,
+    expectedCount: 2,
+    failedCount: 0,
+    ...overrides,
+  }
+}
+
+function refreshRun(overrides: Partial<RefreshRun> = {}): RefreshRun {
+  return {
+    id: 'run-1',
+    source: 'request',
+    state: 'running',
+    expectedCount: 2,
+    settledCount: 2,
+    successfulCount: 2,
+    failedCount: 0,
+    createdAt: T0,
+    startedAt: T0,
+    completedAt: null,
+    publishedAt: null,
+    publicationKey: null,
+    publicationVersion: null,
+    ...overrides,
+  }
+}
+
+function queueBinding() {
+  return { sendBatch: vi.fn(async () => undefined) }
+}
+
+function approvedEmployer(): ApprovedEmployer {
+  return {
+    sequence: 1,
+    id: 'alpha',
+    name: 'Alpha Incorporated',
+    domain: 'alpha.example',
+    logo: {
+      path: '/logos/alpha.svg',
+      sourceUrl: 'https://alpha.example/logo.svg',
+      verifiedAt: '2026-08-06',
+    },
+    office: {
+      label: 'Alpha NYC',
+      address: '1 Broadway, New York, NY 10001',
+      borough: 'manhattan',
+      latitude: 40.71,
+      longitude: -74.01,
+      evidence: [
+        { url: 'https://alpha.example/contact', kind: 'office', verifiedAt: '2026-08-06' },
+      ],
+    },
+    board: {
+      provider: 'greenhouse',
+      boardToken: 'alpha-board',
+      sourceUrl: 'https://alpha.example/careers',
+      verifiedAt: '2026-08-06',
+    },
+  }
+}
+
+describe('published Worker feeds', () => {
+  it('encodes deterministic bytes for shuffled company rows', () => {
+    const alpha = publishedCompany('alpha', 1)
+    const beta = publishedCompany('beta', 2)
+
+    const first = encodeFeedRecords(buildFeedRecords(runState(), [beta, alpha], []))
+    const second = encodeFeedRecords(buildFeedRecords(runState(), [alpha, beta], []))
+
+    expect(first).toBe(second)
+    expect(first.indexOf('alpha Incorporated')).toBeLessThan(first.indexOf('beta Incorporated'))
+  })
+
+  it('validates generated envelopes before KV mutation', async () => {
+    const invalid = publishedCompany('alpha', 1)
+    invalid.company.logoPath = 'https://alpha.example/unapproved.svg'
+    const putFeed = vi.fn(async () => undefined)
+    const commit = vi.fn(async () => true)
+
+    await expect(
+      publishFinalizedRun(
+        { DB: env.DB, JOB_FEED: { put: vi.fn(async () => undefined) } },
+        'run-1',
+        {
+          readRunState: vi.fn(async () => runState({ expectedCount: 1 })),
+          listCompanies: vi.fn(async () => [invalid]),
+          readFailures: vi.fn(async () => []),
+          putFeed,
+          commit,
+        },
+      ),
+    ).rejects.toThrow(/logoPath/i)
+    expect(putFeed).not.toHaveBeenCalled()
+    expect(commit).not.toHaveBeenCalled()
+  })
+
+  it('writes validated deterministic bytes before committing the D1 publication pointer', async () => {
+    const events: string[] = []
+    const putFeed = vi.fn(async () => {
+      events.push('put')
+    })
+    const commit = vi.fn(async () => {
+      events.push('commit')
+      return true
+    })
+
+    const result = await publishFinalizedRun(
+      { DB: env.DB, JOB_FEED: { put: vi.fn(async () => undefined) } },
+      'run-1',
+      {
+        readRunState: vi.fn(async () => runState({ expectedCount: 1 })),
+        listCompanies: vi.fn(async () => [publishedCompany('alpha', 1)]),
+        readFailures: vi.fn(async () => []),
+        putFeed,
+        commit,
+      },
+    )
+
+    expect(events).toEqual(['put', 'commit'])
+    expect(result).toMatchObject({
+      key: 'feeds/v1/run-1.ndjson',
+      companyCount: 1,
+      jobCount: 1,
+      errorCount: 0,
+    })
+  })
+
+  it('publishes retained last-good data instead of a duplicate error identity', () => {
+    const retained = publishedCompany('alpha', 1)
+    retained.source.state = 'retained'
+    const records = buildFeedRecords(runState({ failedCount: 2 }), [retained], [
+      {
+        sequence: 1,
+        companyId: 'alpha',
+        provider: 'greenhouse',
+        boardId: 'alpha-board',
+        code: 'timeout',
+        message: 'Board operation timed out',
+      },
+      {
+        sequence: 2,
+        companyId: 'beta',
+        provider: 'lever',
+        boardId: 'beta-board',
+        code: 'timeout',
+        message: 'Board operation timed out',
+      },
+    ])
+
+    expect(records.map((record) => record.type)).toEqual([
+      'feed',
+      'company',
+      'error',
+      'completion',
+    ])
+  })
+
+  it('publishes through real local D1 and KV bindings', async () => {
+    const employer = approvedEmployer()
+    const run = await createOrReuseRefreshRun(env.DB, 'test', [employer], T0, () => 'run-real')
+    const claim = await claimBoardRun(env.DB, run.id, employer.id, T0, 60_000, () => 'real-token')
+    if (claim === null) throw new Error('Expected board claim')
+    const job: Job = {
+      id: 'greenhouse:alpha-board:job-1',
+      companyId: employer.id,
+      title: 'Software Engineer',
+      locationLabel: 'New York, NY',
+      workplaceType: 'hybrid',
+      source: 'greenhouse',
+      sourceUrl: 'https://boards.example/alpha/job-1',
+      capturedAt: '2026-08-06',
+      borough: 'manhattan',
+      locationRuleId: 'alias.manhattan',
+      locationRuleVersion: '2026-08-06.1',
+    }
+    const snapshot: BoardSnapshot = {
+      cacheKey: 'greenhouse:alpha-board',
+      companyId: employer.id,
+      provider: 'greenhouse',
+      fetchedAt: T1,
+      jobs: [job],
+    }
+    const decision = classifyRole({ providerJobId: 'job-1', title: job.title })
+    expect(
+      await applySuccessfulBoard(
+        env.DB,
+        run.id,
+        employer,
+        snapshot,
+        [{ job, decision }],
+        claim.token,
+        T1,
+      ),
+    ).toBe(true)
+    expect(await claimRunFinalization(env.DB, run.id, T1)).toBe(true)
+
+    const published = await publishFinalizedRun(env, run.id)
+    const stored = await env.JOB_FEED.get(published.key, { type: 'arrayBuffer' })
+
+    expect(stored).not.toBeNull()
+    expect(new TextDecoder().decode(stored ?? new ArrayBuffer(0))).toContain('"type":"company"')
+    expect(await readPublicationState(env.DB)).toMatchObject({
+      runId: run.id,
+      key: published.key,
+      totalCompanies: 1,
+      totalJobs: 1,
+    })
+  })
+})
+
+describe('feed routes', () => {
+  it('forwards a warm KV stream without buffering it in the route', async () => {
+    const bytes = new TextEncoder().encode('{"type":"feed"}\n')
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes)
+        controller.close()
+      },
+    })
+    const get = vi.fn(async () => stream)
+    const startRun = vi.fn()
+    const response = await handleFeedRequest(
+      new Request('https://joam.test/api/jobs/feed'),
+      { DB: env.DB, JOB_REFRESH_QUEUE: queueBinding(), JOB_FEED: { get } },
+      {
+        registry: [],
+        startRun,
+        readPublication: vi.fn(async () => ({
+          key: 'feeds/v1/run-warm.ndjson',
+          schemaVersion: 1,
+          runId: 'run-warm',
+          generatedAt: T1,
+          totalCompanies: 1,
+          totalJobs: 1,
+        })),
+      },
+    )
+
+    expect(get).toHaveBeenCalledWith('feeds/v1/run-warm.ndjson', { type: 'stream' })
+    expect(startRun).not.toHaveBeenCalled()
+    expect(response.headers.get('Content-Type')).toBe(FEED_MEDIA_TYPE)
+    expect(new TextDecoder().decode(await response.arrayBuffer())).toBe('{"type":"feed"}\n')
+  })
+
+  it('POST refresh delegates to the idempotent run starter', async () => {
+    const startRun = vi.fn(async () => ({
+      status: 'queued' as const,
+      runId: 'run-post',
+      queuedCount: 1,
+    }))
+    const response = await handleRefreshRequest(
+      new Request('https://joam.test/api/jobs/refresh', { method: 'POST' }),
+      { DB: env.DB, JOB_REFRESH_QUEUE: queueBinding() },
+      { registry: [approvedEmployer()], startRun },
+    )
+
+    expect(response.status).toBe(202)
+    expect(startRun).toHaveBeenCalledOnce()
+    expect(await response.json()).toEqual({ status: 'queued', runId: 'run-post', queuedCount: 1 })
+  })
+
+  it('returns a complete empty feed without creating a run for an empty registry', async () => {
+    const startRun = vi.fn(async () => ({ status: 'empty-registry' as const, queuedCount: 0 as const }))
+    const response = await handleFeedRequest(
+      new Request('https://joam.test/api/jobs/feed'),
+      { DB: env.DB, JOB_REFRESH_QUEUE: queueBinding(), JOB_FEED: { get: vi.fn() } },
+      {
+        registry: [],
+        now: () => T0,
+        startRun,
+        readPublication: vi.fn(async () => ({
+          key: null,
+          schemaVersion: null,
+          runId: null,
+          generatedAt: null,
+          totalCompanies: 0,
+          totalJobs: 0,
+        })),
+      },
+    )
+
+    expect(response.status).toBe(200)
+    expect(new TextDecoder().decode(await response.arrayBuffer())).toContain('"type":"completion"')
+  })
+
+  it('returns 202 and Retry-After for a bounded cold continuation', async () => {
+    const records = [
+      {
+        type: 'feed' as const,
+        schemaVersion: 1 as const,
+        runId: 'run-cold',
+        generatedAt: T0,
+        status: 'partial' as const,
+      },
+      {
+        type: 'continuation' as const,
+        schemaVersion: 1 as const,
+        runId: 'run-cold',
+        afterSequence: 1,
+      },
+    ]
+    const buildCold = vi.fn(
+      async (
+        _db: D1Database,
+        _runId: string,
+        _afterSequence: number,
+        _signal: AbortSignal,
+      ) => ({
+        records,
+        runId: 'run-cold',
+        afterSequence: 1,
+        complete: false,
+        retryAfterSeconds: 1,
+      }),
+    )
+    const response = await handleFeedRequest(
+      new Request('https://joam.test/api/jobs/feed?runId=run-cold&afterSequence=1'),
+      { DB: env.DB, JOB_REFRESH_QUEUE: queueBinding(), JOB_FEED: { get: vi.fn() } },
+      { registry: [approvedEmployer()], buildCold },
+    )
+
+    expect(response.status).toBe(202)
+    expect(response.headers.get('Retry-After')).toBe('1')
+    expect(buildCold).toHaveBeenCalledOnce()
+    expect(buildCold.mock.calls[0]?.[1]).toBe('run-cold')
+    expect(buildCold.mock.calls[0]?.[2]).toBe(1)
+    expect(buildCold.mock.calls[0]?.[3]).toBeInstanceOf(AbortSignal)
+  })
+
+  it('does not cancel already queued refresh work when the cold request disconnects', async () => {
+    const startRun = vi.fn(async () => ({
+      status: 'queued' as const,
+      runId: 'run-cold',
+      queuedCount: 1,
+    }))
+    const buildCold = vi.fn(async () => {
+      throw new ColdFeedInterrupted()
+    })
+    const response = await handleFeedRequest(
+      new Request('https://joam.test/api/jobs/feed'),
+      { DB: env.DB, JOB_REFRESH_QUEUE: queueBinding(), JOB_FEED: { get: vi.fn() } },
+      {
+        registry: [approvedEmployer()],
+        startRun,
+        buildCold,
+        readPublication: vi.fn(async () => ({
+          key: null,
+          schemaVersion: null,
+          runId: null,
+          generatedAt: null,
+          totalCompanies: 0,
+          totalJobs: 0,
+        })),
+      },
+    )
+
+    expect(response.status).toBe(499)
+    expect(startRun).toHaveBeenCalledOnce()
+    expect(buildCold).toHaveBeenCalledOnce()
+  })
+})
+
+describe('resumable cold feeds', () => {
+  it('emits append-only company/error records and completion after settlement', async () => {
+    const alpha = publishedCompany('alpha', 1)
+    const progress: ColdProgress = {
+      run: refreshRun({ failedCount: 1, successfulCount: 1 }),
+      boards: [
+        {
+          companyId: 'alpha',
+          sequence: 1,
+          provider: 'greenhouse',
+          boardId: 'alpha-board',
+          state: 'succeeded',
+          fetchedAt: T1,
+          jobCount: 1,
+          errorCode: null,
+          errorMessage: null,
+        },
+        {
+          companyId: 'beta',
+          sequence: 2,
+          provider: 'lever',
+          boardId: 'beta-board',
+          state: 'failed',
+          fetchedAt: null,
+          jobCount: null,
+          errorCode: 'provider-request-failed',
+          errorMessage: 'lever board request or response failed',
+        },
+      ],
+      hasMore: false,
+    }
+
+    const segment = await buildColdFeedSegment(
+      env.DB,
+      'run-1',
+      0,
+      new AbortController().signal,
+      {
+        readProgress: vi.fn(async () => progress),
+        listCompanies: vi.fn(async () => [alpha]),
+        wait: vi.fn(async () => undefined),
+      },
+    )
+
+    expect(segment.complete).toBe(true)
+    expect(segment.records.map((record) => record.type)).toEqual([
+      'feed',
+      'company',
+      'error',
+      'completion',
+    ])
+  })
+
+  it('emits a continuation within the configured polling budget', async () => {
+    const wait = vi.fn(async () => undefined)
+    const progress: ColdProgress = {
+      run: refreshRun({ expectedCount: 1, settledCount: 0, successfulCount: 0 }),
+      boards: [],
+      hasMore: true,
+    }
+    const segment = await buildColdFeedSegment(
+      env.DB,
+      'run-1',
+      0,
+      new AbortController().signal,
+      {
+        readProgress: vi.fn(async () => progress),
+        listCompanies: vi.fn(async () => []),
+        wait,
+        maxPolls: 2,
+      },
+    )
+
+    expect(segment.complete).toBe(false)
+    expect(segment.records.at(-1)).toMatchObject({ type: 'continuation', afterSequence: 0 })
+    expect(wait).toHaveBeenCalledOnce()
+  })
+
+  it('resumes strictly after the cursor without duplicating prior companies', async () => {
+    const beta = publishedCompany('beta', 2)
+    const readProgress = vi.fn(
+      async (
+        _db: D1Database,
+        _runId: string,
+        afterSequence = 0,
+        _limit = 25,
+      ): Promise<ColdProgress> => {
+        expect(afterSequence).toBe(1)
+        return {
+          run: refreshRun(),
+          boards: [
+            {
+              companyId: 'beta',
+              sequence: 2,
+              provider: 'greenhouse',
+              boardId: 'beta-board',
+              state: 'succeeded',
+              fetchedAt: T1,
+              jobCount: 1,
+              errorCode: null,
+              errorMessage: null,
+            },
+          ],
+          hasMore: false,
+        }
+      },
+    )
+    const segment = await buildColdFeedSegment(
+      env.DB,
+      'run-1',
+      1,
+      new AbortController().signal,
+      {
+        readProgress,
+        listCompanies: vi.fn(async () => [beta]),
+        wait: vi.fn(async () => undefined),
+      },
+    )
+
+    expect(segment.records.filter((record) => record.type === 'company')).toMatchObject([
+      { sequence: 2, company: { id: 'beta' } },
+    ])
+  })
+})
+
+describe('Worker feed integration', () => {
+  it('serves health and a complete local empty feed through the Worker entrypoint', async () => {
+    const health = await SELF.fetch('https://joam.test/api/health')
+    const feed = await SELF.fetch('https://joam.test/api/jobs/feed')
+
+    expect(health.status).toBe(200)
+    expect(await health.json()).toEqual({ status: 'ok', schemaVersion: 1 })
+    expect(feed.status).toBe(200)
+    expect(new TextDecoder().decode(await feed.arrayBuffer())).toContain('"type":"completion"')
+  })
+})

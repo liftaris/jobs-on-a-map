@@ -9,7 +9,6 @@ import type {
   JobSource,
   NycBorough,
   RoleFamily,
-  Salary,
   WorkplaceType,
 } from '../types'
 import {
@@ -170,19 +169,6 @@ function validateCompany(value: unknown, path: string): string {
   return companyId
 }
 
-function validateSalary(value: unknown, path: string): asserts value is Salary {
-  const salary = expectRecord(value, path)
-  expectOnlyKeys(salary, ['min', 'max', 'currency', 'interval'], path)
-  if (typeof salary.min !== 'number' || !Number.isFinite(salary.min) || salary.min < 0) {
-    fail(`${path}.min`, 'must be a non-negative finite number')
-  }
-  if (typeof salary.max !== 'number' || !Number.isFinite(salary.max) || salary.max < salary.min) {
-    fail(`${path}.max`, 'must be a finite number greater than or equal to min')
-  }
-  if (salary.currency !== 'USD') fail(`${path}.currency`, 'must be USD')
-  if (salary.interval !== 'year') fail(`${path}.interval`, 'must be year')
-}
-
 function validatePublishedJob(value: unknown, path: string): { id: string; companyId: string } {
   const job = expectRecord(value, path)
   expectOnlyKeys(
@@ -195,7 +181,6 @@ function validatePublishedJob(value: unknown, path: string): { id: string; compa
       'team',
       'department',
       'workplaceType',
-      'salary',
       'source',
       'sourceUrl',
       'publishedAt',
@@ -219,7 +204,7 @@ function validatePublishedJob(value: unknown, path: string): { id: string; compa
   if (typeof job.workplaceType !== 'string' || !WORKPLACE_TYPES.has(job.workplaceType as WorkplaceType)) {
     fail(`${path}.workplaceType`, 'must be a supported workplace type')
   }
-  if ('salary' in job) validateSalary(job.salary, `${path}.salary`)
+
   if (typeof job.source !== 'string' || !JOB_SOURCES.has(job.source as JobSource)) {
     fail(`${path}.source`, 'must be a supported job source')
   }

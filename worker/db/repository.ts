@@ -190,6 +190,8 @@ function mapColdBoard(row: Record<string, unknown>): ColdBoardProgress {
   return {
     companyId: stringField(row, 'company_id'),
     sequence: integerField(row, 'sequence'),
+    provider: enumValue(row, 'provider', BOARD_PROVIDERS),
+    boardId: stringField(row, 'board_id'),
     state: enumValue(row, 'state', TERMINAL_BOARD_STATES),
     fetchedAt: nullableStringField(row, 'fetched_at'),
     jobCount: nullableIntegerField(row, 'job_count'),
@@ -510,10 +512,10 @@ export async function applySuccessfulBoard(
     roleRuleId: decision.ruleId,
     roleRuleVersion: decision.ruleVersion,
   }))
-  // Reserve the four fixed statements below plus claim/finalization,
-  // publication reads, KV publication, and D1 publication commit work that
-  // can occur in the same Queue invocation.
-  const jobChunks = serializeD1Chunks(jobRows, 2, 11, `board ${employer.id} jobs`)
+  // Reserve the four fixed statements below plus claim/finalization, four
+  // publication reads, KV publication, and the two-statement publication
+  // commit that can occur in the same Queue invocation.
+  const jobChunks = serializeD1Chunks(jobRows, 2, 13, `board ${employer.id} jobs`)
   // A single D1 batch is the transaction boundary. Expanding normalized rows
   // through json_each keeps a complete board refresh below the Workers Free
   // limit of 50 D1 queries regardless of the number of jobs on that board.
@@ -1025,7 +1027,8 @@ export async function readColdProgress(
   if (runRow === null) return null
   const result = await db
     .prepare(
-      `SELECT company_id, sequence, state, fetched_at, job_count, error_code, error_message
+      `SELECT company_id, sequence, provider, board_id, state,
+              fetched_at, job_count, error_code, error_message
        FROM board_runs
        WHERE run_id = ?
          AND sequence > ?

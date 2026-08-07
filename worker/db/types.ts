@@ -111,6 +111,8 @@ export type PublishedCompanyData = {
 export type ColdBoardProgress = {
   companyId: string
   sequence: number
+  provider: BoardProvider
+  boardId: string
   state: 'succeeded' | 'failed'
   fetchedAt: string | null
   jobCount: number | null

@@ -118,6 +118,18 @@ describe('NDJSON feed validation', () => {
       }),
     ],
     [
+      'unsupported salary',
+      () => ({
+        ...companyRecord(),
+        jobs: [
+          {
+            ...publishedJob(),
+            salary: { min: 100_000, max: 120_000, currency: 'USD', interval: 'year' },
+          },
+        ],
+      }),
+    ],
+    [
       'last-good source state',
       () => ({ ...companyRecord(), source: { ...companyRecord().source, raw: true } }),
     ],

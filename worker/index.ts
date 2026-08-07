@@ -1,19 +1,23 @@
 import { approvedEmployerRegistry } from '../src/data/approved-employer-registry'
+import { publishFinalizedRun } from './feed/publish'
+import {
+  handleFeedRequest,
+  handleHealthRequest,
+  handleRefreshRequest,
+} from './feed/routes'
 import { consumeRefreshBatch } from './refresh/consumer'
 import type { RefreshQueueMessage } from './refresh/message'
 import { startRefreshRun } from './refresh/run'
 
-type ApiMethod = 'GET' | 'POST'
-
-function apiPlaceholder(request: Request, allowedMethod: ApiMethod): Response {
-  if (request.method !== allowedMethod) {
-    return Response.json(
-      { error: 'Method not allowed' },
-      { status: 405, headers: { Allow: allowedMethod } },
-    )
-  }
-
-  return Response.json({ error: 'API not implemented' }, { status: 501 })
+function logScheduledResult(result: Awaited<ReturnType<typeof startRefreshRun>>): void {
+  console.info(
+    JSON.stringify({
+      event: 'refresh-run-scheduled',
+      status: result.status,
+      queuedCount: result.queuedCount,
+      ...('runId' in result ? { runId: result.runId } : {}),
+    }),
+  )
 }
 
 export default {
@@ -21,11 +25,15 @@ export default {
     const { pathname } = new URL(request.url)
 
     if (pathname === '/api/jobs/feed') {
-      return apiPlaceholder(request, 'GET')
+      return handleFeedRequest(request, env, { registry: approvedEmployerRegistry })
     }
 
     if (pathname === '/api/jobs/refresh') {
-      return apiPlaceholder(request, 'POST')
+      return handleRefreshRequest(request, env, { registry: approvedEmployerRegistry })
+    }
+
+    if (pathname === '/api/health') {
+      return handleHealthRequest(request)
     }
 
     if (pathname.startsWith('/api/')) {
@@ -36,18 +44,15 @@ export default {
   },
 
   async queue(batch, env) {
-    await consumeRefreshBatch(batch, env, { registry: approvedEmployerRegistry })
+    await consumeRefreshBatch(batch, env, {
+      registry: approvedEmployerRegistry,
+      publishFinalizedRun: (runId) => publishFinalizedRun(env, runId).then(() => undefined),
+    })
   },
 
-  async scheduled(_controller, env) {
-    const result = await startRefreshRun(env, 'scheduled', approvedEmployerRegistry)
-    console.info(
-      JSON.stringify({
-        event: 'refresh-run-scheduled',
-        status: result.status,
-        queuedCount: result.queuedCount,
-        ...('runId' in result ? { runId: result.runId } : {}),
-      }),
+  scheduled(_controller, env, context) {
+    context.waitUntil(
+      startRefreshRun(env, 'scheduled', approvedEmployerRegistry).then(logScheduledResult),
     )
   },
 } satisfies ExportedHandler<Env, RefreshQueueMessage>

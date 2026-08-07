@@ -68,7 +68,7 @@ export type Job = {
   roleRuleVersion?: string
 }
 
-export type PublishedJob = Job & {
+export type PublishedJob = Omit<Job, 'salary'> & {
   borough: NycBorough
   locationRuleId: string
   locationRuleVersion: string
