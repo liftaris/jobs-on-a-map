@@ -68,7 +68,12 @@ async function verifyEmployerLive(employer: ApprovedEmployer, representativeJobI
   if (config.provider === 'lever') {
     await new Promise((resolve) => setTimeout(resolve, 1_000))
   }
-  const snapshot = await fetchBoard(config, company(employer), AbortSignal.timeout(15_000))
+  const snapshot = await fetchBoard(
+    config,
+    company(employer),
+    AbortSignal.timeout(15_000),
+    employer.locationOverrides,
+  )
   const identity = getBoardIdentity(config)
   if (
     snapshot.companyId !== employer.id ||

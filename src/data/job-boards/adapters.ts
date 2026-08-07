@@ -1,4 +1,5 @@
 import type { BoardConfig, Company } from '../types'
+import type { LocationOverride } from '../registry/types'
 import { ashbyAdapter } from './ashby'
 import { greenhouseAdapter } from './greenhouse'
 import { leverAdapter } from './lever'
@@ -38,14 +39,15 @@ export function parseBoard(
   config: BoardConfig,
   company: Company,
   fetchedAt: string,
+  locationOverrides: readonly LocationOverride[] = [],
 ): BoardSnapshot {
   switch (config.provider) {
     case 'greenhouse':
-      return greenhouseAdapter.parseBoard(value, config, company, fetchedAt)
+      return greenhouseAdapter.parseBoard(value, config, company, fetchedAt, locationOverrides)
     case 'ashby':
-      return ashbyAdapter.parseBoard(value, config, company, fetchedAt)
+      return ashbyAdapter.parseBoard(value, config, company, fetchedAt, locationOverrides)
     case 'lever':
-      return leverAdapter.parseBoard(value, config, company, fetchedAt)
+      return leverAdapter.parseBoard(value, config, company, fetchedAt, locationOverrides)
     default:
       return assertNever(config)
   }
@@ -55,14 +57,15 @@ export function fetchBoard(
   config: BoardConfig,
   company: Company,
   signal: AbortSignal,
+  locationOverrides: readonly LocationOverride[] = [],
 ): Promise<BoardSnapshot> {
   switch (config.provider) {
     case 'greenhouse':
-      return greenhouseAdapter.fetchBoard(config, company, signal)
+      return greenhouseAdapter.fetchBoard(config, company, signal, locationOverrides)
     case 'ashby':
-      return ashbyAdapter.fetchBoard(config, company, signal)
+      return ashbyAdapter.fetchBoard(config, company, signal, locationOverrides)
     case 'lever':
-      return leverAdapter.fetchBoard(config, company, signal)
+      return leverAdapter.fetchBoard(config, company, signal, locationOverrides)
     default:
       return assertNever(config)
   }

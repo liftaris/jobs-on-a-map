@@ -1,4 +1,5 @@
 import type { Company, Job } from '../types'
+import type { LocationOverride } from '../registry/types'
 import { classifyNycLocation } from './location'
 import type { BoardAdapter, BoardSnapshot, GreenhouseBoardConfig } from './types'
 import {
@@ -37,6 +38,7 @@ export function parseGreenhouseBoard(
   config: GreenhouseBoardConfig,
   company: Company,
   fetchedAt: string,
+  locationOverrides: readonly LocationOverride[] = [],
 ): BoardSnapshot {
   const boardToken = expectString(config.boardToken, 'Greenhouse board token')
   const companyId = expectString(company.id, 'Company id')
@@ -58,7 +60,7 @@ export function parseGreenhouseBoard(
       record.first_published,
       `${context} first_published`,
     )
-    const locationDecision = classifyNycLocation([locationLabel])
+    const locationDecision = classifyNycLocation([locationLabel], locationOverrides)
 
     if (!locationDecision.eligible) continue
 
@@ -92,6 +94,7 @@ export async function fetchGreenhouseBoard(
   config: GreenhouseBoardConfig,
   company: Company,
   signal: AbortSignal,
+  locationOverrides: readonly LocationOverride[] = [],
 ): Promise<BoardSnapshot> {
   const boardToken = expectString(config.boardToken, 'Greenhouse board token')
   const response = await fetch(
@@ -116,7 +119,7 @@ export async function fetchGreenhouseBoard(
   }
 
   const fetchedAt = new Date().toISOString()
-  return parseGreenhouseBoard(value, config, company, fetchedAt)
+  return parseGreenhouseBoard(value, config, company, fetchedAt, locationOverrides)
 }
 
 export const greenhouseAdapter: BoardAdapter<GreenhouseBoardConfig> = {

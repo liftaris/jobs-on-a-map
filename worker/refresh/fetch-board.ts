@@ -5,7 +5,7 @@ import {
 import { classifyNycLocation } from '../../src/data/job-boards/location'
 import type { BoardSnapshot } from '../../src/data/job-boards/types'
 import { assertBoardSnapshot } from '../../src/data/job-boards/validation'
-import type { ApprovedEmployer } from '../../src/data/registry/types'
+import type { ApprovedEmployer, LocationOverride } from '../../src/data/registry/types'
 import { classifyRole } from '../../src/data/roles/classifier'
 import type { BoardConfig, Company } from '../../src/data/types'
 import type { ClassifiedJob, SanitizedBoardError } from '../db/types'
@@ -25,6 +25,7 @@ export type FetchBoard = (
   config: BoardConfig,
   company: Company,
   signal: AbortSignal,
+  locationOverrides?: readonly LocationOverride[],
 ) => Promise<BoardSnapshot>
 
 export type FetchedApprovedBoard = {
@@ -197,7 +198,12 @@ export async function fetchApprovedBoard(
 
     let snapshot: BoardSnapshot
     try {
-      snapshot = await fetchBoard(config, company, controller.signal)
+      snapshot = await fetchBoard(
+        config,
+        company,
+        controller.signal,
+        employer.locationOverrides,
+      )
     } catch (error) {
       if (timedOut) throw deadlineFailure()
       if (outerSignal.aborted) throw new RefreshOperationInterrupted()

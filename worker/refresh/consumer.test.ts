@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { BoardSnapshot } from '../../src/data/job-boards/types'
-import type { ApprovedEmployer } from '../../src/data/registry/types'
+import type { ApprovedEmployer, LocationOverride } from '../../src/data/registry/types'
 import { classifyRole } from '../../src/data/roles/classifier'
 import type { Job } from '../../src/data/types'
 import {
@@ -13,10 +13,7 @@ import {
   createOrReuseRefreshRun,
 } from '../db/repository'
 import type { ClassifiedJob } from '../db/types'
-import {
-  type OperationScheduler,
-  providerJobIdFromNormalizedJobId,
-} from './fetch-board'
+import { type OperationScheduler, providerJobIdFromNormalizedJobId } from './fetch-board'
 import {
   consumeRefreshMessage,
   type RefreshConsumerDependencies,
@@ -140,15 +137,19 @@ function immediateScheduler(): OperationScheduler {
 
 function dependencies(
   registry: readonly ApprovedEmployer[],
-  fetchResult: (company: ApprovedEmployer, signal: AbortSignal) => Promise<BoardSnapshot>,
+  fetchResult: (
+    company: ApprovedEmployer,
+    signal: AbortSignal,
+    locationOverrides?: readonly LocationOverride[],
+  ) => Promise<BoardSnapshot>,
   overrides: Partial<RefreshConsumerDependencies> = {},
 ): RefreshConsumerDependencies {
   return {
     registry,
-    fetchBoard: async (_config, company, signal) => {
+    fetchBoard: async (_config, company, signal, locationOverrides) => {
       const approved = registry.find((candidate) => candidate.id === company.id)
       if (approved === undefined) throw new Error('missing test employer')
-      return fetchResult(approved, signal)
+      return fetchResult(approved, signal, locationOverrides)
     },
     scheduler: immediateScheduler(),
     now: () => T1,
@@ -551,12 +552,21 @@ describe('refresh Queue consumer', () => {
     }
     await createRun([alpha], 'run-location-override')
     const overridden = normalizedJob(alpha, 'override')
+    const fetchBoard = vi.fn(
+      async (
+        _company: ApprovedEmployer,
+        _signal: AbortSignal,
+        _locationOverrides?: readonly LocationOverride[],
+      ) => snapshot(alpha, [overridden]),
+    )
 
     await consumeRefreshMessage(
       message({ runId: 'run-location-override', companyId: alpha.id }),
       { DB: env.DB },
-      dependencies([alpha], async () => snapshot(alpha, [overridden])),
+      dependencies([alpha], fetchBoard),
     )
+
+    expect(fetchBoard.mock.calls[0]?.[2]).toEqual(alpha.locationOverrides)
 
     expect(
       await env.DB.prepare(

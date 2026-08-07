@@ -1,4 +1,5 @@
 import type { Company, Job, WorkplaceType } from '../types'
+import type { LocationOverride } from '../registry/types'
 import { classifyNycLocation } from './location'
 import type { BoardAdapter, BoardSnapshot, LeverBoardConfig } from './types'
 import {
@@ -36,6 +37,7 @@ export function parseLeverBoard(
   config: LeverBoardConfig,
   company: Company,
   fetchedAt: string,
+  locationOverrides: readonly LocationOverride[] = [],
 ): BoardSnapshot {
   const site = expectString(config.site, 'Lever site')
   const companyId = expectString(company.id, 'Company id')
@@ -70,7 +72,7 @@ export function parseLeverBoard(
     )
     const locationCandidates =
       primaryLocation === undefined ? allLocations : [primaryLocation, ...allLocations]
-    const locationDecision = classifyNycLocation(locationCandidates)
+    const locationDecision = classifyNycLocation(locationCandidates, locationOverrides)
 
     if (!locationDecision.eligible) continue
 
@@ -105,6 +107,7 @@ export async function fetchLeverBoard(
   config: LeverBoardConfig,
   company: Company,
   signal: AbortSignal,
+  locationOverrides: readonly LocationOverride[] = [],
 ): Promise<BoardSnapshot> {
   const site = expectString(config.site, 'Lever site')
   const response = await fetch(
@@ -129,7 +132,7 @@ export async function fetchLeverBoard(
   }
 
   const fetchedAt = new Date().toISOString()
-  return parseLeverBoard(value, config, company, fetchedAt)
+  return parseLeverBoard(value, config, company, fetchedAt, locationOverrides)
 }
 
 export const leverAdapter: BoardAdapter<LeverBoardConfig> = {

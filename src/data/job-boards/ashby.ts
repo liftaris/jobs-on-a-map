@@ -1,4 +1,5 @@
 import type { Company, Job, WorkplaceType } from '../types'
+import type { LocationOverride } from '../registry/types'
 import { classifyNycLocation } from './location'
 import type { AshbyBoardConfig, BoardAdapter, BoardSnapshot } from './types'
 import {
@@ -36,6 +37,7 @@ export function parseAshbyBoard(
   config: AshbyBoardConfig,
   company: Company,
   fetchedAt: string,
+  locationOverrides: readonly LocationOverride[] = [],
 ): BoardSnapshot {
   const boardName = expectString(config.boardName, 'Ashby board name')
   const companyId = expectString(company.id, 'Company id')
@@ -71,7 +73,10 @@ export function parseAshbyBoard(
     const publishedAt = expectOptionalTimestamp(record.publishedAt, `${context} publishedAt`)
     const team = expectOptionalString(record.team, `${context} team`)
     const department = expectOptionalString(record.department, `${context} department`)
-    const locationDecision = classifyNycLocation([primaryLocation, ...secondaryLocations])
+    const locationDecision = classifyNycLocation(
+      [primaryLocation, ...secondaryLocations],
+      locationOverrides,
+    )
 
     if (!isListed || !locationDecision.eligible) continue
 
@@ -107,6 +112,7 @@ export async function fetchAshbyBoard(
   config: AshbyBoardConfig,
   company: Company,
   signal: AbortSignal,
+  locationOverrides: readonly LocationOverride[] = [],
 ): Promise<BoardSnapshot> {
   const boardName = expectString(config.boardName, 'Ashby board name')
   const response = await fetch(
@@ -137,7 +143,7 @@ export async function fetchAshbyBoard(
   }
 
   const fetchedAt = new Date().toISOString()
-  return parseAshbyBoard(value, config, company, fetchedAt)
+  return parseAshbyBoard(value, config, company, fetchedAt, locationOverrides)
 }
 
 export const ashbyAdapter: BoardAdapter<AshbyBoardConfig> = {

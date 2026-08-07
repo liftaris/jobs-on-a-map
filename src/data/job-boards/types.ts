@@ -1,4 +1,5 @@
 import type { BoardConfig, Company, Job } from '../types'
+import type { LocationOverride } from '../registry/types'
 
 export type BoardProvider = BoardConfig['provider']
 
@@ -19,10 +20,16 @@ export type BoardParser<C extends BoardConfig> = (
   config: C,
   company: Company,
   fetchedAt: string,
+  locationOverrides?: readonly LocationOverride[],
 ) => BoardSnapshot
 
 export type BoardAdapter<C extends BoardConfig> = {
   provider: C['provider']
   parseBoard: BoardParser<C>
-  fetchBoard(config: C, company: Company, signal: AbortSignal): Promise<BoardSnapshot>
+  fetchBoard(
+    config: C,
+    company: Company,
+    signal: AbortSignal,
+    locationOverrides?: readonly LocationOverride[],
+  ): Promise<BoardSnapshot>
 }

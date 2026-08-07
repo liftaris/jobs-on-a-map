@@ -223,4 +223,34 @@ describe('job-board adapter contract', () => {
       },
     )
   })
+
+  it('applies a reviewed exact-label override before adapter filtering', () => {
+    const payload = {
+      jobs: [
+        {
+          id: 201,
+          title: 'Reviewed Location Engineer',
+          absolute_url: 'https://boards.greenhouse.io/fixture/jobs/201',
+          location: { name: 'Tri-State East Office' },
+        },
+      ],
+    }
+    expect(parseGreenhouseBoard(payload, greenhouseConfig, company, fetchedAt).jobs).toEqual([])
+
+    const snapshot = parseGreenhouseBoard(payload, greenhouseConfig, company, fetchedAt, [
+      {
+        label: 'Tri-State East Office',
+        borough: 'queens',
+        reason: 'Employer-owned office evidence reviewed for this exact label',
+        reviewedAt: '2026-08-07',
+      },
+    ])
+    expect(snapshot.jobs).toMatchObject([
+      {
+        locationLabel: 'Tri-State East Office',
+        borough: 'queens',
+        locationRuleId: 'override.reviewed-label',
+      },
+    ])
+  })
 })
