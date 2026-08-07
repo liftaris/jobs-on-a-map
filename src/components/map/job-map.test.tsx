@@ -35,8 +35,10 @@ const googleMockState = vi.hoisted(() => {
     resizeCallbacks: [] as ResizeObserverCallback[],
     panTo,
     moveCamera,
+    zoom: 13,
     map: {
       getDiv: () => mapDiv,
+      getZoom: () => googleMockState.zoom,
       panTo,
       moveCamera,
     },
@@ -96,7 +98,15 @@ vi.mock('@vis.gl/react-google-maps', () => ({
     position: { lat: number; lng: number }
     zIndex?: number
   }) => {
-    googleMockState.advancedMarkerProps.push(props)
+    googleMockState.advancedMarkerProps.push({
+      children: props.children,
+      clickable: props.clickable,
+      onClick: props.onClick,
+      onKeyDown: props.onKeyDown,
+      onKeyUp: props.onKeyUp,
+      position: props.position,
+      zIndex: props.zIndex,
+    })
     return (
       <div
         data-testid="advanced-marker"
@@ -176,6 +186,7 @@ beforeEach(() => {
   googleMockState.hideEasternMarkers = false
   googleMockState.mapDiv.clientWidth = 800
   googleMockState.mapDiv.clientHeight = 600
+  googleMockState.zoom = 13
   googleMockState.resizeCallbacks = []
   googleMockState.panTo.mockClear()
   googleMockState.moveCamera.mockClear()
@@ -213,6 +224,27 @@ describe('JobMap', () => {
     ).toBeInTheDocument()
     expect(screen.queryByRole('complementary', { name: 'Map legend' })).not.toBeInTheDocument()
     expect(screen.queryByText('Marker key')).not.toBeInTheDocument()
+  })
+
+  it('keeps exact office points visible across all five borough map bounds', async () => {
+    render(
+      <JobMap
+        {...defaultProps}
+        groups={[
+          makeGroup('manhattan', 'Manhattan Co', [-73.99, 40.75]),
+          makeGroup('brooklyn', 'Brooklyn Co', [-73.95, 40.65]),
+          makeGroup('queens', 'Queens Co', [-73.82, 40.73]),
+          makeGroup('bronx', 'Bronx Co', [-73.88, 40.85]),
+          makeGroup('staten-island', 'Staten Island Co', [-74.15, 40.58]),
+        ]}
+      />,
+    )
+
+    await waitFor(() => {
+      for (const companyId of ['manhattan', 'brooklyn', 'queens', 'bronx', 'staten-island']) {
+        expect(document.querySelector(`[data-company-location-point="${companyId}"]`)).not.toBeNull()
+      }
+    })
   })
 
   it('switches the zero-network surface with the detail-only mode toggle', async () => {
@@ -341,7 +373,8 @@ describe('JobMap', () => {
     expect(screen.getAllByTestId('google-map')).toHaveLength(1)
   })
 
-  it('fans exact co-tenants into distinct deterministic test-map offsets', async () => {
+  it('stacks low-zoom co-tenants, expands every identity, and restores focus on Escape', async () => {
+    const user = userEvent.setup()
     render(
       <JobMap
         {...defaultProps}
@@ -349,6 +382,15 @@ describe('JobMap', () => {
       />,
     )
 
+    const stack = await screen.findByRole('button', {
+      name: /Company stack: Acme Labs, 2 open jobs; Beta Systems, 2 open jobs/,
+    })
+    expect(stack).toHaveAttribute('tabindex', '0')
+    expect(document.querySelectorAll('[data-company-location-point]')).toHaveLength(2)
+    await user.click(stack)
+
+    const acme = await screen.findByRole('button', { name: /Acme Labs, 2 open jobs/ })
+    const beta = await screen.findByRole('button', { name: /Beta Systems, 2 open jobs/ })
     await waitFor(() => {
       const offsets = Array.from(document.querySelectorAll('[data-marker-offset]')).map((element) =>
         element.getAttribute('style'),
@@ -360,9 +402,15 @@ describe('JobMap', () => {
     for (const marker of document.querySelectorAll('[data-marker-offset]')) {
       expect(marker).toHaveAttribute('data-constellation-size', '2')
     }
+    acme.focus()
+    fireEvent.keyDown(acme, { key: 'Escape' })
+    await waitFor(() => expect(screen.getByRole('button', { name: /Company stack:/ })).toHaveFocus())
+    expect(document.querySelector('[data-company-marker-id="beta"]')).toBeNull()
+    expect(beta).not.toBeInTheDocument()
   })
 
   it('renders and arrow-navigates only test markers inside the settled viewport', async () => {
+    const user = userEvent.setup()
     const onHighlightCompany = vi.fn()
     render(
       <JobMap
@@ -370,15 +418,20 @@ describe('JobMap', () => {
         groups={[
           makeGroup('acme', 'Acme Labs'),
           makeGroup('beta', 'Beta Systems', [-73.98, 40.747]),
-          makeGroup('gamma', 'Gamma Group', [-73.8, 40.747]),
+          makeGroup('gamma', 'Gamma Group', [-73.5, 40.747]),
         ]}
         onHighlightCompany={onHighlightCompany}
       />,
     )
 
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }))
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }))
+
     const acme = await screen.findByRole('button', { name: /Acme Labs, 2 open jobs/ })
     const beta = await screen.findByRole('button', { name: /Beta Systems, 2 open jobs/ })
     expect(screen.queryByRole('button', { name: /Gamma Group, 2 open jobs/ })).toBeNull()
+    expect(acme).toHaveAttribute('tabindex', '0')
+    expect(beta).toHaveAttribute('tabindex', '-1')
 
     acme.focus()
     fireEvent.keyDown(acme, { key: 'ArrowRight' })
@@ -417,12 +470,12 @@ describe('JobMap', () => {
     const marker = await screen.findByRole('button', { name: /Acme Labs, 2 open jobs/ })
     expect(marker).toHaveClass('pointer-events-auto')
     expect(screen.getAllByRole('button', { name: /Acme Labs/ })).toHaveLength(1)
-    expect(googleMockState.advancedMarkerProps).toHaveLength(2)
+    expect(googleMockState.advancedMarkerProps.length).toBeGreaterThanOrEqual(2)
     for (const markerProps of googleMockState.advancedMarkerProps) {
-      expect(markerProps).not.toHaveProperty('clickable')
-      expect(markerProps).not.toHaveProperty('onClick')
-      expect(markerProps).not.toHaveProperty('onKeyDown')
-      expect(markerProps).not.toHaveProperty('onKeyUp')
+      expect(markerProps.clickable).toBeUndefined()
+      expect(markerProps.onClick).toBeUndefined()
+      expect(markerProps.onKeyDown).toBeUndefined()
+      expect(markerProps.onKeyUp).toBeUndefined()
     }
   })
 

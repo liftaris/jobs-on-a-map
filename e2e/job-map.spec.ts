@@ -8,17 +8,50 @@ test.describe('job map workflow', () => {
     }
     await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
 
-    const markers = page.locator('[data-company-marker-id]')
-    await expect(markers).toHaveCount(20)
-    await expect
-      .poll(async () => page.locator('[data-constellation-size]:not([data-constellation-size="1"])').count())
-      .toBeGreaterThan(0)
+    const exactPoints = page.locator('[data-company-location-point]')
+    const markers = page.locator('[data-map-node-id]')
+    await expect.poll(() => exactPoints.count()).toBeGreaterThan(1)
+    await expect.poll(() => page.locator('[data-stack-marker-id]').count()).toBeGreaterThan(0)
+
+    const representedIds = await page.evaluate(() =>
+      [
+        ...Array.from(document.querySelectorAll<HTMLElement>('[data-company-marker-id]')).map(
+          (element) => element.dataset.companyMarkerId,
+        ),
+        ...Array.from(document.querySelectorAll<HTMLElement>('[data-stack-member-id]')).map(
+          (element) => element.dataset.stackMemberId,
+        ),
+      ]
+        .filter((id): id is string => Boolean(id))
+        .toSorted(),
+    )
+    const exactIds = await exactPoints.evaluateAll((elements) =>
+      elements
+        .map((element) => (element as HTMLElement).dataset.companyLocationPoint)
+        .filter((id): id is string => Boolean(id))
+        .toSorted(),
+    )
+    expect(representedIds).toEqual(exactIds)
+
+    const firstStack = page.locator('[data-stack-marker-id]').first()
+    const stackId = await firstStack.getAttribute('data-stack-marker-id')
+    const stackMembers = await firstStack.locator('[data-stack-member-id]').evaluateAll((elements) =>
+      elements.map((element) => (element as HTMLElement).dataset.stackMemberId!),
+    )
+    await firstStack.click()
+    for (const companyId of stackMembers) {
+      await expect(page.locator(`[data-company-marker-id="${companyId}"]`)).toBeVisible()
+    }
+    const expandedMember = page.locator(`[data-company-marker-id="${stackMembers[0]}"]`)
+    await expandedMember.focus()
+    await expandedMember.press('Escape')
+    await expect(page.locator(`[data-stack-marker-id="${stackId}"]`)).toBeFocused()
 
     const overlaps = await markers.evaluateAll((elements) => {
       const boxes = elements.map((element) => {
         const rect = element.getBoundingClientRect()
         return {
-          id: (element as HTMLElement).dataset.companyMarkerId,
+          id: (element as HTMLElement).dataset.mapNodeId,
           left: rect.left,
           right: rect.right,
           top: rect.top,
@@ -55,12 +88,13 @@ test.describe('job map workflow', () => {
     test.skip(testInfo.project.name !== 'desktop-chromium', 'Desktop-specific map keyboard flow')
     await page.goto('/')
     await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
+    const initialPointCount = await page.locator('[data-company-location-point]').count()
 
     await page.getByRole('button', { name: 'Zoom in' }).click()
     await page.getByRole('button', { name: 'Zoom in' }).click()
 
     const markers = page.locator('[data-company-marker-id]')
-    await expect.poll(() => markers.count()).toBeLessThan(20)
+    await expect.poll(() => markers.count()).toBeLessThan(initialPointCount)
     const visibleIds = await markers.evaluateAll((elements) =>
       elements.map((element) => (element as HTMLElement).dataset.companyMarkerId),
     )

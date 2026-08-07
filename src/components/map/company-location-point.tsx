@@ -11,7 +11,7 @@ export function CompanyLocationPoint({ companyId, active }: CompanyLocationPoint
       aria-hidden="true"
       data-company-location-point={companyId}
       className={cn(
-        'pointer-events-none block size-2.5 rounded-full border-2 border-background bg-foreground/75 shadow-sm ring-1 ring-foreground/25',
+        'pointer-events-none block size-2 rounded-full border border-background bg-foreground/60 shadow-sm ring-1 ring-foreground/20',
         active && 'bg-primary ring-2 ring-primary/35',
       )}
     />

@@ -2,6 +2,7 @@ import { useEffect, useState, type KeyboardEventHandler } from 'react'
 
 import type { Company } from '@/data/types'
 import { cn } from '@/lib/utils'
+import { companyMonogram } from './company-monogram'
 
 type CompanyMarkerProps = {
   company: Company
@@ -10,21 +11,10 @@ type CompanyMarkerProps = {
   highlighted?: boolean
   onSelect: (companyId: string) => void
   onHighlight: (companyId?: string) => void
+  onNodeFocus?: (nodeId: string) => void
   onKeyDown?: KeyboardEventHandler<HTMLButtonElement>
-}
-
-function companyMonogram(name: string): string {
-  const words = name
-    .trim()
-    .split(/\s+/)
-    .map((word) => word.replace(/[^a-z0-9]/gi, ''))
-    .filter(Boolean)
-
-  if (words.length > 1) {
-    return `${words[0]?.[0] ?? ''}${words[1]?.[0] ?? ''}`.toUpperCase()
-  }
-
-  return (words[0]?.slice(0, 2) || '?').toUpperCase()
+  nodeId?: string
+  tabIndex?: 0 | -1
 }
 
 export function CompanyMarker({
@@ -34,7 +24,10 @@ export function CompanyMarker({
   highlighted = false,
   onSelect,
   onHighlight,
+  onNodeFocus,
   onKeyDown,
+  nodeId = `company:${company.id}`,
+  tabIndex = 0,
 }: CompanyMarkerProps) {
   const [logoFailed, setLogoFailed] = useState(false)
   const active = selected || highlighted
@@ -50,7 +43,9 @@ export function CompanyMarker({
       aria-label={accessibleName}
       aria-pressed={selected}
       data-company-marker-id={company.id}
+      data-map-node-id={nodeId}
       data-active={active ? 'true' : 'false'}
+      tabIndex={tabIndex}
       className={cn(
         'group pointer-events-auto relative flex min-h-11 min-w-11 items-center justify-center rounded-xl text-card-foreground outline-none',
         'transition-[box-shadow,transform] duration-150 ease-out motion-reduce:transition-none',
@@ -59,7 +54,10 @@ export function CompanyMarker({
         active && 'ring-2 ring-ring/40',
       )}
       onClick={() => onSelect(company.id)}
-      onFocus={() => onHighlight(company.id)}
+      onFocus={() => {
+        onNodeFocus?.(nodeId)
+        onHighlight(company.id)
+      }}
       onBlur={() => onHighlight(undefined)}
       onPointerEnter={() => onHighlight(company.id)}
       onPointerLeave={(event) => {

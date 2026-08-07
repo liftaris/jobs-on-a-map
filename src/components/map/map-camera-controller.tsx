@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react'
 import type { CompanyWithJobs } from '@/data/types'
 import type { MapCameraRequest } from './office-view-context'
 
-export const DEFAULT_MAP_ZOOM = 12.6
+export const DEFAULT_MAP_ZOOM = 10.8
 const DETAIL_MAP_ZOOM = 17
 const DETAIL_MAP_TILT = 45
 

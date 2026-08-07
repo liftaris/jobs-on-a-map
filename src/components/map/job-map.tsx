@@ -7,7 +7,6 @@ import {
   useMap,
 } from '@vis.gl/react-google-maps'
 import {
-  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -21,10 +20,17 @@ import { CameraIcon, MapIcon, MinusIcon, PlusIcon } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import type { CompanyWithJobs } from '@/data/types'
+import {
+  buildIdentityMapNodes,
+  type IdentityMapNode,
+  type IdentityPoint,
+  type IdentityStackNode,
+} from '@/lib/identity-stack-layout'
 import { layoutMarkers, type MarkerLayout, type ViewportSize } from '@/lib/marker-layout'
 import { cn } from '@/lib/utils'
 
 import { CompanyMarker } from './company-marker'
+import { CompanyStackMarker } from './company-stack-marker'
 import { CompanyLocationPoint } from './company-location-point'
 import {
   createGoogleProjectionOverlay,
@@ -39,15 +45,16 @@ import { MapViewModeControl } from './map-view-mode-control'
 import { useOfficeView, type MapCameraRequest } from './office-view-context'
 import { StreetViewController } from './street-view-controller'
 
-const MANHATTAN_BOUNDS = {
-  west: -74.035,
-  south: 40.68,
-  east: -73.9,
-  north: 40.89,
+const NYC_BOUNDS = {
+  west: -74.28,
+  south: 40.47,
+  east: -73.68,
+  north: 40.95,
 }
-const INITIAL_CENTER = { lat: 40.747, lng: -73.987 }
+const INITIAL_CENTER = { lat: 40.706, lng: -73.98 }
 const TEST_VIEWPORT = { width: 800, height: 600 }
 const MARKER_POINT_GAP = 6
+const LOW_ZOOM_THRESHOLD = 12.5
 
 type JobMapProps = {
   groups: CompanyWithJobs[]
@@ -63,6 +70,12 @@ type JobMapProps = {
 
 type LayoutById = Record<string, MarkerLayout>
 type ProjectPosition = (position: LatLngLiteral) => PixelPoint | undefined
+
+type IdentityLayoutSnapshot = {
+  nodes: IdentityMapNode[]
+  layouts: LayoutById
+  pointsByCompanyId: globalThis.Map<string, PixelPoint>
+}
 
 type MarkerSurfaceProps = JobMapProps & {
   rootRef: RefObject<HTMLElement | null>
@@ -82,12 +95,12 @@ function projectTestPosition(
 ): PixelPoint {
   const basePoint = {
     x:
-      ((position.lng - MANHATTAN_BOUNDS.west) /
-        (MANHATTAN_BOUNDS.east - MANHATTAN_BOUNDS.west)) *
+      ((position.lng - NYC_BOUNDS.west) /
+        (NYC_BOUNDS.east - NYC_BOUNDS.west)) *
       viewport.width,
     y:
-      ((MANHATTAN_BOUNDS.north - position.lat) /
-        (MANHATTAN_BOUNDS.north - MANHATTAN_BOUNDS.south)) *
+      ((NYC_BOUNDS.north - position.lat) /
+        (NYC_BOUNDS.north - NYC_BOUNDS.south)) *
       viewport.height,
   }
   const scale = 2 ** zoomLevel
@@ -97,9 +110,11 @@ function projectTestPosition(
   }
 }
 
-function useMarkerLayouts({
+function useIdentityMarkerLayouts({
   enabled,
+  expandedStack,
   groups,
+  lowZoom,
   onError,
   onHighlightCompany,
   project,
@@ -109,7 +124,9 @@ function useMarkerLayouts({
   viewport,
 }: {
   enabled: boolean
+  expandedStack?: IdentityStackNode
   groups: CompanyWithJobs[]
+  lowZoom: boolean
   onError?: (error: Error) => void
   onHighlightCompany: (companyId?: string) => void
   project: ProjectPosition
@@ -117,16 +134,22 @@ function useMarkerLayouts({
   selectedCompanyId?: string
   settledRevision: number
   viewport: ViewportSize
-}): LayoutById {
-  const [markerLayouts, setMarkerLayouts] = useState<LayoutById>({})
+}): IdentityLayoutSnapshot {
+  const [snapshot, setSnapshot] = useState<IdentityLayoutSnapshot>({
+    nodes: [],
+    layouts: {},
+    pointsByCompanyId: new globalThis.Map(),
+  })
 
   useEffect(() => {
     if (!enabled || viewport.width <= 0 || viewport.height <= 0) {
-      setMarkerLayouts({})
+      setSnapshot({ nodes: [], layouts: {}, pointsByCompanyId: new globalThis.Map() })
       return
     }
 
-    const visiblePoints = groups.flatMap((group) => {
+    const visiblePoints: IdentityPoint[] = []
+    const pointsByCompanyId = new globalThis.Map<string, PixelPoint>()
+    for (const group of groups) {
       const point = project(markerPosition(group))
       const visible =
         point &&
@@ -134,26 +157,56 @@ function useMarkerLayouts({
         point.y >= 0 &&
         point.x <= viewport.width &&
         point.y <= viewport.height
-      return visible ? [{ id: group.company.id, x: point.x, y: point.y }] : []
-    })
+      if (visible) {
+        visiblePoints.push({ id: group.company.id, x: point.x, y: point.y })
+        pointsByCompanyId.set(group.company.id, point)
+      }
+    }
 
     try {
-      const nextLayouts = layoutMarkers(visiblePoints, viewport, {
-        selectedId: selectedCompanyId,
+      const collapsedNodes = buildIdentityMapNodes(visiblePoints, {
+        lowZoom,
         collisionRadius: 92,
-        viewportPadding: 50,
+        maxStackSize: 4,
       })
-      const nextVisibleIds = new Set(nextLayouts.map(({ id }) => id))
-      const activeElement = document.activeElement
-      const focusedMarkerId =
-        activeElement instanceof HTMLElement ? activeElement.dataset.companyMarkerId : undefined
-
-      setMarkerLayouts(
-        Object.fromEntries(nextLayouts.map((layout) => [layout.id, layout])) as LayoutById,
+      const selectedStack = collapsedNodes.find(
+        (node): node is IdentityStackNode =>
+          node.kind === 'stack' &&
+          selectedCompanyId !== undefined &&
+          node.memberIds.includes(selectedCompanyId),
       )
+      const expandedStackId = expandedStack?.id ?? selectedStack?.id
+      const nodes =
+        expandedStackId === undefined
+          ? collapsedNodes
+          : buildIdentityMapNodes(visiblePoints, {
+              lowZoom,
+              collisionRadius: 92,
+              maxStackSize: 4,
+              expandedStackId,
+            })
+      const nodeLayouts = layoutMarkers(
+        nodes.map(({ id, x, y }) => ({ id, x, y })),
+        viewport,
+        {
+          selectedId: selectedCompanyId ? `company:${selectedCompanyId}` : undefined,
+          collisionRadius: 92,
+          viewportPadding: 50,
+        },
+      )
+      const nextVisibleIds = new Set(nodeLayouts.map(({ id }) => id))
+      const activeElement = document.activeElement
+      const focusedNodeId =
+        activeElement instanceof HTMLElement ? activeElement.dataset.mapNodeId : undefined
 
-      if (focusedMarkerId && !nextVisibleIds.has(focusedMarkerId)) {
-        const nextFocusId = nextLayouts
+      setSnapshot({
+        nodes,
+        layouts: Object.fromEntries(nodeLayouts.map((layout) => [layout.id, layout])) as LayoutById,
+        pointsByCompanyId,
+      })
+
+      if (focusedNodeId && !nextVisibleIds.has(focusedNodeId)) {
+        const nextFocusId = nodeLayouts
           .map(({ id }) => id)
           .toSorted((left, right) => left.localeCompare(right))[0]
 
@@ -164,19 +217,22 @@ function useMarkerLayouts({
           }
 
           const nextButton = Array.from(
-            rootRef.current?.querySelectorAll<HTMLButtonElement>('[data-company-marker-id]') ?? [],
-          ).find((button) => button.dataset.companyMarkerId === nextFocusId)
+            rootRef.current?.querySelectorAll<HTMLButtonElement>('[data-map-node-id]') ?? [],
+          ).find((button) => button.dataset.mapNodeId === nextFocusId)
           nextButton?.focus()
-          onHighlightCompany(nextFocusId)
+          const nextNode = nodes.find(({ id }) => id === nextFocusId)
+          onHighlightCompany(nextNode?.kind === 'company' ? nextNode.companyId : undefined)
         })
       }
     } catch (error) {
-      setMarkerLayouts({})
+      setSnapshot({ nodes: [], layouts: {}, pointsByCompanyId: new globalThis.Map() })
       onError?.(error instanceof Error ? error : new Error('Company markers could not be placed.'))
     }
   }, [
     enabled,
+    expandedStack,
     groups,
+    lowZoom,
     onError,
     onHighlightCompany,
     project,
@@ -186,33 +242,38 @@ function useMarkerLayouts({
     viewport,
   ])
 
-  return markerLayouts
+  return snapshot
 }
 
-function useMarkerKeyboard({
-  groups,
-  markerLayouts,
+function useMapNodeKeyboard({
+  collapseExpandedStack,
+  expandedStack,
+  nodes,
   onClearCompany,
   onHighlightCompany,
   rootRef,
 }: {
-  groups: CompanyWithJobs[]
-  markerLayouts: LayoutById
+  collapseExpandedStack: (stackId: string) => void
+  expandedStack?: IdentityStackNode
+  nodes: IdentityMapNode[]
   onClearCompany: () => void
   onHighlightCompany: (companyId?: string) => void
   rootRef: RefObject<HTMLElement | null>
 }) {
   const keyboardOrder = useMemo(
-    () =>
-      groups
-        .filter(({ company }) => Boolean(markerLayouts[company.id]))
-        .map(({ company }) => company.id)
-        .toSorted((left, right) => left.localeCompare(right)),
-    [groups, markerLayouts],
+    () => nodes.map(({ id }) => id).toSorted((left, right) => left.localeCompare(right)),
+    [nodes],
   )
+  const [rovingNodeId, setRovingNodeId] = useState<string>()
 
-  return useCallback(
-    (event: KeyboardEvent<HTMLButtonElement>, companyId: string) => {
+  useEffect(() => {
+    setRovingNodeId((current) =>
+      current && keyboardOrder.includes(current) ? current : keyboardOrder[0],
+    )
+  }, [keyboardOrder])
+
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLButtonElement>, node: IdentityMapNode) => {
       const direction =
         event.key === 'ArrowRight' || event.key === 'ArrowDown'
           ? 1
@@ -225,27 +286,74 @@ function useMarkerKeyboard({
           event.preventDefault()
           onHighlightCompany(undefined)
           onClearCompany()
+          if (
+            expandedStack &&
+            node.kind === 'company' &&
+            expandedStack.memberIds.includes(node.companyId)
+          ) {
+            setRovingNodeId(expandedStack.id)
+            collapseExpandedStack(expandedStack.id)
+          }
         }
         return
       }
 
       event.preventDefault()
-      const currentIndex = keyboardOrder.indexOf(companyId)
+      const currentIndex = keyboardOrder.indexOf(node.id)
       if (currentIndex < 0 || keyboardOrder.length === 0) return
       const nextIndex = (currentIndex + direction + keyboardOrder.length) % keyboardOrder.length
       const nextId = keyboardOrder[nextIndex]
       if (!nextId) return
 
-      onHighlightCompany(nextId)
+      setRovingNodeId(nextId)
+      const nextNode = nodes.find(({ id }) => id === nextId)
+      onHighlightCompany(nextNode?.kind === 'company' ? nextNode.companyId : undefined)
       window.requestAnimationFrame(() => {
         const nextButton = Array.from(
-          rootRef.current?.querySelectorAll<HTMLButtonElement>('[data-company-marker-id]') ?? [],
-        ).find((button) => button.dataset.companyMarkerId === nextId)
+          rootRef.current?.querySelectorAll<HTMLButtonElement>('[data-map-node-id]') ?? [],
+        ).find((button) => button.dataset.mapNodeId === nextId)
         nextButton?.focus()
       })
     },
-    [keyboardOrder, onClearCompany, onHighlightCompany, rootRef],
+    [
+      collapseExpandedStack,
+      expandedStack,
+      keyboardOrder,
+      nodes,
+      onClearCompany,
+      onHighlightCompany,
+      rootRef,
+    ],
   )
+
+  return {
+    handleKeyDown,
+    handleNodeFocus: setRovingNodeId,
+    tabIndexFor: (nodeId: string): 0 | -1 => (nodeId === rovingNodeId ? 0 : -1),
+  }
+}
+
+function useMapNodeFocusRestoration(
+  rootRef: RefObject<HTMLElement | null>,
+  nodes: readonly IdentityMapNode[],
+): (nodeId: string) => void {
+  const [pendingNodeId, setPendingNodeId] = useState<string>()
+
+  useEffect(() => {
+    if (!pendingNodeId || !nodes.some(({ id }) => id === pendingNodeId)) return
+    const frame = window.requestAnimationFrame(() => {
+      const button = Array.from(
+        rootRef.current?.querySelectorAll<HTMLButtonElement>('[data-map-node-id]') ?? [],
+      ).find((candidate) => candidate.dataset.mapNodeId === pendingNodeId)
+      if (button) {
+        button.focus()
+        setPendingNodeId(undefined)
+      }
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [nodes, pendingNodeId, rootRef])
+
+  return setPendingNodeId
 }
 
 function MarkerControl({
@@ -254,16 +362,26 @@ function MarkerControl({
   layout,
   onHighlightCompany,
   onKeyDown,
+  onNodeFocus,
   onSelectCompany,
+  node,
   selectedCompanyId,
+  tabIndex,
+  xCorrection = 0,
+  yCorrection = 0,
 }: {
   group: CompanyWithJobs
   highlightedCompanyId?: string
   layout: MarkerLayout
   onHighlightCompany: (companyId?: string) => void
-  onKeyDown: (event: KeyboardEvent<HTMLButtonElement>, companyId: string) => void
+  onKeyDown: (event: KeyboardEvent<HTMLButtonElement>, node: IdentityMapNode) => void
+  onNodeFocus: (nodeId: string) => void
   onSelectCompany: (companyId: string) => void
+  node: Extract<IdentityMapNode, { kind: 'company' }>
   selectedCompanyId?: string
+  tabIndex: 0 | -1
+  xCorrection?: number
+  yCorrection?: number
 }) {
   const { company, jobs } = group
   const selected = company.id === selectedCompanyId
@@ -275,7 +393,7 @@ function MarkerControl({
       data-constellation-size={layout.groupSize}
       className="transition-transform duration-150 ease-out motion-reduce:transition-none"
       style={{
-        transform: `translate3d(${layout.offsetX}px, ${layout.offsetY - MARKER_POINT_GAP}px, 0)`,
+        transform: `translate3d(${layout.offsetX + xCorrection}px, ${layout.offsetY + yCorrection - MARKER_POINT_GAP}px, 0)`,
         zIndex: selected || highlighted ? 1 : undefined,
       }}
     >
@@ -286,7 +404,61 @@ function MarkerControl({
         highlighted={highlighted}
         onSelect={onSelectCompany}
         onHighlight={onHighlightCompany}
-        onKeyDown={(event) => onKeyDown(event, company.id)}
+        onNodeFocus={onNodeFocus}
+        onKeyDown={(event) => onKeyDown(event, node)}
+        nodeId={node.id}
+        tabIndex={tabIndex}
+      />
+    </div>
+  )
+}
+
+function StackControl({
+  expandedStack,
+  groupsById,
+  layout,
+  node,
+  onExpand,
+  onKeyDown,
+  onNodeFocus,
+  tabIndex,
+  xCorrection = 0,
+  yCorrection = 0,
+}: {
+  expandedStack?: IdentityStackNode
+  groupsById: globalThis.Map<string, CompanyWithJobs>
+  layout: MarkerLayout
+  node: IdentityStackNode
+  onExpand: (node: IdentityStackNode) => void
+  onKeyDown: (event: KeyboardEvent<HTMLButtonElement>, node: IdentityMapNode) => void
+  onNodeFocus: (nodeId: string) => void
+  tabIndex: 0 | -1
+  xCorrection?: number
+  yCorrection?: number
+}) {
+  const members = node.memberIds.flatMap((companyId) => {
+    const group = groupsById.get(companyId)
+    return group ? [group] : []
+  })
+  if (members.length !== node.memberIds.length) return null
+
+  return (
+    <div
+      data-marker-offset={node.id}
+      data-constellation-size={layout.groupSize}
+      className="transition-transform duration-150 ease-out motion-reduce:transition-none"
+      style={{
+        transform: `translate3d(${layout.offsetX + xCorrection}px, ${layout.offsetY + yCorrection - MARKER_POINT_GAP}px, 0)`,
+      }}
+    >
+      <CompanyStackMarker
+        nodeId={node.id}
+        members={members}
+        expanded={expandedStack?.id === node.id}
+        tabIndex={tabIndex}
+        onExpand={() => onExpand(node)}
+        onNodeFocus={onNodeFocus}
+        onKeyDown={(event) => onKeyDown(event, node)}
       />
     </div>
   )
@@ -342,9 +514,20 @@ function TestJobMap({
     (position: LatLngLiteral) => projectTestPosition(position, viewport, zoomLevel),
     [viewport, zoomLevel],
   )
-  const markerLayouts = useMarkerLayouts({
+  const [expandedStack, setExpandedStack] = useState<IdentityStackNode>()
+  const groupsById = useMemo(
+    () => new globalThis.Map(props.groups.map((group) => [group.company.id, group])),
+    [props.groups],
+  )
+  const lowZoom = zoomLevel < 2
+  useEffect(() => {
+    if (!lowZoom) setExpandedStack(undefined)
+  }, [lowZoom])
+  const markerSnapshot = useIdentityMarkerLayouts({
     enabled: true,
+    expandedStack,
     groups: props.groups,
+    lowZoom,
     onHighlightCompany: props.onHighlightCompany,
     project,
     rootRef,
@@ -352,9 +535,18 @@ function TestJobMap({
     settledRevision: zoomLevel,
     viewport,
   })
-  const handleMarkerKeyDown = useMarkerKeyboard({
-    groups: props.groups,
-    markerLayouts,
+  const requestNodeFocus = useMapNodeFocusRestoration(rootRef, markerSnapshot.nodes)
+  const collapseExpandedStack = useCallback(
+    (stackId: string) => {
+      setExpandedStack(undefined)
+      requestNodeFocus(stackId)
+    },
+    [requestNodeFocus],
+  )
+  const markerKeyboard = useMapNodeKeyboard({
+    collapseExpandedStack,
+    expandedStack,
+    nodes: markerSnapshot.nodes,
     onClearCompany: props.onClearCompany,
     onHighlightCompany: props.onHighlightCompany,
     rootRef,
@@ -388,9 +580,8 @@ function TestJobMap({
         </Button>
       </div>
       {props.groups.map((group) => {
-        const layout = markerLayouts[group.company.id]
-        if (!layout) return null
-        const anchor = project(markerPosition(group))
+        const anchor = markerSnapshot.pointsByCompanyId.get(group.company.id)
+        if (!anchor) return null
         const active =
           group.company.id === props.selectedCompanyId ||
           group.company.id === props.highlightedCompanyId
@@ -405,16 +596,56 @@ function TestJobMap({
             <div className="absolute -translate-x-1/2 -translate-y-1/2">
               <CompanyLocationPoint companyId={group.company.id} active={active} />
             </div>
+          </div>
+        )
+      })}
+      {markerSnapshot.nodes.map((node) => {
+        const layout = markerSnapshot.layouts[node.id]
+        const baseCompanyId = node.memberIds[0]
+        const basePoint = baseCompanyId
+          ? markerSnapshot.pointsByCompanyId.get(baseCompanyId)
+          : undefined
+        if (!layout || !baseCompanyId || !basePoint) return null
+        const xCorrection = node.x - basePoint.x
+        const yCorrection = node.y - basePoint.y
+
+        return (
+          <div
+            key={node.id}
+            data-test-node-anchor={node.id}
+            className="absolute size-0"
+            style={{ left: basePoint.x, top: basePoint.y }}
+          >
             <div className="absolute -translate-x-1/2 -translate-y-full">
-              <MarkerControl
-                group={group}
-                highlightedCompanyId={props.highlightedCompanyId}
-                layout={layout}
-                onHighlightCompany={props.onHighlightCompany}
-                onKeyDown={handleMarkerKeyDown}
-                onSelectCompany={props.onSelectCompany}
-                selectedCompanyId={props.selectedCompanyId}
-              />
+              {node.kind === 'company' ? (
+                <MarkerControl
+                  node={node}
+                  group={groupsById.get(node.companyId)!}
+                  highlightedCompanyId={props.highlightedCompanyId}
+                  layout={layout}
+                  onHighlightCompany={props.onHighlightCompany}
+                  onKeyDown={markerKeyboard.handleKeyDown}
+                  onNodeFocus={markerKeyboard.handleNodeFocus}
+                  onSelectCompany={props.onSelectCompany}
+                  selectedCompanyId={props.selectedCompanyId}
+                  tabIndex={markerKeyboard.tabIndexFor(node.id)}
+                  xCorrection={xCorrection}
+                  yCorrection={yCorrection}
+                />
+              ) : (
+                <StackControl
+                  node={node}
+                  groupsById={groupsById}
+                  layout={layout}
+                  expandedStack={expandedStack}
+                  onExpand={setExpandedStack}
+                  onKeyDown={markerKeyboard.handleKeyDown}
+                  onNodeFocus={markerKeyboard.handleNodeFocus}
+                  tabIndex={markerKeyboard.tabIndexFor(node.id)}
+                  xCorrection={xCorrection}
+                  yCorrection={yCorrection}
+                />
+              )}
             </div>
           </div>
         )
@@ -507,9 +738,20 @@ function GoogleMarkerLayer({
     (position: LatLngLiteral) => overlay?.project(position),
     [overlay],
   )
-  const markerLayouts = useMarkerLayouts({
+  const [expandedStack, setExpandedStack] = useState<IdentityStackNode>()
+  const groupsById = useMemo(
+    () => new globalThis.Map(props.groups.map((group) => [group.company.id, group])),
+    [props.groups],
+  )
+  const lowZoom = (map?.getZoom() ?? DEFAULT_MAP_ZOOM) < LOW_ZOOM_THRESHOLD
+  useEffect(() => {
+    if (!lowZoom) setExpandedStack(undefined)
+  }, [lowZoom])
+  const markerSnapshot = useIdentityMarkerLayouts({
     enabled: settledRevision > 0 && Boolean(overlay),
+    expandedStack,
     groups: props.groups,
+    lowZoom,
     onError: onMapError,
     onHighlightCompany: props.onHighlightCompany,
     project,
@@ -518,51 +760,96 @@ function GoogleMarkerLayer({
     settledRevision: settledRevision + projectionRevision,
     viewport,
   })
-  const handleMarkerKeyDown = useMarkerKeyboard({
-    groups: props.groups,
-    markerLayouts,
+  const requestNodeFocus = useMapNodeFocusRestoration(rootRef, markerSnapshot.nodes)
+  const collapseExpandedStack = useCallback(
+    (stackId: string) => {
+      setExpandedStack(undefined)
+      requestNodeFocus(stackId)
+    },
+    [requestNodeFocus],
+  )
+  const markerKeyboard = useMapNodeKeyboard({
+    collapseExpandedStack,
+    expandedStack,
+    nodes: markerSnapshot.nodes,
     onClearCompany: props.onClearCompany,
     onHighlightCompany: props.onHighlightCompany,
     rootRef,
   })
-  const markers = props.groups.map((group) => {
-    const layout = markerLayouts[group.company.id]
-    if (!layout) return null
+  const exactMarkers = props.groups.map((group) => {
+    if (!markerSnapshot.pointsByCompanyId.has(group.company.id)) return null
     const selected = group.company.id === props.selectedCompanyId
     const highlighted = group.company.id === props.highlightedCompanyId
 
     return (
-      <Fragment key={group.company.id}>
-        <AdvancedMarker
-          position={markerPosition(group)}
-          anchorPoint={AdvancedMarkerAnchorPoint.CENTER}
-          zIndex={5}
-        >
-          <CompanyLocationPoint
-            companyId={group.company.id}
-            active={selected || highlighted}
-          />
-        </AdvancedMarker>
-        <AdvancedMarker
-          position={markerPosition(group)}
-          anchorPoint={AdvancedMarkerAnchorPoint.BOTTOM}
-          zIndex={selected ? 40 : highlighted ? 30 : layout.groupSize > 1 ? 20 : 10}
-        >
+      <AdvancedMarker
+        key={`point:${group.company.id}`}
+        position={markerPosition(group)}
+        anchorPoint={AdvancedMarkerAnchorPoint.CENTER}
+        zIndex={5}
+      >
+        <CompanyLocationPoint
+          companyId={group.company.id}
+          active={selected || highlighted}
+        />
+      </AdvancedMarker>
+    )
+  })
+  const identityMarkers = markerSnapshot.nodes.map((node) => {
+    const layout = markerSnapshot.layouts[node.id]
+    const baseCompanyId = node.memberIds[0]
+    const baseGroup = baseCompanyId ? groupsById.get(baseCompanyId) : undefined
+    const basePoint = baseCompanyId
+      ? markerSnapshot.pointsByCompanyId.get(baseCompanyId)
+      : undefined
+    if (!layout || !baseGroup || !basePoint) return null
+    const xCorrection = node.x - basePoint.x
+    const yCorrection = node.y - basePoint.y
+    const selected = node.kind === 'company' && node.companyId === props.selectedCompanyId
+    const highlighted =
+      node.kind === 'company' && node.companyId === props.highlightedCompanyId
+
+    return (
+      <AdvancedMarker
+        key={node.id}
+        position={markerPosition(baseGroup)}
+        anchorPoint={AdvancedMarkerAnchorPoint.BOTTOM}
+        zIndex={selected ? 40 : highlighted ? 30 : node.kind === 'stack' ? 20 : 10}
+      >
+        {node.kind === 'company' ? (
           <MarkerControl
-            group={group}
+            node={node}
+            group={groupsById.get(node.companyId)!}
             highlightedCompanyId={props.highlightedCompanyId}
             layout={layout}
             onHighlightCompany={props.onHighlightCompany}
-            onKeyDown={handleMarkerKeyDown}
+            onKeyDown={markerKeyboard.handleKeyDown}
+            onNodeFocus={markerKeyboard.handleNodeFocus}
             onSelectCompany={props.onSelectCompany}
             selectedCompanyId={props.selectedCompanyId}
+            tabIndex={markerKeyboard.tabIndexFor(node.id)}
+            xCorrection={xCorrection}
+            yCorrection={yCorrection}
           />
-        </AdvancedMarker>
-      </Fragment>
+        ) : (
+          <StackControl
+            node={node}
+            groupsById={groupsById}
+            layout={layout}
+            expandedStack={expandedStack}
+            onExpand={setExpandedStack}
+            onKeyDown={markerKeyboard.handleKeyDown}
+            onNodeFocus={markerKeyboard.handleNodeFocus}
+            tabIndex={markerKeyboard.tabIndexFor(node.id)}
+            xCorrection={xCorrection}
+            yCorrection={yCorrection}
+          />
+        )}
+      </AdvancedMarker>
     )
   })
 
-  return markers
+  return <>{exactMarkers}{identityMarkers}</>
 }
 
 function GoogleJobMap({
@@ -594,9 +881,9 @@ function GoogleJobMap({
         defaultZoom={DEFAULT_MAP_ZOOM}
         defaultHeading={0}
         defaultTilt={0}
-        minZoom={10.5}
+        minZoom={9.5}
         maxZoom={18}
-        restriction={{ latLngBounds: MANHATTAN_BOUNDS, strictBounds: false }}
+        restriction={{ latLngBounds: NYC_BOUNDS, strictBounds: false }}
         clickableIcons={false}
         mapTypeControl={false}
         fullscreenControl={false}
