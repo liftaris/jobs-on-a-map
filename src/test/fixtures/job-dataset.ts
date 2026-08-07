@@ -70,6 +70,7 @@ function createFixtureJob(companyId: string, fixtureJobId: string, title: string
 
 const jobs: Job[] = [
   createFixtureJob('squarespace', 'software-engineer', 'Software Engineer'),
+  createFixtureJob('squarespace', 'product-designer', 'Product Designer'),
   createFixtureJob('algolia', 'solutions-architect', 'Solutions Architect'),
   createFixtureJob(
     'klaviyo',
