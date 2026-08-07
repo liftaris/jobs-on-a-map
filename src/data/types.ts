@@ -2,6 +2,19 @@ export type WorkplaceType = 'onsite' | 'hybrid' | 'remote' | 'unknown'
 
 export type JobSource = 'greenhouse' | 'ashby' | 'lever' | 'company'
 
+export type NycBorough = 'manhattan' | 'brooklyn' | 'queens' | 'bronx' | 'staten-island'
+
+export type RoleFamily =
+  | 'engineering'
+  | 'data-ai'
+  | 'infrastructure-sre-devops'
+  | 'security'
+  | 'it-qa'
+  | 'product'
+  | 'product-ux-design'
+  | 'solutions-architecture-engineering'
+  | 'technical-support'
+
 export type BoardConfig =
   | { provider: 'greenhouse'; boardToken: string }
   | { provider: 'ashby'; boardName: string }
@@ -22,6 +35,7 @@ export type Company = {
   office: CompanyOffice
 }
 
+/** Browser-direct registry shape retained until evidence-complete entries are promoted. */
 export type CompanyRegistryEntry = Company & {
   board: BoardConfig
 }
@@ -46,6 +60,21 @@ export type Job = {
   sourceUrl: string
   publishedAt?: string
   capturedAt: string
+  borough?: NycBorough
+  locationRuleId?: string
+  locationRuleVersion?: string
+  roleFamily?: RoleFamily
+  roleRuleId?: string
+  roleRuleVersion?: string
+}
+
+export type PublishedJob = Job & {
+  borough: NycBorough
+  locationRuleId: string
+  locationRuleVersion: string
+  roleFamily: RoleFamily
+  roleRuleId: string
+  roleRuleVersion: string
 }
 
 export type Dataset = {

@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest'
+import { assertApprovedEmployer, assertApprovedEmployerRegistry } from './validation'
+
+function approvedEmployer(sequence = 1) {
+  return {
+    sequence,
+    id: 'synthetic-labs',
+    name: 'Synthetic Labs',
+    domain: 'synthetic.test',
+    logo: {
+      path: '/logos/synthetic-labs.svg',
+      sourceUrl: 'https://synthetic.test/brand',
+      verifiedAt: '2026-08-06',
+    },
+    office: {
+      label: 'Brooklyn office',
+      address: '10 Test Street, Brooklyn, NY 11201',
+      borough: 'brooklyn',
+      latitude: 40.695,
+      longitude: -73.99,
+      evidence: [
+        {
+          url: 'https://synthetic.test/contact',
+          kind: 'office',
+          verifiedAt: '2026-08-06',
+        },
+      ],
+    },
+    board: {
+      provider: 'greenhouse',
+      boardToken: 'synthetic-labs',
+      sourceUrl: 'https://boards.greenhouse.io/synthetic-labs',
+      verifiedAt: '2026-08-06',
+    },
+    locationOverrides: [
+      {
+        label: 'DUMBO, New York',
+        borough: 'brooklyn',
+        reason: 'Employer careers page identifies the Brooklyn office.',
+        reviewedAt: '2026-08-06',
+      },
+    ],
+    roleOverrides: [
+      {
+        providerJobId: 'job-1',
+        decision: 'include',
+        roleFamily: 'engineering',
+        reason: 'Reviewed exact provider job title and team.',
+        reviewedAt: '2026-08-06',
+      },
+    ],
+  }
+}
+
+describe('approved employer registry validation', () => {
+  it('accepts one evidence-complete supported employer without adding evidence to Company', () => {
+    const employer = approvedEmployer()
+
+    expect(assertApprovedEmployer(employer)).toBe(employer)
+    expect(assertApprovedEmployerRegistry([employer])).toEqual([employer])
+  })
+
+  it.each([
+    ['logo source URL', (value: ReturnType<typeof approvedEmployer>) => (value.logo.sourceUrl = 'http://synthetic.test/brand')],
+    ['office evidence URL', (value: ReturnType<typeof approvedEmployer>) => (value.office.evidence[0]!.url = 'https://user:secret@synthetic.test/contact')],
+    ['board source URL', (value: ReturnType<typeof approvedEmployer>) => (value.board.sourceUrl = 'https://synthetic.test/careers/../jobs')],
+    ['logo verification date', (value: ReturnType<typeof approvedEmployer>) => (value.logo.verifiedAt = '2026-02-30')],
+    ['office verification date', (value: ReturnType<typeof approvedEmployer>) => (value.office.evidence[0]!.verifiedAt = '2026-08-06T12:00:00Z')],
+    ['board verification date', (value: ReturnType<typeof approvedEmployer>) => (value.board.verifiedAt = 'August 6, 2026')],
+    ['override review date', (value: ReturnType<typeof approvedEmployer>) => (value.roleOverrides![0]!.reviewedAt = '2026-13-01')],
+  ])('rejects malformed %s evidence', (_label, mutate) => {
+    const employer = approvedEmployer()
+    mutate(employer)
+
+    expect(() => assertApprovedEmployer(employer)).toThrow()
+  })
+
+  it('rejects undeclared keys at registry evidence boundaries', () => {
+    const employer = approvedEmployer()
+    Object.assign(employer.office.evidence[0]!, { note: 'not declared' })
+
+    expect(() => assertApprovedEmployer(employer)).toThrow(/undeclared key/i)
+  })
+
+  it('requires a family only for reviewed include overrides', () => {
+    const missingFamily = approvedEmployer()
+    Reflect.deleteProperty(missingFamily.roleOverrides![0]!, 'roleFamily')
+
+    const excludedWithFamily = approvedEmployer()
+    excludedWithFamily.roleOverrides![0]!.decision = 'exclude'
+
+    expect(() => assertApprovedEmployer(missingFamily)).toThrow(/roleFamily/i)
+    expect(() => assertApprovedEmployer(excludedWithFamily)).toThrow(/must be omitted/i)
+  })
+
+  it('rejects duplicate company IDs and stable registry sequences', () => {
+    const first = approvedEmployer(1)
+    const duplicateId = { ...approvedEmployer(2), sequence: 2 }
+    const duplicateSequence = { ...approvedEmployer(1), id: 'other-labs', domain: 'other.test' }
+
+    expect(() => assertApprovedEmployerRegistry([first, duplicateId])).toThrow(/duplicate company id/i)
+    expect(() => assertApprovedEmployerRegistry([first, duplicateSequence])).toThrow(
+      /duplicate registry sequence/i,
+    )
+  })
+})
