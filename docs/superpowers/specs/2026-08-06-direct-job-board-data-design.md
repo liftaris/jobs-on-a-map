@@ -1,6 +1,6 @@
 # Direct job-board data design
 
-**Status:** Approved for planning
+**Status:** Superseded on 2026-08-07 by `2026-08-06-expanded-employer-worker-feed-design.md`
 **Date:** 2026-08-06
 **Supersedes:** The static job-data acquisition and loading decisions in `2026-08-02-job-on-a-map-design.md`
 

@@ -39,6 +39,7 @@ Office coordinates are application-owned anchors, not evidence that a posting or
 ```bash
 bun install
 cp .env.example .env.local
+bun run worker:types
 bun run db:migrate:local
 bun run db:bootstrap:local
 bun run dev

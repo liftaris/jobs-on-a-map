@@ -1,6 +1,6 @@
 # Job on a Map PoC Design
 
-> **Data acquisition update, 2026-08-06:** The static acquisition, loading, and freshness decisions from the original version of this document are superseded by [`2026-08-06-direct-job-board-data-design.md`](2026-08-06-direct-job-board-data-design.md). The product, map, visual, and accessibility contracts remain in force. The affected sections below describe the implemented direct job-board runtime.
+> **Data architecture update, 2026-08-07:** The acquisition, fixed-registry, Manhattan-only, browser-cache, and Cloudflare-deferred decisions in this historical document are superseded by [`2026-08-06-expanded-employer-worker-feed-design.md`](2026-08-06-expanded-employer-worker-feed-design.md). The product, visual, data-honesty, and accessibility contracts remain in force unless the newer design explicitly replaces them.
 
 ## Product goal
 
