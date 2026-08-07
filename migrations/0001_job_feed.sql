@@ -66,7 +66,7 @@ CREATE TABLE board_runs (
   UNIQUE (run_id, sequence),
   FOREIGN KEY (run_id) REFERENCES refresh_runs(id) ON DELETE CASCADE,
   CHECK (
-    (state = 'queued' AND attempt_count = 0 AND claim_token IS NULL AND lease_expires_at IS NULL AND started_at IS NULL AND finished_at IS NULL AND fetched_at IS NULL AND job_count IS NULL AND error_code IS NULL AND error_message IS NULL) OR
+    (state = 'queued' AND claim_token IS NULL AND lease_expires_at IS NULL AND started_at IS NULL AND finished_at IS NULL AND fetched_at IS NULL AND job_count IS NULL AND error_code IS NULL AND error_message IS NULL) OR
     (state = 'running' AND attempt_count > 0 AND claim_token IS NOT NULL AND lease_expires_at IS NOT NULL AND started_at IS NOT NULL AND finished_at IS NULL AND fetched_at IS NULL AND job_count IS NULL AND error_code IS NULL AND error_message IS NULL) OR
     (state = 'succeeded' AND attempt_count > 0 AND claim_token IS NULL AND lease_expires_at IS NULL AND started_at IS NOT NULL AND finished_at IS NOT NULL AND fetched_at IS NOT NULL AND job_count IS NOT NULL AND error_code IS NULL AND error_message IS NULL) OR
     (state = 'failed' AND attempt_count > 0 AND claim_token IS NULL AND lease_expires_at IS NULL AND started_at IS NOT NULL AND finished_at IS NOT NULL AND fetched_at IS NULL AND job_count IS NULL AND error_code IS NOT NULL)

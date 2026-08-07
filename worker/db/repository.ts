@@ -473,6 +473,36 @@ export async function claimBoardRun(
   return result.meta.changes === 1 ? { token, leaseExpiresAt } : null
 }
 
+export async function releaseBoardRunClaim(
+  db: D1Database,
+  runId: string,
+  companyId: string,
+  claimToken: string,
+): Promise<boolean> {
+  assertText(runId, 'runId')
+  assertText(companyId, 'companyId')
+  assertText(claimToken, 'claimToken')
+  const result = await db
+    .prepare(
+      `UPDATE board_runs
+       SET state = 'queued',
+           claim_token = NULL,
+           lease_expires_at = NULL,
+           started_at = NULL
+       WHERE run_id = ?
+         AND company_id = ?
+         AND state = 'running'
+         AND claim_token = ?
+         AND EXISTS (
+           SELECT 1 FROM refresh_runs
+           WHERE id = ? AND state = 'running'
+         )`,
+    )
+    .bind(runId, companyId, claimToken, runId)
+    .run()
+  return result.meta.changes === 1
+}
+
 export async function applySuccessfulBoard(
   db: D1Database,
   runId: string,

@@ -408,6 +408,78 @@ describe('refresh Queue consumer', () => {
     expect(JSON.stringify(logged)).not.toContain('secret')
   })
 
+  it('releases a claimed board before retrying an unexpected post-claim failure', async () => {
+    const alpha = employer('alpha', 1)
+    await createRun([alpha], 'run-released-retry')
+    const body = { runId: 'run-released-retry', companyId: alpha.id }
+    const firstDelivery = message(body)
+
+    await consumeRefreshMessage(
+      firstDelivery,
+      { DB: env.DB },
+      dependencies([alpha], async () => snapshot(alpha), {
+        repository: {
+          applySuccessfulBoard: vi.fn(async () => {
+            throw new Error('transient write failure')
+          }),
+        },
+      }),
+    )
+
+    expect(firstDelivery.retry).toHaveBeenCalledOnce()
+    expect(firstDelivery.retry).toHaveBeenCalledWith()
+    expect(firstDelivery.ack).not.toHaveBeenCalled()
+    expect(
+      await env.DB.prepare(
+        'SELECT state, attempt_count, claim_token, lease_expires_at, started_at FROM board_runs WHERE run_id = ? AND company_id = ?',
+      )
+        .bind(body.runId, body.companyId)
+        .first(),
+    ).toEqual({
+      state: 'queued',
+      attempt_count: 1,
+      claim_token: null,
+      lease_expires_at: null,
+      started_at: null,
+    })
+
+    const retriedDelivery = message(body)
+    await consumeRefreshMessage(
+      retriedDelivery,
+      { DB: env.DB },
+      dependencies([alpha], async () => snapshot(alpha)),
+    )
+    expect(retriedDelivery.ack).toHaveBeenCalledOnce()
+    expect(retriedDelivery.retry).not.toHaveBeenCalled()
+  })
+
+  it('delays retry until lease expiry if an internal failure cannot release its claim', async () => {
+    const alpha = employer('alpha', 1)
+    const queued = message({ runId: 'run-delayed-retry', companyId: alpha.id })
+
+    await consumeRefreshMessage(
+      queued,
+      { DB: env.DB },
+      dependencies([alpha], async () => snapshot(alpha), {
+        repository: {
+          claimBoardRun: vi.fn(async () => ({
+            token: 'claim-token',
+            leaseExpiresAt: '2026-08-06T10:05:00.000Z',
+          })),
+          applySuccessfulBoard: vi.fn(async () => {
+            throw new Error('transient write failure')
+          }),
+          releaseBoardRunClaim: vi.fn(async () => {
+            throw new Error('D1 unavailable')
+          }),
+        },
+      }),
+    )
+
+    expect(queued.retry).toHaveBeenCalledWith({ delaySeconds: 300 })
+    expect(queued.ack).not.toHaveBeenCalled()
+  })
+
   it('paces Lever through the injected scheduler without a real sleep', async () => {
     const alpha = employer('alpha', 1, 'lever')
     await createRun([alpha], 'run-lever')

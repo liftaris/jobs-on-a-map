@@ -16,6 +16,7 @@ import {
   listPublishableJobs,
   readColdProgress,
   readPublicationState,
+  releaseBoardRunClaim,
 } from './repository'
 import type { ClassifiedJob, PublicationMetadata, RefreshRun } from './types'
 
@@ -248,6 +249,35 @@ describe('D1 refresh repository', () => {
       claim_token: reclaimed?.token,
       started_at: T6,
       lease_expires_at: '2026-08-06T10:12:00.000Z',
+    })
+  })
+
+  it('releases an internal-error claim for a fenced retry without losing attempt history', async () => {
+    const company = employer('alpha', 1)
+    const run = await createRun([company], 'run-release-claim')
+    const first = await claimBoardRun(env.DB, run.id, company.id, T1)
+    if (!first) throw new Error('Expected first claim')
+
+    expect(await releaseBoardRunClaim(env.DB, run.id, company.id, first.token)).toBe(true)
+    expect(await releaseBoardRunClaim(env.DB, run.id, company.id, first.token)).toBe(false)
+
+    const second = await claimBoardRun(env.DB, run.id, company.id, T2)
+    expect(second).not.toBeNull()
+    const row = await env.DB.prepare(
+      'SELECT state, attempt_count, claim_token, started_at FROM board_runs WHERE run_id = ? AND company_id = ?',
+    )
+      .bind(run.id, company.id)
+      .first<{
+        state: string
+        attempt_count: number
+        claim_token: string
+        started_at: string
+      }>()
+    expect(row).toEqual({
+      state: 'running',
+      attempt_count: 2,
+      claim_token: second?.token,
+      started_at: T2,
     })
   })
 

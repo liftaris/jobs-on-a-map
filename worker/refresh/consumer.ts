@@ -3,8 +3,10 @@ import { assertApprovedEmployerRegistry } from '../../src/data/registry/validati
 import {
   applyFailedBoard,
   applySuccessfulBoard,
+  BOARD_RUN_LEASE_MS,
   claimBoardRun,
   claimRunFinalization,
+  releaseBoardRunClaim,
 } from '../db/repository'
 import {
   BoardOperationFailure,
@@ -18,7 +20,7 @@ export type RefreshMessageHandle = {
   readonly id: string
   readonly body: unknown
   ack(): void
-  retry(): void
+  retry(options?: QueueRetryOptions): void
 }
 
 export type PublishFinalizedRun = (runId: string) => Promise<void>
@@ -32,6 +34,7 @@ type RefreshRepository = {
   claimBoardRun: typeof claimBoardRun
   applySuccessfulBoard: typeof applySuccessfulBoard
   applyFailedBoard: typeof applyFailedBoard
+  releaseBoardRunClaim: typeof releaseBoardRunClaim
   claimRunFinalization: typeof claimRunFinalization
 }
 
@@ -54,6 +57,7 @@ const defaultRepository: RefreshRepository = {
   claimBoardRun,
   applySuccessfulBoard,
   applyFailedBoard,
+  releaseBoardRunClaim,
   claimRunFinalization,
 }
 
@@ -161,6 +165,8 @@ export async function consumeRefreshMessage(
   dependencies: RefreshConsumerDependencies,
 ): Promise<void> {
   const logger = dependencies.logger ?? defaultLogger
+  const repository = { ...defaultRepository, ...dependencies.repository }
+  let claim: Awaited<ReturnType<typeof claimBoardRun>> = null
   let queueMessage: RefreshQueueMessage
   try {
     queueMessage = parseRefreshQueueMessage(message.body)
@@ -189,8 +195,7 @@ export async function consumeRefreshMessage(
       return
     }
 
-    const repository = { ...defaultRepository, ...dependencies.repository }
-    const claim = await repository.claimBoardRun(
+    claim = await repository.claimBoardRun(
       environment.DB,
       queueMessage.runId,
       queueMessage.companyId,
@@ -278,13 +283,33 @@ export async function consumeRefreshMessage(
       )
     }
   } catch (error) {
-    message.retry()
+    let claimReleased = false
+    let delayedRetry = false
+    if (claim !== null) {
+      try {
+        claimReleased = await repository.releaseBoardRunClaim(
+          environment.DB,
+          queueMessage.runId,
+          queueMessage.companyId,
+          claim.token,
+        )
+      } catch {
+        delayedRetry = true
+      }
+    }
+    if (delayedRetry) {
+      message.retry({ delaySeconds: Math.ceil(BOARD_RUN_LEASE_MS / 1_000) })
+    } else {
+      message.retry()
+    }
     log(logger, 'error', {
       event: 'refresh-message-retry',
       messageId: message.id,
       runId: queueMessage.runId,
       companyId: queueMessage.companyId,
       status: 'internal-error',
+      claimReleased,
+      delayedRetry,
       ...internalErrorFields(error),
     })
   }
