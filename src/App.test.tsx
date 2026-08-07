@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { BoardError, JobDataSource, JobDataState } from '@/data/job-boards/data-source'
+import type { FeedError, JobDataSource, JobDataState } from '@/data/job-boards/data-source'
 import { testDataset } from '@/test/fixtures/job-dataset'
 import App from './App'
 
@@ -26,7 +26,14 @@ function readyState(): Extract<JobDataState, { status: 'ready' }> {
   return {
     status: 'ready',
     dataset: testDataset,
-    staleBoardIds: [],
+    progress: {
+      runId: 'test-run',
+      complete: true,
+      companyCount: testDataset.companies.length,
+      jobCount: testDataset.jobs.length,
+      errorCount: 0,
+      retainedCompanyIds: [],
+    },
     errors: [],
   }
 }
@@ -214,22 +221,22 @@ describe('App', () => {
     expect(await screen.findByLabelText('Search job titles or companies')).toBeInTheDocument()
   })
 
-  it('retries a total board error and renders the recovered dataset', async () => {
+  it('retries a terminal feed error and renders the recovered dataset', async () => {
     const user = userEvent.setup()
     const failure = new Error('Squarespace public board request failed')
-    const boardError: BoardError = {
+    const feedError: FeedError = {
       companyId: 'squarespace',
       provider: 'greenhouse',
       boardId: 'squarespace',
-      phase: 'fetch',
-      error: failure,
+      code: 'provider-request-failed',
+      message: failure.message,
     }
     let attempt = 0
     const source: JobDataSource = {
       load: vi.fn((signal, emit) => {
         attempt += 1
         if (!signal.aborted) {
-          emit(attempt === 1 ? { status: 'error', errors: [boardError] } : readyState())
+          emit(attempt === 1 ? { status: 'error', errors: [feedError] } : readyState())
         }
         return Promise.resolve()
       }),

@@ -16,7 +16,7 @@ export type AppProps = {
 }
 
 function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
-  const search = useJobSearch(jobDataState.dataset)
+  const search = useJobSearch(jobDataState.dataset, jobDataState.progress.complete)
   const { panToOffice } = useOfficeView()
   const isDesktop = useMediaQuery('(min-width: 1024px)')
 
@@ -62,7 +62,9 @@ function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
         />
         <JobDataNotice state={jobDataState} />
         <span className="sr-only" aria-live="polite">
-          {search.jobs.length} jobs at {search.groups.length} companies
+          {jobDataState.progress.complete
+            ? `${search.jobs.length} jobs at ${search.groups.length} companies`
+            : ''}
         </span>
       </section>
       <main className="min-h-0 overflow-hidden">

@@ -2,28 +2,28 @@ import type { ReactNode } from 'react'
 import { DatabaseIcon } from 'lucide-react'
 import { AppHeader } from '@/components/layout/app-header'
 import { Button } from '@/components/ui/button'
-import type { BoardError, JobDataState } from '@/data/job-boards/data-source'
+import type { FeedError, JobDataState } from '@/data/job-boards/data-source'
 import type { JobDataHookState } from '@/hooks/use-job-data'
 
 export type ReadyJobDataState = Extract<JobDataState, { status: 'ready' }>
 
-function errorMessages(errors: readonly BoardError[]): string[] {
-  return errors.map(({ error }) => error.message)
+function errorMessages(errors: readonly FeedError[]): string[] {
+  return errors.map(({ message }) => message)
 }
 
 export function JobDataNotice({ state }: { state: ReadyJobDataState }) {
   const messages = errorMessages(state.errors)
-  if (state.staleBoardIds.length === 0 && messages.length === 0) return null
+  if (state.progress.retainedCompanyIds.length === 0 && messages.length === 0) return null
 
   return (
     <div className="flex min-w-0 max-w-full basis-full items-center gap-2 lg:basis-auto">
-      {state.staleBoardIds.length > 0 ? (
+      {state.progress.retainedCompanyIds.length > 0 ? (
         <span
           role="status"
           aria-live="polite"
           className="min-w-0 truncate font-mono text-[9px] text-muted-foreground"
         >
-          Using cached board data
+          Using retained board data
         </span>
       ) : null}
       {messages.length > 0 ? (
@@ -33,7 +33,7 @@ export function JobDataNotice({ state }: { state: ReadyJobDataState }) {
         >
           <ul className="list-disc space-y-0.5 pl-4">
             {messages.map((message, index) => (
-              <li key={`${state.errors[index]?.companyId ?? 'board'}-${index}`}>{message}</li>
+              <li key={`${state.errors[index]?.companyId ?? 'feed'}-${index}`}>{message}</li>
             ))}
           </ul>
         </div>
@@ -65,7 +65,7 @@ export function JobDataBoundary({ state, retry, children }: JobDataBoundaryProps
         {state.status === 'loading' ? (
           <div role="status" aria-live="polite" className="text-center">
             <DatabaseIcon aria-hidden="true" className="mx-auto mb-3 size-6 text-primary" />
-            <p className="text-sm font-medium text-foreground">Loading direct board data</p>
+            <p className="text-sm font-medium text-foreground">Loading job data</p>
           </div>
         ) : (
           <section
@@ -84,7 +84,7 @@ export function JobDataBoundary({ state, retry, children }: JobDataBoundaryProps
               </ul>
             ) : null}
             <Button className="mt-4" type="button" onClick={retry}>
-              Retry board data
+              Retry job data
             </Button>
           </section>
         )}

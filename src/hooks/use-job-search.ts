@@ -3,14 +3,12 @@ import { createJobRepository } from '@/data/repository'
 import type { Dataset, Job } from '@/data/types'
 import { parseUrlState, serializeUrlState, type MobileView } from '@/lib/url-state'
 
-export function useJobSearch(dataset: Dataset) {
+export function useJobSearch(dataset: Dataset, complete = true) {
   const repository = useMemo(() => createJobRepository(dataset), [dataset])
   const initialState = useMemo(() => parseUrlState(window.location.search), [])
   const [query, setQuery] = useState(initialState.query)
-  const [focusedCompanyId, setFocusedCompanyId] = useState<string | undefined>(() =>
-    initialState.companyId && repository.getCompany(initialState.companyId)
-      ? initialState.companyId
-      : undefined,
+  const [focusedCompanyId, setFocusedCompanyId] = useState<string | undefined>(
+    initialState.companyId,
   )
   const [companyFocusRevision, setCompanyFocusRevision] = useState(0)
   const [view, setView] = useState<MobileView>(initialState.view)
@@ -74,31 +72,32 @@ export function useJobSearch(dataset: Dataset) {
   }, [focusedCompanyId, query, view])
 
   useEffect(() => {
-    if (focusedCompanyId && !repository.getCompany(focusedCompanyId)) {
+    if (complete && focusedCompanyId && !repository.getCompany(focusedCompanyId)) {
       setFocusedCompanyId(undefined)
       setHighlightedCompanyId(undefined)
       return
     }
+    if (!complete) return
 
     setHighlightedCompanyId((currentCompanyId) =>
       currentCompanyId && !repository.getCompany(currentCompanyId)
         ? undefined
         : currentCompanyId,
     )
-  }, [focusedCompanyId, repository])
+  }, [complete, focusedCompanyId, repository])
 
   useEffect(() => {
     const queryChanged = previousQueryRef.current !== query
     previousQueryRef.current = query
 
     if (!selectedJobId) return
-    const removedFromDataset = !dataset.jobs.some((job) => job.id === selectedJobId)
+    const removedFromDataset = complete && !dataset.jobs.some((job) => job.id === selectedJobId)
     const removedByFilter = queryChanged && !jobs.some((job) => job.id === selectedJobId)
     if (!removedFromDataset && !removedByFilter) return
 
     setSelectedJobId(undefined)
     restoreSelectedJobFocus(selectedJobId)
-  }, [dataset.jobs, jobs, query, restoreSelectedJobFocus, selectedJobId])
+  }, [complete, dataset.jobs, jobs, query, restoreSelectedJobFocus, selectedJobId])
 
   useEffect(
     () => () => {
