@@ -62,11 +62,14 @@ Aerial View media and its short-lived signed URLs are runtime-only and are never
 bun run lint
 bun run typecheck
 bun run test
+bun run test:local-worker
 bun run test:e2e
 bun run build
 ```
 
 Standard Vitest and Playwright runs explicitly use zero-network test sources for both maps and job boards. They require no credentials and make no Google or job-board provider requests.
+
+`bun run test:local-worker` copies the project into an isolated temporary directory, applies the real D1 migration/bootstrap, starts the Vite/Worker runtime on strict port 4187 with a test-only Worker entry, and verifies progressive UI rendering plus the final warm KV feed. Browser egress is blocked and asserted empty; the controlled Queue adapter makes no provider, Google, or remote Cloudflare request.
 
 With restricted Google credentials configured, run the explicit opt-in, billable live smoke test separately:
 

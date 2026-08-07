@@ -82,8 +82,8 @@ Checkbook NYC exposes vendor/payee identities but not a general vendor-address f
 
 `data/curation/manifest.json` pins:
 
-- Common Crawl collection `CC-MAIN-2026-30` and bounded ATS queries;
-- FY2025 Q1-Q4 DOL LCA source URLs, byte sizes, and SHA-256 digests;
+- Common Crawl collection `CC-MAIN-2026-30`, bounded Greenhouse/Ashby queries, and output digests for 386 tenant candidates; Lever enters only through exact employer-owned careers links;
+- FY2025 Q1-Q4 DOL LCA disclosure/worksite pairs, byte sizes, SHA-256 digests, `CASE_NUMBER` join, and output digest for 4,296 employer candidates across 14,978 eligible cases;
 - rule/parser versions;
 - address nomination sources and limitations;
 - the digest of `data/curation/candidates.json`.
@@ -92,7 +92,7 @@ Checkbook NYC exposes vendor/payee identities but not a general vendor-address f
 
 ## Testing and map-media boundary
 
-Standard Vitest and Playwright use `VITE_JOB_DATA_TEST_MODE=1` with deterministic local fixtures. They make no provider requests. Worker tests use local Miniflare D1, KV, and Queue bindings with the real migration.
+Standard Vitest and Playwright use `VITE_JOB_DATA_TEST_MODE=1` with a compact deterministic fixture. They make no provider requests. Worker tests use local Miniflare D1, KV, and Queue bindings with the real migration. `bun run test:local-worker` additionally exercises an isolated strict-port Vite/Worker runtime, controlled Queue refresh, progressive browser rendering, and warm KV feed while blocking browser egress.
 
 Google Maps, Street View, and Aerial View load at runtime. Google imagery, Aerial View media, and short-lived signed media URLs are not persisted as evidence, thumbnails, or application data.
 

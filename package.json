@@ -14,6 +14,7 @@
     "db:bootstrap:local": "wrangler d1 execute DB --local --config wrangler.jsonc --file scripts/bootstrap-local.sql",
     "curate:review": "bun scripts/curation/review-candidates.ts",
     "curate:review:live": "bun scripts/curation/review-candidates.ts --live",
+    "test:local-worker": "bun scripts/smoke-local-worker.ts",
     "worker:dry-run": "wrangler deploy --dry-run --config wrangler.jsonc",
     "test": "bun run test:run && bun run test:worker",
     "test:run": "NODE_ENV=test vitest run",
