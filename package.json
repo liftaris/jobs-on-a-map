@@ -8,8 +8,14 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "typecheck": "tsc -b --pretty false",
+    "worker:types": "wrangler types --config wrangler.jsonc --include-runtime false",
+    "worker:types:check": "wrangler types --config wrangler.jsonc --include-runtime false --check",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local --config wrangler.jsonc",
+    "db:bootstrap:local": "wrangler d1 execute DB --local --config wrangler.jsonc --file scripts/bootstrap-local.sql",
+    "worker:dry-run": "wrangler deploy --dry-run --config wrangler.jsonc",
     "test": "vitest",
     "test:run": "vitest run",
+    "test:worker": "vitest run --passWithNoTests worker",
     "test:e2e": "playwright test",
     "test:google-live": "playwright test --config=playwright.google-live.config.ts",
     "preview": "vite preview"
@@ -31,6 +37,9 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.12.1",
+    "@cloudflare/vite-plugin": "1.51.0",
+    "@cloudflare/vitest-pool-workers": "0.20.2",
+    "@cloudflare/workers-types": "5.20260804.1",
     "@playwright/test": "^1.62.1",
     "@tailwindcss/vite": "^4.3.3",
     "@testing-library/jest-dom": "^7.0.0",
@@ -45,6 +54,7 @@
     "tailwindcss": "^4.3.3",
     "typescript": "~6.0.2",
     "vite": "^8.2.0",
-    "vitest": "^4.1.10"
+    "vitest": "^4.1.10",
+    "wrangler": "4.119.0"
   }
 }
