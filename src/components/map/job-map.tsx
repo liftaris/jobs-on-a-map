@@ -967,7 +967,6 @@ export function JobMap(props: JobMapProps) {
   useEffect(() => {
     if (mode === 'street-view' && !streetViewGroup) showMapAndFocus()
   }, [mode, showMapAndFocus, streetViewGroup])
-
   return (
     <section
       ref={rootRef}
@@ -981,10 +980,14 @@ export function JobMap(props: JobMapProps) {
       {runtime.status === 'error' ? (
         <MapError message={runtime.error.message} />
       ) : runtime.testMode ? (
-        streetViewActive && streetViewGroup ? (
-          <TestStreetView group={streetViewGroup} />
+        import.meta.env.DEV ? (
+          streetViewActive && streetViewGroup ? (
+            <TestStreetView group={streetViewGroup} />
+          ) : (
+            <TestJobMap {...props} rootRef={rootRef} cameraRequest={cameraRequest} />
+          )
         ) : (
-          <TestJobMap {...props} rootRef={rootRef} cameraRequest={cameraRequest} />
+          <MapError message="Test map mode is unavailable in production builds" />
         )
       ) : (
         <GoogleJobMap
