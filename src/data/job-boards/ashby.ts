@@ -1,5 +1,5 @@
 import type { Company, Job, WorkplaceType } from '../types'
-import { findEligibleNycLocation } from './location'
+import { classifyNycLocation } from './location'
 import type { AshbyBoardConfig, BoardAdapter, BoardSnapshot } from './types'
 import {
   dateOnlyFromIso,
@@ -71,19 +71,22 @@ export function parseAshbyBoard(
     const publishedAt = expectOptionalTimestamp(record.publishedAt, `${context} publishedAt`)
     const team = expectOptionalString(record.team, `${context} team`)
     const department = expectOptionalString(record.department, `${context} department`)
-    const eligibleLocation = findEligibleNycLocation([primaryLocation, ...secondaryLocations])
+    const locationDecision = classifyNycLocation([primaryLocation, ...secondaryLocations])
 
-    if (!isListed || eligibleLocation === undefined) continue
+    if (!isListed || !locationDecision.eligible) continue
 
     const job: Job = {
       id: `${PROVIDER}:${boardName}:${providerJobId}`,
       companyId,
       title,
-      locationLabel: eligibleLocation,
+      locationLabel: locationDecision.label,
       workplaceType,
       source: PROVIDER,
       sourceUrl,
       capturedAt,
+      borough: locationDecision.borough,
+      locationRuleId: locationDecision.ruleId,
+      locationRuleVersion: locationDecision.ruleVersion,
     }
     if (team !== undefined) job.team = team
     if (department !== undefined) job.department = department

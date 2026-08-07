@@ -1,4 +1,4 @@
-import type { Job, JobSource, Salary, WorkplaceType } from '../types'
+import type { Job, JobSource, NycBorough, RoleFamily, Salary, WorkplaceType } from '../types'
 import type { BoardProvider, BoardSnapshot } from './types'
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -145,6 +145,54 @@ function isWorkplaceType(value: unknown): value is WorkplaceType {
   return value === 'onsite' || value === 'hybrid' || value === 'remote' || value === 'unknown'
 }
 
+function isNycBorough(value: unknown): value is NycBorough {
+  return (
+    value === 'manhattan' ||
+    value === 'brooklyn' ||
+    value === 'queens' ||
+    value === 'bronx' ||
+    value === 'staten-island'
+  )
+}
+
+function isRoleFamily(value: unknown): value is RoleFamily {
+  return (
+    value === 'engineering' ||
+    value === 'data-ai' ||
+    value === 'infrastructure-sre-devops' ||
+    value === 'security' ||
+    value === 'it-qa' ||
+    value === 'product' ||
+    value === 'product-ux-design' ||
+    value === 'solutions-architecture-engineering' ||
+    value === 'technical-support'
+  )
+}
+
+function hasOptionalLocationDecision(record: Record<string, unknown>): boolean {
+  const keys = ['borough', 'locationRuleId', 'locationRuleVersion'] as const
+  const present = keys.filter((key) => key in record)
+  if (present.length === 0) return true
+  return (
+    present.length === keys.length &&
+    isNycBorough(record.borough) &&
+    isNonEmptyString(record.locationRuleId) &&
+    isNonEmptyString(record.locationRuleVersion)
+  )
+}
+
+function hasOptionalRoleDecision(record: Record<string, unknown>): boolean {
+  const keys = ['roleFamily', 'roleRuleId', 'roleRuleVersion'] as const
+  const present = keys.filter((key) => key in record)
+  if (present.length === 0) return true
+  return (
+    present.length === keys.length &&
+    isRoleFamily(record.roleFamily) &&
+    isNonEmptyString(record.roleRuleId) &&
+    isNonEmptyString(record.roleRuleVersion)
+  )
+}
+
 function isDateOnly(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
 
@@ -193,6 +241,12 @@ export function isJob(value: unknown): value is Job {
       'sourceUrl',
       'publishedAt',
       'capturedAt',
+      'borough',
+      'locationRuleId',
+      'locationRuleVersion',
+      'roleFamily',
+      'roleRuleId',
+      'roleRuleVersion',
     ])
   ) {
     return false
@@ -210,7 +264,9 @@ export function isJob(value: unknown): value is Job {
     isHttpsUrl(value.sourceUrl) &&
     (!('publishedAt' in value) || isValidTimestamp(value.publishedAt)) &&
     isDateOnly(value.capturedAt) &&
-    isWorkplaceType(value.workplaceType)
+    isWorkplaceType(value.workplaceType) &&
+    hasOptionalLocationDecision(value) &&
+    hasOptionalRoleDecision(value)
   )
 }
 

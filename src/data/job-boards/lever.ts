@@ -1,5 +1,5 @@
 import type { Company, Job, WorkplaceType } from '../types'
-import { findEligibleNycLocation } from './location'
+import { classifyNycLocation } from './location'
 import type { BoardAdapter, BoardSnapshot, LeverBoardConfig } from './types'
 import {
   dateOnlyFromIso,
@@ -70,19 +70,22 @@ export function parseLeverBoard(
     )
     const locationCandidates =
       primaryLocation === undefined ? allLocations : [primaryLocation, ...allLocations]
-    const eligibleLocation = findEligibleNycLocation(locationCandidates)
+    const locationDecision = classifyNycLocation(locationCandidates)
 
-    if (eligibleLocation === undefined) continue
+    if (!locationDecision.eligible) continue
 
     const job: Job = {
       id: `${PROVIDER}:${site}:${providerJobId}`,
       companyId,
       title,
-      locationLabel: eligibleLocation,
+      locationLabel: locationDecision.label,
       workplaceType,
       source: PROVIDER,
       sourceUrl,
       capturedAt,
+      borough: locationDecision.borough,
+      locationRuleId: locationDecision.ruleId,
+      locationRuleVersion: locationDecision.ruleVersion,
     }
     if (team !== undefined) job.team = team
     if (department !== undefined) job.department = department

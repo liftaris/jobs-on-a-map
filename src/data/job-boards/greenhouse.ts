@@ -1,5 +1,5 @@
 import type { Company, Job } from '../types'
-import { findEligibleNycLocation } from './location'
+import { classifyNycLocation } from './location'
 import type { BoardAdapter, BoardSnapshot, GreenhouseBoardConfig } from './types'
 import {
   dateOnlyFromIso,
@@ -58,19 +58,22 @@ export function parseGreenhouseBoard(
       record.first_published,
       `${context} first_published`,
     )
-    const eligibleLocation = findEligibleNycLocation([locationLabel])
+    const locationDecision = classifyNycLocation([locationLabel])
 
-    if (eligibleLocation === undefined) continue
+    if (!locationDecision.eligible) continue
 
     const job: Job = {
       id: `${PROVIDER}:${boardToken}:${providerJobId}`,
       companyId,
       title,
-      locationLabel: eligibleLocation,
+      locationLabel: locationDecision.label,
       workplaceType: 'unknown',
       source: PROVIDER,
       sourceUrl,
       capturedAt,
+      borough: locationDecision.borough,
+      locationRuleId: locationDecision.ruleId,
+      locationRuleVersion: locationDecision.ruleVersion,
     }
     if (publishedAt !== undefined) job.publishedAt = publishedAt
     jobs.push(job)

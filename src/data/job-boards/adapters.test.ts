@@ -3,6 +3,8 @@ import type { Company } from '../types'
 import { parseAshbyBoard } from './ashby'
 import { parseGreenhouseBoard } from './greenhouse'
 import { parseLeverBoard } from './lever'
+import { LOCATION_RULE_VERSION } from './location'
+import { assertBoardSnapshot } from './validation'
 
 const company: Company = {
   id: 'fixture-company',
@@ -154,6 +156,7 @@ const cases = [
 describe('job-board adapter contract', () => {
   it.each(cases)('$provider normalizes one eligible job', (contractCase) => {
     const snapshot = contractCase.parse()
+    expect(assertBoardSnapshot(snapshot)).toBe(snapshot)
 
     expect(snapshot).toMatchObject({
       cacheKey: `${contractCase.provider}:${contractCase.boardId}`,
@@ -172,6 +175,9 @@ describe('job-board adapter contract', () => {
       locationLabel: contractCase.locationLabel,
       capturedAt: '2026-08-06',
       workplaceType: contractCase.workplaceType,
+      borough: 'manhattan',
+      locationRuleId: 'alias.manhattan',
+      locationRuleVersion: LOCATION_RULE_VERSION,
     })
 
     for (const key of ['team', 'department'] as const) {
