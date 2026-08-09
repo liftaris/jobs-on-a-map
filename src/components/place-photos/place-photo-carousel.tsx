@@ -2,9 +2,9 @@ import { useApiIsLoaded } from '@vis.gl/react-google-maps'
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react'
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
 
+import { useMapRuntime } from '@/components/map/map-runtime-context'
 import { Button } from '@/components/ui/button'
 import type { Company } from '@/data/types'
-import { googleMapsConfig } from '@/lib/google-maps-config'
 
 import {
   lookupPlacePhotos,
@@ -83,10 +83,10 @@ function PhotoAttribution({ photo }: {
           <span className="text-white/75">Photo by </span>
           {photo.authors.map((author, index) => (
             <Fragment key={`${author.displayName}-${index}`}>
-              {index > 0 ? <span aria-hidden="true">, </span> : null}
+              {index > 0 ? <span>, </span> : null}
               {author.uri ? (
                 <a
-                  className="font-medium underline decoration-white/60 underline-offset-2 hover:decoration-white focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                  className="pointer-events-auto font-medium underline decoration-white/60 underline-offset-2 hover:decoration-white focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                   href={author.uri}
                   target="_blank"
                   rel="noreferrer"
@@ -138,7 +138,7 @@ function ActiveCarousel({
       />
 
       {photoCount > 1 ? (
-        <div className="pointer-events-none absolute inset-x-2 top-1/2 flex -translate-y-1/2 items-center justify-between">
+        <div className="pointer-events-none absolute inset-x-2 top-1/2 z-10 flex -translate-y-1/2 items-center justify-between">
           <Button
             type="button"
             variant="secondary"
@@ -164,7 +164,7 @@ function ActiveCarousel({
         </div>
       ) : null}
 
-      <div className="absolute inset-x-0 bottom-0 flex min-w-0 items-end justify-between gap-3 bg-gradient-to-t from-ink/95 via-ink/70 to-transparent px-3 pb-3 pt-12">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex min-w-0 items-end justify-between gap-3 bg-gradient-to-t from-ink/95 via-ink/70 to-transparent px-3 pb-3 pt-12">
         <PhotoAttribution photo={photo} />
         <span className="shrink-0 rounded-full bg-ink/75 px-2 py-1 font-mono text-[11px] font-medium text-white tabular-nums">
           {position} / {photoCount}
@@ -187,6 +187,7 @@ function ProductionPlacePhotoCarousel({
   const { address, latitude, longitude } = office
   const requestIdentity = JSON.stringify([
     company.id,
+    company.name,
     address,
     latitude,
     longitude,
@@ -294,12 +295,12 @@ function ProductionPlacePhotoCarousel({
 }
 
 export function PlacePhotoCarousel({ company }: PlacePhotoCarouselProps) {
-  const runtimeConfig = googleMapsConfig
+  const runtime = useMapRuntime()
   let content: ReactNode
 
-  if (runtimeConfig.status === 'error') {
-    content = <ConfigurationError error={runtimeConfig.error} />
-  } else if (runtimeConfig.config.testMode) {
+  if (runtime.status === 'error') {
+    content = <ConfigurationError error={runtime.error} />
+  } else if (runtime.testMode) {
     content = (
       <div
         data-testid="place-photo-test-placeholder"
