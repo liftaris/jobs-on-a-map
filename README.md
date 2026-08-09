@@ -17,7 +17,7 @@ A responsive map-first browser for technology jobs at physical NYC offices. The 
 - One-column desktop cards with an expanded in-place detail sidebar.
 - Other company listings attached to the same NYC office anchor.
 - Google vector maps with selected-office Street View and detail-level location zoom.
-- Google Aerial View API flyovers in expanded desktop job details.
+- Google Aerial View API flyovers and attributed Google Places photos in expanded desktop and mobile job details; Places imagery is contextual and may depict a nearby Place rather than the exact building or employer-controlled space.
 - Complete desktop and mobile flows.
 - Canonical source links for current posting details.
 - No job-data credential or deployed Cloudflare resource is required for local use.
@@ -29,7 +29,7 @@ Coordinates are application-owned company anchors, not evidence that a posting o
 - Vite + React 19 + TypeScript
 - Tailwind CSS 4
 - shadcn/ui primitives with the default Slate theme in light mode
-- Google Maps JavaScript API + Street View + Aerial View API/native video
+- Google Maps JavaScript API + Street View + Places API (New) + Aerial View API/native video
 - Cloudflare Workers + D1 + Queues + KV through the Cloudflare Vite plugin/Miniflare
 - Vitest + Testing Library
 - Playwright + axe-core
@@ -87,7 +87,7 @@ With restricted Google credentials configured, run the explicit opt-in, billable
 bun run test:google-live
 ```
 
-The Google-live test uses production Google Maps and Aerial View adapters with deterministic fixture jobs, so it remains billable while making no job-board provider requests. Playwright's Chromium runtime is required once per machine:
+The Google-live test uses production Google Maps and Aerial View adapters plus production Places photo behavior, so Maps, Aerial View, and Places can issue billable Google requests. Jobs remain deterministic fixtures, and no job-board provider requests are made. Playwright's Chromium runtime is required once per machine:
 
 ```bash
 bunx playwright install chromium
