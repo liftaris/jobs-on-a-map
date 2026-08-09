@@ -1,4 +1,5 @@
 import { ArrowUpRightIcon, Building2Icon, CalendarDaysIcon } from 'lucide-react'
+import { OfficeMediaGallery } from '@/components/place-photos'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
@@ -9,6 +10,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import type { Company, Job } from '@/data/types'
+import { hasExactCompanyAnchor } from '@/data/company-anchor'
 import { RelatedJobList } from './related-job-list'
 
 function initials(value: string): string {
@@ -65,6 +67,7 @@ export function JobDetailSheet({
               data-mobile-detail-scroll
               className="flex min-w-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pb-4"
             >
+              {hasExactCompanyAnchor(company) ? <OfficeMediaGallery company={company} /> : null}
               <dl className="grid gap-4 text-sm">
                 <div className="grid grid-cols-[24px_1fr] gap-2">
                   <dt className="contents">

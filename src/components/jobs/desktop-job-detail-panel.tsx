@@ -6,8 +6,8 @@ import {
   MapPinIcon,
 } from 'lucide-react'
 import { useEffect, useRef } from 'react'
-import { AerialViewPreview } from '@/components/aerial-view'
 import { useOfficeView } from '@/components/map/office-view-context'
+import { OfficeMediaGallery } from '@/components/place-photos'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -86,7 +86,7 @@ export function DesktopJobDetailPanel({
           </Button>
         </header>
 
-        {hasExactCompanyAnchor(company) ? <AerialViewPreview company={company} /> : null}
+        {hasExactCompanyAnchor(company) ? <OfficeMediaGallery company={company} /> : null}
 
         <header>
           <h2

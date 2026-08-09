@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
+import { GoogleMapsProvider } from '@/components/map/google-maps-provider'
 import { OfficeViewProvider } from '@/components/map/office-view-context'
 import { testDataset } from '@/test/fixtures/job-dataset'
 import { companyAnchorText } from '@/data/company-anchor'
@@ -17,6 +19,14 @@ const job = testDataset.jobs.find((candidate) => candidate.companyId === company
 const relatedJob = testDataset.jobs.find(
   (candidate) => candidate.companyId === company.id && candidate.id !== job.id,
 )!
+
+function renderJobDetails(children: ReactNode) {
+  return render(
+    <GoogleMapsProvider config={{ status: 'ready', config: { testMode: true } }}>
+      <OfficeViewProvider>{children}</OfficeViewProvider>
+    </GoogleMapsProvider>,
+  )
+}
 
 describe('job browsing components', () => {
   it('clears a keyword search', async () => {
@@ -149,7 +159,7 @@ describe('job browsing components', () => {
   })
 
   it('keeps mobile details to identity, useful data, actions, and related jobs', () => {
-    render(
+    renderJobDetails(
       <JobDetailSheet
         job={job}
         company={company}
@@ -178,6 +188,43 @@ describe('job browsing components', () => {
       'href',
       job.sourceUrl,
     )
+  })
+
+  it('stacks deterministic office media before mobile office metadata', () => {
+    renderJobDetails(
+      <JobDetailSheet
+        job={job}
+        company={company}
+        relatedJobs={[]}
+        onSelectRelatedJob={() => undefined}
+        onClose={() => undefined}
+      />,
+    )
+    const dialog = screen.getByRole('dialog')
+    const scroll = dialog.querySelector<HTMLElement>('[data-mobile-detail-scroll]')!
+    const gallery = scroll.querySelector<HTMLElement>('[data-office-media-root]')!
+    const aerial = scroll.querySelector<HTMLElement>('[data-aerial-view-root]')!
+    const places = scroll.querySelector<HTMLElement>('[data-place-photo-root]')!
+    const officeAddress = within(scroll).getByText('Office Address')
+
+    expect(scroll.querySelectorAll('[data-office-media-root]')).toHaveLength(1)
+    expect(scroll.querySelectorAll('[data-aerial-view-root]')).toHaveLength(1)
+    expect(scroll.querySelectorAll('[data-place-photo-root]')).toHaveLength(1)
+    expect(gallery).toHaveAttribute('aria-label', `Office media for ${company.name}`)
+    expect(gallery).toHaveClass('grid', 'min-w-0', 'gap-2', 'lg:grid-cols-2')
+    expect(gallery).not.toHaveClass('grid-cols-2')
+    expect(aerial).toHaveClass('aspect-video')
+    expect(places).toHaveClass('aspect-video')
+    expect(within(gallery).getByTestId('aerial-view-test-placeholder')).toHaveTextContent(
+      `Aerial View test preview for ${company.name}`,
+    )
+    expect(within(gallery).getByTestId('place-photo-test-placeholder')).toHaveTextContent(
+      `Google Places photo test preview for ${company.name}`,
+    )
+    expect(aerial.compareDocumentPosition(places) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(
+      places.compareDocumentPosition(officeAddress) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
   })
 
   it('renders related jobs without a company caption or numeric badge', () => {
@@ -211,7 +258,7 @@ describe('job browsing components', () => {
   it('selects another company listing from mobile job details', async () => {
     const user = userEvent.setup()
     const onSelectRelatedJob = vi.fn()
-    render(
+    renderJobDetails(
       <JobDetailSheet
         job={job}
         company={company}
@@ -225,60 +272,69 @@ describe('job browsing components', () => {
     expect(onSelectRelatedJob).toHaveBeenCalledWith(relatedJob)
   })
 
-  it('renders one deterministic Aerial View without Street View in desktop details', () => {
-    const { container } = render(
-      <OfficeViewProvider>
-        <DesktopJobDetailPanel
-          job={job}
-          company={company}
-          relatedJobs={[relatedJob]}
-          onBack={vi.fn()}
-          onSelectRelatedJob={vi.fn()}
-        />
-      </OfficeViewProvider>,
+  it('renders one deterministic office media gallery without Street View in desktop details', () => {
+    const { container } = renderJobDetails(
+      <DesktopJobDetailPanel
+        job={job}
+        company={company}
+        relatedJobs={[relatedJob]}
+        onBack={vi.fn()}
+        onSelectRelatedJob={vi.fn()}
+      />,
     )
     const detail = container.querySelector<HTMLElement>('[data-job-detail-focus]')!
+    const gallery = detail.querySelector<HTMLElement>('[data-office-media-root]')!
+    const aerial = detail.querySelector<HTMLElement>('[data-aerial-view-root]')!
+    const places = detail.querySelector<HTMLElement>('[data-place-photo-root]')!
 
+    expect(detail.querySelectorAll('[data-office-media-root]')).toHaveLength(1)
     expect(detail.querySelectorAll('[data-aerial-view-root]')).toHaveLength(1)
-    expect(within(detail).getByTestId('aerial-view-test-placeholder')).toHaveTextContent(
+    expect(detail.querySelectorAll('[data-place-photo-root]')).toHaveLength(1)
+    expect(gallery).toHaveAttribute('aria-label', `Office media for ${company.name}`)
+    expect(gallery).toHaveClass('grid', 'min-w-0', 'gap-2', 'lg:grid-cols-2')
+    expect(aerial).toHaveClass('aspect-video')
+    expect(places).toHaveClass('aspect-video')
+    expect(within(gallery).getByTestId('aerial-view-test-placeholder')).toHaveTextContent(
       `Aerial View test preview for ${company.name}`,
+    )
+    expect(within(gallery).getByTestId('place-photo-test-placeholder')).toHaveTextContent(
+      `Google Places photo test preview for ${company.name}`,
     )
     expect(
       within(detail).queryByRole('button', { name: 'Open Street View' }),
     ).not.toBeInTheDocument()
   })
 
-  it('orders desktop detail identity before the Aerial View and job title', () => {
-    const { container } = render(
-      <OfficeViewProvider>
-        <DesktopJobDetailPanel
-          job={job}
-          company={company}
-          relatedJobs={[relatedJob]}
-          onBack={vi.fn()}
-          onSelectRelatedJob={vi.fn()}
-        />
-      </OfficeViewProvider>,
+  it('orders desktop detail identity before Aerial View, Places, and the job title', () => {
+    const { container } = renderJobDetails(
+      <DesktopJobDetailPanel
+        job={job}
+        company={company}
+        relatedJobs={[relatedJob]}
+        onBack={vi.fn()}
+        onSelectRelatedJob={vi.fn()}
+      />,
     )
     const identity = container.querySelector<HTMLElement>('[data-detail-company-identity]')!
-    const preview = container.querySelector<HTMLElement>('[data-aerial-view-root]')!
+    const gallery = container.querySelector<HTMLElement>('[data-office-media-root]')!
+    const aerial = container.querySelector<HTMLElement>('[data-aerial-view-root]')!
+    const places = container.querySelector<HTMLElement>('[data-place-photo-root]')!
     const title = screen.getByRole('heading', { name: job.title })
 
-    expect(identity.compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(preview.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(identity.compareDocumentPosition(gallery) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(aerial.compareDocumentPosition(places) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(gallery.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('keeps desktop details to identity, useful data, actions, and related jobs', () => {
-    const { container } = render(
-      <OfficeViewProvider>
-        <DesktopJobDetailPanel
-          job={job}
-          company={company}
-          relatedJobs={[relatedJob]}
-          onBack={vi.fn()}
-          onSelectRelatedJob={vi.fn()}
-        />
-      </OfficeViewProvider>,
+    const { container } = renderJobDetails(
+      <DesktopJobDetailPanel
+        job={job}
+        company={company}
+        relatedJobs={[relatedJob]}
+        onBack={vi.fn()}
+        onSelectRelatedJob={vi.fn()}
+      />,
     )
     const detail = container.querySelector<HTMLElement>('[data-job-detail-focus]')!
 
