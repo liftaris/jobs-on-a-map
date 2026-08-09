@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { GoogleMapsProvider } from '@/components/map/google-maps-provider'
 import type { FeedError, JobDataSource, JobDataState } from '@/data/job-boards/data-source'
 import { testDataset } from '@/test/fixtures/job-dataset'
 import App from './App'
@@ -45,6 +46,14 @@ function createReadySource(): JobDataSource {
       return Promise.resolve()
     },
   }
+}
+
+function renderApp(jobDataSource: JobDataSource) {
+  return render(
+    <GoogleMapsProvider>
+      <App jobDataSource={jobDataSource} />
+    </GoogleMapsProvider>,
+  )
 }
 
 function createDeferredSource() {
@@ -113,7 +122,7 @@ describe('App', () => {
 
   it('renders a focused search result and updates the URL', async () => {
     const user = userEvent.setup()
-    render(<App jobDataSource={createReadySource()} />)
+    renderApp(createReadySource())
 
     const search = await screen.findByLabelText('Search job titles or companies')
     const heading = screen.getByRole('heading', { name: 'Job on a Map' })
@@ -131,7 +140,7 @@ describe('App', () => {
 
   it('switches to the mobile map view', async () => {
     const user = userEvent.setup()
-    render(<App jobDataSource={createReadySource()} />)
+    renderApp(createReadySource())
     await user.click(await screen.findByRole('radio', { name: 'Show office map' }))
     expect(screen.getByTestId('job-map')).toBeInTheDocument()
     expect(window.location.search).toContain('view=map')
@@ -140,7 +149,7 @@ describe('App', () => {
   it('replaces the one-column desktop list with job details and related listings', async () => {
     const user = userEvent.setup()
     setDesktop(true)
-    const { container } = render(<App jobDataSource={createReadySource()} />)
+    const { container } = renderApp(createReadySource())
 
     const initialJobTrigger = await screen.findByRole('button', {
       name: 'Account Executive, Large Enterprise',
@@ -176,7 +185,7 @@ describe('App', () => {
     setDesktop(true)
     window.history.replaceState(null, '', '/?q=Large%20Enterprise')
     const controlled = createUpdatingReadySource()
-    render(<App jobDataSource={controlled.source} />)
+    renderApp(controlled.source)
 
     await user.click(
       await screen.findByRole('button', { name: 'Account Executive, Large Enterprise' }),
@@ -210,7 +219,7 @@ describe('App', () => {
 
   it('resolves the semantic loading state into the normal application', async () => {
     const controlled = createDeferredSource()
-    render(<App jobDataSource={controlled.source} />)
+    renderApp(controlled.source)
 
     expect(screen.getByRole('status')).toBeInTheDocument()
     await controlled.started
@@ -236,7 +245,7 @@ describe('App', () => {
         })
       },
     }
-    const { container } = render(<App jobDataSource={source} />)
+    const { container } = renderApp(source)
     await started.promise
     const partialDataset = {
       ...testDataset,
@@ -294,7 +303,7 @@ describe('App', () => {
       }),
     }
 
-    render(<App jobDataSource={source} />)
+    renderApp(source)
 
     expect(await screen.findByRole('alert')).toHaveTextContent(failure.message)
     await user.click(screen.getByRole('button', { name: /retry/i }))

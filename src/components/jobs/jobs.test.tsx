@@ -227,6 +227,40 @@ describe('job browsing components', () => {
     ).toBeTruthy()
   })
 
+  it('omits office media for non-exact anchors on desktop and mobile details', () => {
+    const nonExactCompany = testDataset.companies.find(
+      (candidate) => candidate.office.kind !== 'exact',
+    )!
+    const nonExactJob = testDataset.jobs.find(
+      (candidate) => candidate.companyId === nonExactCompany.id,
+    )!
+    const { container } = renderJobDetails(
+      <>
+        <DesktopJobDetailPanel
+          job={nonExactJob}
+          company={nonExactCompany}
+          relatedJobs={[]}
+          onBack={vi.fn()}
+          onSelectRelatedJob={vi.fn()}
+        />
+        <JobDetailSheet
+          job={nonExactJob}
+          company={nonExactCompany}
+          relatedJobs={[]}
+          onSelectRelatedJob={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </>,
+    )
+    const desktopDetail = container.querySelector<HTMLElement>('[data-job-detail-focus]')!
+    const mobileDetail = screen.getByRole('dialog')
+    const officeMediaRoots =
+      '[data-office-media-root], [data-aerial-view-root], [data-place-photo-root]'
+
+    expect(desktopDetail.querySelector(officeMediaRoots)).not.toBeInTheDocument()
+    expect(mobileDetail.querySelector(officeMediaRoots)).not.toBeInTheDocument()
+  })
+
   it('renders related jobs without a company caption or numeric badge', () => {
     render(
       <RelatedJobList
