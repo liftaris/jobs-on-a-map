@@ -77,27 +77,43 @@ function lookup(places: google.maps.PlacesLibrary) {
   })
 }
 
+function latitudeNorthByMeters(distanceMeters: number) {
+  const earthRadiusMeters = 6_371_000
+  return latitude + (distanceMeters / earthRadiusMeters) * (180 / Math.PI)
+}
+
 describe('lookupPlacePhotos', () => {
-  it('uses a nearby company result with photos without searching the address', async () => {
-    const { getURI, photo } = makePhoto(1)
-    const companyPlace = makePlace({
-      placeLatitude: latitude + 0.001,
-      photos: [photo],
-    })
+  it('skips unusable candidates and normalizes only the first usable candidate', async () => {
+    const distantPhoto = makePhoto(1)
+    const nearbyPhoto = makePhoto(2)
     const searchByText = vi
       .fn<typeof google.maps.places.Place.searchByText>()
-      .mockResolvedValue({ places: [companyPlace] })
+      .mockResolvedValue({
+        places: [
+          makePlace({ displayName: 'Acme Without Photos', photos: [] }),
+          makePlace({
+            displayName: 'Acme Outside Search Radius',
+            placeLatitude: latitudeNorthByMeters(251),
+            photos: [distantPhoto.photo],
+          }),
+          makePlace({
+            displayName: 'Acme Nearby Office',
+            placeLatitude: latitudeNorthByMeters(249),
+            photos: [nearbyPhoto.photo],
+          }),
+        ],
+      })
 
     await expect(lookup(makePlacesLibrary(searchByText))).resolves.toEqual({
       status: 'active',
-      placeName: 'Acme Labs Mountain View',
+      placeName: 'Acme Nearby Office',
       formattedAddress: address,
       matchKind: 'company',
       photos: [
         {
-          uri: 'https://places.googleapis.test/photo-1.jpg',
-          width: 1281,
-          height: 721,
+          uri: 'https://places.googleapis.test/photo-2.jpg',
+          width: 1282,
+          height: 722,
           authors: [],
         },
       ],
@@ -108,7 +124,9 @@ describe('lookupPlacePhotos', () => {
       ...expectedRequest,
       textQuery: `${companyName}, ${address}`,
     })
-    expect(getURI).toHaveBeenCalledWith({ maxWidth: 1280, maxHeight: 720 })
+    expect(distantPhoto.getURI).not.toHaveBeenCalled()
+    expect(nearbyPhoto.getURI).toHaveBeenCalledTimes(1)
+    expect(nearbyPhoto.getURI).toHaveBeenCalledWith({ maxWidth: 1280, maxHeight: 720 })
   })
 
   it('falls back to the address when company results contain no usable photos', async () => {
