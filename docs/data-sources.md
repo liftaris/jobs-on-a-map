@@ -87,7 +87,9 @@ Checkbook NYC exposes vendor/payee identities but not a general vendor-address f
 
 Standard Vitest and Playwright use `VITE_JOB_DATA_TEST_MODE=1` with a compact deterministic fixture. Worker tests use local Miniflare D1, KV, and Queue bindings with both migrations. `bun run test:local-worker` exercises an isolated strict-port Vite/Worker runtime, 22 controlled Queue refreshes, progressive browser rendering, and a 22-company warm KV feed while blocking browser egress.
 
-Google Maps, Street View, and Aerial View load at runtime. Google imagery, Aerial View media, and short-lived signed media URLs are not persisted as evidence, thumbnails, or application data.
+Google Maps, Street View, Aerial View, and Google Places photos with their author attribution load only at runtime. For an exact office anchor, the Places API (New) lookup starts with the company name plus the curated address and, when no usable company candidate with photos is available, falls back to a building lookup using the curated address alone.
+
+These pictures are contextual media, not office-assignment evidence: they do not prove that a posting, team, or employee is assigned to the anchor, and fallback building imagery does not establish employer-controlled space. No Place ID, media URI, author-attribution payload, photo, Aerial View media, short-lived signed URL, or other Google media is persisted as evidence, a thumbnail, or application data.
 
 ## First-party references
 
