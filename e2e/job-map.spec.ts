@@ -1,4 +1,15 @@
+import type { Locator } from '@playwright/test'
 import { expect, test } from './fixtures'
+
+function renderedFlexDirection(locator: Locator): Promise<string> {
+  return locator.evaluate((element) => getComputedStyle(element).flexDirection)
+}
+
+function renderedGridColumnCount(locator: Locator): Promise<number> {
+  return locator.evaluate(
+    (element) => getComputedStyle(element).gridTemplateColumns.split(' ').length,
+  )
+}
 
 test.describe('job map workflow', () => {
   test('dense default map keeps every company marker visible without anonymous clusters', async ({ page }, testInfo) => {
@@ -126,6 +137,22 @@ test.describe('job map workflow', () => {
 
     await expect(page.getByRole('heading', { name: 'Job on a Map' })).toBeVisible()
     await expect(page.getByLabel('Search job titles or companies')).toHaveValue('Klaviyo')
+    const searchBar = page.locator('[data-search-bar]')
+    const searchResultCount = page.locator('[data-search-result-count]')
+    await expect(searchResultCount).toBeVisible()
+    await searchBar.evaluate((element) => {
+      element.style.flex = '0 0 auto'
+      element.style.width = '23rem'
+    })
+    await expect(searchResultCount).toBeHidden()
+    await searchBar.evaluate((element) => {
+      element.style.width = '25rem'
+    })
+    await expect(searchResultCount).toBeVisible()
+    await searchBar.evaluate((element) => {
+      element.style.removeProperty('flex')
+      element.style.removeProperty('width')
+    })
     await expect(page.getByLabel('Company office map')).toBeVisible()
     await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
 
@@ -154,6 +181,9 @@ test.describe('job map workflow', () => {
     await expect(companyGroups).toHaveCount(1)
     const jobRows = companyGroups.locator('[data-job-row]')
     await expect(jobRows).toHaveCount(2)
+    await expect
+      .poll(() => renderedFlexDirection(jobRows.first().locator('[data-job-row-actions]')))
+      .toBe('row')
     const rowBoxes = await jobRows.evaluateAll((elements) =>
       elements.map((element) => {
         const rect = element.getBoundingClientRect()
@@ -170,13 +200,46 @@ test.describe('job map workflow', () => {
     await expect(page.getByRole('complementary', { name: 'Job details' })).toBeVisible()
     const detailFocusTarget = page.locator('[data-job-detail-focus]')
     await expect(detailFocusTarget).toBeFocused()
+    const detailCompanyLayout = page.locator('[data-detail-company-identity]')
+    await detailFocusTarget.evaluate((element) => {
+      element.style.width = '29.5rem'
+    })
+    await expect
+      .poll(() => renderedFlexDirection(detailCompanyLayout))
+      .toBe('column')
+    await detailFocusTarget.evaluate((element) => {
+      element.style.width = '32rem'
+    })
+    await expect
+      .poll(() => renderedFlexDirection(detailCompanyLayout))
+      .toBe('row')
+    await detailFocusTarget.evaluate((element) => {
+      element.style.removeProperty('width')
+    })
     await expect(page.getByLabel('Company office map')).toBeVisible()
     await expect(
       page.getByRole('heading', { name: 'Other jobs' }),
     ).toBeVisible()
     const aerialView = page.locator('[data-aerial-view-root]')
+    const officeMedia = page.locator('[data-office-media-root]')
+    const officeMediaGrid = page.locator('[data-office-media-grid]')
     await expect(aerialView).toHaveCount(1)
     await expect(aerialView).toBeVisible()
+    await officeMedia.evaluate((element) => {
+      element.style.width = '27rem'
+    })
+    await expect
+      .poll(() => renderedGridColumnCount(officeMediaGrid))
+      .toBe(1)
+    await officeMedia.evaluate((element) => {
+      element.style.width = '29rem'
+    })
+    await expect
+      .poll(() => renderedGridColumnCount(officeMediaGrid))
+      .toBe(2)
+    await officeMedia.evaluate((element) => {
+      element.style.removeProperty('width')
+    })
     await expect(page.getByTestId('aerial-view-test-placeholder')).toHaveText(
       'Aerial View test preview for Klaviyo',
     )
@@ -208,6 +271,13 @@ test.describe('job map workflow', () => {
     await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
     await page.getByRole('button', { name: /^Klaviyo, \d+ open jobs,/i }).click()
     await expect(page.getByText('1251 Avenue of the Americas')).toBeVisible()
+    await expect
+      .poll(() =>
+        page.locator('[data-slot="drawer-header"]').evaluate(
+          (element) => getComputedStyle(element).textAlign,
+        ),
+      )
+      .toBe('left')
     await page.getByRole('button', { name: /^View \d+ jobs$/i }).click()
     await expect(page.getByRole('radio', { name: 'Show job list' })).toHaveAttribute('data-state', 'on')
     await expect(page.getByRole('radio', { name: 'Show job list' })).toBeFocused()
@@ -228,12 +298,24 @@ test.describe('job map workflow', () => {
     }))
     expect(geometry.body).toBeLessThanOrEqual(geometry.viewport)
     expect(geometry.root).toBeLessThanOrEqual(geometry.viewport)
+    const narrowJobRow = page.locator('[data-job-row]').first()
+    await expect
+      .poll(() => renderedFlexDirection(narrowJobRow.locator('[data-job-row-heading]')))
+      .toBe('column')
+    await expect
+      .poll(() => renderedFlexDirection(narrowJobRow.locator('[data-job-row-actions]')))
+      .toBe('column')
     const detailsButton = page.getByRole('button', { name: 'View details' }).first()
     await expect(detailsButton).toBeVisible()
     await detailsButton.click()
 
     const detailScroller = page.locator('[data-mobile-detail-scroll]')
     await expect(detailScroller).toBeVisible()
+    const mobileMediaGrid = detailScroller.locator('[data-office-media-grid]')
+    await expect(mobileMediaGrid).toBeVisible()
+    await expect
+      .poll(() => renderedGridColumnCount(mobileMediaGrid))
+      .toBe(1)
     const detailGeometry = await detailScroller.evaluate((element) => ({
       client: element.clientWidth,
       scroll: element.scrollWidth,

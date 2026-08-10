@@ -72,13 +72,14 @@ describe('job browsing components', () => {
     const group = container.querySelector<HTMLElement>(
       `[data-company-group="${company.id}"]`,
     )!
+    const jobRow = group.querySelector<HTMLElement>(`[data-job-row="${job.id}"]`)!
 
     expect(group).toHaveAttribute('aria-labelledby', `company-${company.id}`)
     expect(within(group).getByRole('button', { name: new RegExp(company.name) })).toBeInTheDocument()
     expect(within(group).getByText('2 jobs')).toBeInTheDocument()
     expect(group.querySelectorAll('header[data-company-header]')).toHaveLength(1)
     expect(group.querySelectorAll('[data-job-row]')).toHaveLength(2)
-    expect(group.querySelector(`[data-job-row="${job.id}"]`)?.tagName).toBe('ARTICLE')
+    expect(jobRow.tagName).toBe('ARTICLE')
   })
 
   it('opens details from a job row title', async () => {
@@ -275,6 +276,7 @@ describe('job browsing components', () => {
     const dialog = screen.getByRole('dialog')
     const scroll = dialog.querySelector<HTMLElement>('[data-mobile-detail-scroll]')!
     const gallery = scroll.querySelector<HTMLElement>('[data-office-media-root]')!
+    const galleryGrid = scroll.querySelector<HTMLElement>('[data-office-media-grid]')!
     const aerial = scroll.querySelector<HTMLElement>('[data-aerial-view-root]')!
     const places = scroll.querySelector<HTMLElement>('[data-place-photo-root]')!
     const officeAddress = within(scroll).getByText('Office Address')
@@ -283,8 +285,8 @@ describe('job browsing components', () => {
     expect(scroll.querySelectorAll('[data-aerial-view-root]')).toHaveLength(1)
     expect(scroll.querySelectorAll('[data-place-photo-root]')).toHaveLength(1)
     expect(gallery).toHaveAttribute('aria-label', `Office media for ${company.name}`)
-    expect(gallery).toHaveClass('grid', 'min-w-0', 'gap-2', 'lg:grid-cols-2')
-    expect(gallery).not.toHaveClass('grid-cols-2')
+    expect(galleryGrid.parentElement).toBe(gallery)
+    expect(galleryGrid.children).toHaveLength(2)
     expect(aerial).toHaveClass('aspect-video')
     expect(places).toHaveClass('aspect-video')
     expect(within(gallery).getByTestId('aerial-view-test-placeholder')).toHaveTextContent(
@@ -390,6 +392,7 @@ describe('job browsing components', () => {
     )
     const detail = container.querySelector<HTMLElement>('[data-job-detail-focus]')!
     const gallery = detail.querySelector<HTMLElement>('[data-office-media-root]')!
+    const galleryGrid = detail.querySelector<HTMLElement>('[data-office-media-grid]')!
     const aerial = detail.querySelector<HTMLElement>('[data-aerial-view-root]')!
     const places = detail.querySelector<HTMLElement>('[data-place-photo-root]')!
 
@@ -397,7 +400,8 @@ describe('job browsing components', () => {
     expect(detail.querySelectorAll('[data-aerial-view-root]')).toHaveLength(1)
     expect(detail.querySelectorAll('[data-place-photo-root]')).toHaveLength(1)
     expect(gallery).toHaveAttribute('aria-label', `Office media for ${company.name}`)
-    expect(gallery).toHaveClass('grid', 'min-w-0', 'gap-2', 'lg:grid-cols-2')
+    expect(galleryGrid.parentElement).toBe(gallery)
+    expect(galleryGrid.children).toHaveLength(2)
     expect(aerial).toHaveClass('aspect-video')
     expect(places).toHaveClass('aspect-video')
     expect(within(gallery).getByTestId('aerial-view-test-placeholder')).toHaveTextContent(

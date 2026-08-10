@@ -94,7 +94,7 @@ export function MobileWorkspace(props: MobileWorkspaceProps) {
         <DrawerContent>
           {selectedGroup ? (
             <>
-              <DrawerHeader className="text-left">
+              <DrawerHeader className="text-left!">
                 <div className="flex items-center gap-3">
                   <Avatar className="size-11 rounded-xl bg-white ring-1 ring-ink/10">
                     <AvatarImage className="object-contain p-1.5" src={selectedGroup.company.logoPath} alt="" />

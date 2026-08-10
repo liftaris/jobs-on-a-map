@@ -82,9 +82,9 @@ export function JobList({
   }
 
   return (
-    <ScrollArea className="h-full min-w-0 bg-transparent">
+    <ScrollArea className="@container/job-list h-full min-w-0 bg-transparent">
       <div
-        className="flex min-w-0 flex-col gap-4 p-4 pb-24 lg:p-5 lg:pb-8"
+        className="flex min-w-0 flex-col gap-4 p-4 pb-24 @sm/job-list:p-5 @sm/job-list:pb-8"
         onKeyDown={handleListNavigation}
       >
         {groups.length === 0 ? <EmptyResults onReset={onReset} /> : null}

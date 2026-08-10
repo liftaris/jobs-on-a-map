@@ -15,7 +15,10 @@ export type SearchBarProps = {
 
 export function SearchBar({ query, onQueryChange, resultCount, companyCount }: SearchBarProps) {
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-3">
+    <div
+      data-search-bar
+      className="@container/search flex min-w-0 flex-1 items-center gap-3"
+    >
       <InputGroup className="h-11 flex-1 border-border bg-secondary/85 shadow-none backdrop-blur-md">
         <InputGroupAddon>
           <SearchIcon aria-hidden="true" />
@@ -39,7 +42,10 @@ export function SearchBar({ query, onQueryChange, resultCount, companyCount }: S
           </InputGroupAddon>
         ) : null}
       </InputGroup>
-      <div className="hidden shrink-0 text-right font-mono text-[11px] leading-4 text-muted-foreground sm:block">
+      <div
+        data-search-result-count
+        className="hidden shrink-0 text-right font-mono text-[11px] leading-4 text-muted-foreground @sm/search:block"
+      >
         <strong className="block text-sm font-semibold text-foreground">{resultCount}</strong>
         {companyCount} {companyCount === 1 ? 'company' : 'companies'}
       </div>
