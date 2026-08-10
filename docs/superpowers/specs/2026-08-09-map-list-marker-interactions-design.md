@@ -99,9 +99,10 @@ Stack request:
 1. resolve every current member group;
 2. build a `LatLngBounds` from their office anchors;
 3. reset standard-map heading/tilt;
-4. for distinct bounds, call `fitBounds(bounds, padding)` and ensure the settled zoom is at least `STACK_EXPANSION_ZOOM`;
-5. for degenerate bounds, center the shared anchor and raise zoom to at least `STACK_EXPANSION_ZOOM`;
-6. never select a member company as a side effect.
+4. for distinct bounds under normal motion, call `fitBounds(bounds, padding)` and ensure the settled zoom is at least `STACK_EXPANSION_ZOOM`;
+5. under reduced motion, immediately `moveCamera` to the bounds center at `max(currentZoom, STACK_EXPANSION_ZOOM)` rather than invoking animated bounds fitting;
+6. for degenerate bounds, center the shared anchor and raise zoom to at least `STACK_EXPANSION_ZOOM`;
+7. never select a member company as a side effect.
 
 The deterministic test adapter mirrors request kind, target IDs, and zoom-floor behavior without Google network access.
 
