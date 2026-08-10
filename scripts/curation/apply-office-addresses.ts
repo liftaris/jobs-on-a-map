@@ -1,5 +1,7 @@
-import { readFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 import { isHttpsUrl } from '../../src/data/job-boards/validation'
@@ -9,6 +11,8 @@ import { atomicWriteJson } from './atomic-write'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const SEEDS_PATH = path.join(ROOT, 'data/curation/employer-seeds.json')
+const LOCK_TIMEOUT_MS = 5_000
+const LOCK_RETRY_MS = 25
 const BOROUGHS = new Set<NycBorough>([
   'manhattan',
   'brooklyn',
@@ -27,6 +31,100 @@ const DISCOVERY_KEYS = [
 ] as const
 
 type JsonRecord = Record<string, unknown>
+type SeedLock = { claimPath: string; directory: string }
+type LockClaim = { name: string; ticket?: number }
+
+function isErrnoException(error: unknown, code: string): boolean {
+  return error instanceof Error && 'code' in error && error.code === code
+}
+
+function processIsAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return !isErrnoException(error, 'ESRCH')
+  }
+}
+
+function ownerPid(name: string): number | undefined {
+  const value = Number(/^claim-(\d+)-/.exec(name)?.[1])
+  return Number.isSafeInteger(value) && value > 0 ? value : undefined
+}
+
+async function lockClaims(directory: string): Promise<LockClaim[]> {
+  const claims: LockClaim[] = []
+  for (const name of await readdir(directory)) {
+    const pid = ownerPid(name)
+    if (pid === undefined) {
+      await rm(path.join(directory, name), { force: true })
+      continue
+    }
+    const claimPath = path.join(directory, name)
+    if (!processIsAlive(pid)) {
+      await rm(claimPath, { force: true })
+      continue
+    }
+    try {
+      const value = Number((await readFile(claimPath, 'utf8')).trim())
+      claims.push({ name, ...(Number.isSafeInteger(value) && value > 0 ? { ticket: value } : {}) })
+    } catch (error) {
+      if (!isErrnoException(error, 'ENOENT')) throw error
+    }
+  }
+  return claims
+}
+
+async function releaseSeedLock(lock: SeedLock): Promise<void> {
+  await rm(lock.claimPath, { force: true })
+  try {
+    await rmdir(lock.directory)
+  } catch (error) {
+    if (!isErrnoException(error, 'ENOENT') && !isErrnoException(error, 'ENOTEMPTY')) throw error
+  }
+}
+
+async function acquireSeedLock(seedPath: string): Promise<SeedLock> {
+  const directory = `${seedPath}.lock`
+  const deadline = Date.now() + LOCK_TIMEOUT_MS
+  let claimName: string
+  let claimPath: string
+  while (true) {
+    await mkdir(directory, { recursive: true })
+    claimName = `claim-${process.pid}-${randomUUID()}`
+    claimPath = path.join(directory, claimName)
+    try {
+      await writeFile(claimPath, '', { flag: 'wx' })
+      break
+    } catch (error) {
+      if (!isErrnoException(error, 'ENOENT') || Date.now() >= deadline) throw error
+    }
+  }
+
+  try {
+    const ticket = Math.max(0, ...(await lockClaims(directory)).flatMap((claim) => claim.ticket ?? [])) + 1
+    if (!Number.isSafeInteger(ticket)) throw new Error(`Office-address seed lock overflow: ${directory}`)
+    await writeFile(claimPath, `${ticket}\n`)
+
+    while (true) {
+      const blocked = (await lockClaims(directory)).some(
+        (claim) =>
+          claim.name !== claimName &&
+          (claim.ticket === undefined ||
+            claim.ticket < ticket ||
+            (claim.ticket === ticket && claim.name < claimName)),
+      )
+      if (!blocked) return { claimPath, directory }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for office-address seed lock: ${directory}`)
+      }
+      await sleep(LOCK_RETRY_MS)
+    }
+  } catch (error) {
+    await releaseSeedLock({ claimPath, directory })
+    throw error
+  }
+}
 
 type DiscoveryAddress = {
   id: string
@@ -272,13 +370,19 @@ export async function applyOfficeAddressesFromFile(
   seedPath: string,
   discoveryPath: string,
 ): Promise<ApplyOfficeAddressesSummary> {
-  const [seedContents, discoveryContents] = await Promise.all([
-    readFile(seedPath, 'utf8'),
-    readFile(discoveryPath, 'utf8'),
-  ])
-  const result = applyOfficeAddresses(JSON.parse(seedContents), JSON.parse(discoveryContents))
-  await atomicWriteJson(seedPath, result.seedFile)
-  return result.summary
+  const canonicalSeedPath = await realpath(seedPath)
+  const lock = await acquireSeedLock(canonicalSeedPath)
+  try {
+    const [seedContents, discoveryContents] = await Promise.all([
+      readFile(canonicalSeedPath, 'utf8'),
+      readFile(discoveryPath, 'utf8'),
+    ])
+    const result = applyOfficeAddresses(JSON.parse(seedContents), JSON.parse(discoveryContents))
+    if (result.summary.applied > 0) await atomicWriteJson(canonicalSeedPath, result.seedFile)
+    return result.summary
+  } finally {
+    await releaseSeedLock(lock)
+  }
 }
 
 function inputPathFromArguments(arguments_: string[]): string {

@@ -1,13 +1,22 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { execFile, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { applyOfficeAddressesFromFile } from './apply-office-addresses'
+import {
+  applyOfficeAddressesFromFile,
+  type ApplyOfficeAddressesSummary,
+} from './apply-office-addresses'
 
 const temporaryDirectories: string[] = []
 const FOUND_ON = '2026-08-09'
+const execFileAsync = promisify(execFile)
 
 type JsonRecord = Record<string, unknown>
 type DiscoveryAddress = {
@@ -129,6 +138,27 @@ function employersFrom(seed: JsonRecord): JsonRecord[] {
   return seed.employers as JsonRecord[]
 }
 
+async function applyInChildProcess(
+  seedPath: string,
+  discoveryPath: string,
+): Promise<ApplyOfficeAddressesSummary> {
+  const moduleUrl = pathToFileURL(path.resolve('scripts/curation/apply-office-addresses.ts')).href
+  const script = `
+    import { applyOfficeAddressesFromFile } from ${JSON.stringify(moduleUrl)}
+    console.log(JSON.stringify(await applyOfficeAddressesFromFile(${JSON.stringify(seedPath)}, ${JSON.stringify(discoveryPath)})))
+  `
+  const { stdout } = await execFileAsync('bun', ['-e', script])
+  return JSON.parse(stdout.trim()) as ApplyOfficeAddressesSummary
+}
+
+async function waitForClaimCount(directory: string, count: number): Promise<void> {
+  const deadline = Date.now() + 2_000
+  while ((await readdir(directory)).length < count) {
+    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${count} lock claims`)
+    await sleep(10)
+  }
+}
+
 afterEach(async () => {
   await Promise.all(
     temporaryDirectories.splice(0).map((directory) => rm(directory, { force: true, recursive: true })),
@@ -136,6 +166,66 @@ afterEach(async () => {
 })
 
 describe('applyOfficeAddressesFromFile', () => {
+  it('serializes concurrent updates through aliases of the same seed file', async () => {
+    const firstDiscovery = discoveryAddress('first')
+    const secondDiscovery = {
+      ...discoveryAddress('second'),
+      label: 'Likely Brooklyn office',
+      address: '456 Second Street, Brooklyn, NY 11201',
+      borough: 'brooklyn',
+      latitude: 40.69,
+      longitude: -73.99,
+    }
+    const { seedPath, discoveryPath } = await temporaryFiles(
+      seedFile([
+        employer('first', centroidAnchor()),
+        employer('second', centroidAnchor()),
+      ]),
+      discoveryFile([firstDiscovery]),
+    )
+    const seedAliasPath = path.join(path.dirname(seedPath), 'employer-seeds-alias.json')
+    const secondDiscoveryPath = path.join(path.dirname(seedPath), 'second-discovery.json')
+    await Promise.all([
+      symlink(seedPath, seedAliasPath),
+      writeFile(secondDiscoveryPath, `${JSON.stringify(discoveryFile([secondDiscovery]), null, 2)}\n`),
+    ])
+
+    const lockPath = `${seedPath}.lock`
+    await mkdir(lockPath)
+    const holder = spawn('bun', ['-e', 'setInterval(() => {}, 1_000)'], { stdio: 'ignore' })
+    const holderExited = once(holder, 'exit')
+    if (holder.pid === undefined) throw new Error('Lock-holder process did not start')
+    await writeFile(path.join(lockPath, `claim-${holder.pid}-test-holder`), '1\n')
+
+    const summariesPromise = Promise.all([
+      applyInChildProcess(seedPath, discoveryPath),
+      applyInChildProcess(seedAliasPath, secondDiscoveryPath),
+    ])
+    try {
+      await waitForClaimCount(lockPath, 3)
+    } finally {
+      holder.kill()
+      await holderExited
+    }
+    const summaries = await summariesPromise
+
+    expect([summaries[0]?.applied, summaries[1]?.applied]).toEqual([1, 1])
+    expect(summaries[0]!.applied + summaries[1]!.applied).toBe(2)
+    const persisted = employersFrom(await readJson(seedPath))
+    expect(persisted.map(({ anchor }) => anchor)).toEqual([
+      expect.objectContaining({
+        kind: 'exact',
+        label: firstDiscovery.label,
+        address: firstDiscovery.address,
+      }),
+      expect.objectContaining({
+        kind: 'exact',
+        label: secondDiscovery.label,
+        address: secondDiscovery.address,
+      }),
+    ])
+  })
+
   it('accepts latitude 40.925 and preserves an unrelated seed semantically', async () => {
     const target = employer('target', centroidAnchor())
     const unrelated = employer('unrelated', centroidAnchor())
@@ -206,7 +296,8 @@ describe('applyOfficeAddressesFromFile', () => {
     )
 
     await applyOfficeAddressesFromFile(seedPath, discoveryPath)
-    const afterFirstRun = await readFile(seedPath, 'utf8')
+    const afterFirstRun = await readFile(seedPath)
+    const statAfterFirstRun = await stat(seedPath)
 
     await expect(applyOfficeAddressesFromFile(seedPath, discoveryPath)).resolves.toEqual({
       input: 1,
@@ -214,7 +305,40 @@ describe('applyOfficeAddressesFromFile', () => {
       skippedExisting: 1,
       unresolvedCentroids: 0,
     })
-    expect(await readFile(seedPath, 'utf8')).toBe(afterFirstRun)
+    const statAfterSecondRun = await stat(seedPath)
+    expect(await readFile(seedPath)).toEqual(afterFirstRun)
+    expect(statAfterSecondRun.ino).toBe(statAfterFirstRun.ino)
+    expect(statAfterSecondRun.mtimeMs).toBe(statAfterFirstRun.mtimeMs)
+  })
+
+  it('recovers a stale lock owned by a dead process', async () => {
+    const { seedPath, discoveryPath } = await temporaryFiles(
+      seedFile([employer('target', centroidAnchor())]),
+      discoveryFile([discoveryAddress('target')]),
+    )
+    const lockPath = `${seedPath}.lock`
+    await mkdir(lockPath)
+    await writeFile(path.join(lockPath, 'claim-2147483647-stale'), '1\n')
+
+    await expect(applyOfficeAddressesFromFile(seedPath, discoveryPath)).resolves.toMatchObject({
+      applied: 1,
+    })
+    await expect(stat(lockPath)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('recovers malformed lock metadata left before owner registration', async () => {
+    const { seedPath, discoveryPath } = await temporaryFiles(
+      seedFile([employer('target', centroidAnchor())]),
+      discoveryFile([discoveryAddress('target')]),
+    )
+    const lockPath = `${seedPath}.lock`
+    await mkdir(lockPath)
+    await writeFile(path.join(lockPath, 'owner'), '')
+
+    await expect(applyOfficeAddressesFromFile(seedPath, discoveryPath)).resolves.toMatchObject({
+      applied: 1,
+    })
+    await expect(stat(lockPath)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it.each([
@@ -265,6 +389,7 @@ describe('applyOfficeAddressesFromFile', () => {
 
     await expect(applyOfficeAddressesFromFile(seedPath, discoveryPath)).rejects.toThrow(error)
     expect(await readFile(seedPath, 'utf8')).toBe(before)
+    await expect(stat(`${seedPath}.lock`)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('rejects duplicate discovery IDs without writing', async () => {
