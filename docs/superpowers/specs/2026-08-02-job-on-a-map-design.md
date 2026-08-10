@@ -42,13 +42,13 @@ Use React with Vite and TypeScript. The map renderer owns pan/zoom performance, 
 
 ### Google Maps with selected-office Street View, vector perspective, and Aerial View
 
-Use Google Maps JavaScript as the sole production map renderer. Google Advanced Markers host the existing logo/count controls while the application's projection-independent packing algorithm preserves individual company identity instead of hiding dense results behind numbered clusters.[5][6]
+Use Google Maps JavaScript as the sole production map renderer. Google Advanced Markers host the existing logo/count controls while the application's projection-independent packing algorithm preserves individual company identity instead of hiding dense results behind numbered clusters.[4][5]
 
-The persistent right pane reuses its one Google map instance for selected-office Street View. In expanded job details, “Zoom to Location” returns that standard roadmap to the selected office and applies a close zoom plus vector-map tilt. This is the ordinary Maps JavaScript vector renderer, not satellite imagery, `Map3D`, deck.gl, or Photorealistic 3D Tiles.[7]
+The persistent right pane reuses its one Google map instance for selected-office Street View. In expanded job details, “Zoom to Location” returns that standard roadmap to the selected office and applies a close zoom plus vector-map tilt. This is the ordinary Maps JavaScript vector renderer, not satellite imagery, `Map3D`, deck.gl, or Photorealistic 3D Tiles.[6]
 
-The expanded desktop detail seam instead mounts a 16:9 Google Aerial View API surface for the curated office address.[8] An active flyover uses a native video that autoplays muted and inline, retains controls, and does not loop; processing, unavailable, failed, and request-error results remain explicit statuses in that same slot. There is no expanded 3D fallback, `renderVideo` call, automatic polling, or persistence of Aerial View media or signed URLs.
+The expanded desktop detail seam instead mounts a 16:9 Google Aerial View API surface for the curated office address.[7] An active flyover uses a native video that autoplays muted and inline, retains controls, and does not loop; processing, unavailable, failed, and request-error results remain explicit statuses in that same slot. There is no expanded 3D fallback, `renderVideo` call, automatic polling, or persistence of Aerial View media or signed URLs.
 
-The production runtime requires a billing-enabled, referrer-restricted browser key plus a vector Google Map ID, with the Maps JavaScript API and Aerial View API enabled. Standard unit and browser suites use deterministic zero-network map and Aerial View adapters. Commute routing remains deferred; no distance, travel-time, or transit claim is inferred from the map or flyover.
+The production runtime requires a referrer-restricted browser key plus a vector Google Map ID, with the Maps JavaScript API and Aerial View API enabled. Standard unit and browser suites use deterministic zero-network map and Aerial View adapters. Commute routing remains deferred; no distance, travel-time, or transit claim is inferred from the map or flyover.
 
 ### Curated registry and direct board data instead of Supabase
 
@@ -113,11 +113,11 @@ Do not replace offices with conventional anonymous numbered circles. On every se
 6. Keep the selected or keyboard-focused marker above the group.
 7. Recompute only after map movement settles, avoiding jitter during pan/zoom.
 
-This follows the useful part of marker collision systems, which prioritize markers using explicit collision behavior,[5] but avoids hiding lower-priority companies. For exact co-tenants, the initial state is a building stack with visible mini-logos; activation expands the stack in place. Spiderfying is specifically designed for points that still overlap at maximum zoom.[14]
+This follows the useful part of marker collision systems, which prioritize markers using explicit collision behavior,[4] but avoids hiding lower-priority companies. For exact co-tenants, the initial state is a building stack with visible mini-logos; activation expands the stack in place. Spiderfying is specifically designed for points that still overlap at maximum zoom.[8]
 
 ### Accessibility
 
-Markers are true buttons mirrored by list results. Arrow keys move among visible markers, Enter selects, Escape clears company focus, and focus returns predictably after mobile sheets close. This matches the Maps guidance that clickable markers need keyboard interaction, screen-reader titles, and sufficiently large targets.[6]
+Markers are true buttons mirrored by list results. Arrow keys move among visible markers, Enter selects, Escape clears company focus, and focus returns predictably after mobile sheets close. This matches the Maps guidance that clickable markers need keyboard interaction, screen-reader titles, and sufficiently large targets.[5]
 
 ## Components and boundaries
 
@@ -252,9 +252,8 @@ type Dataset = {
 [1] https://developers.greenhouse.io/job-board.html
 [2] https://developers.ashbyhq.com/docs/public-job-posting-api
 [3] https://github.com/lever/postings-api
-[4] https://developers.google.com/maps/billing-and-pricing/pricing
-[5] https://developers.google.com/maps/documentation/javascript/advanced-markers/collision-behavior
-[6] https://developers.google.com/maps/documentation/javascript/advanced-markers/accessible-markers
-[7] https://developers.google.com/maps/documentation/javascript/vector-map
-[8] https://developers.google.com/maps/documentation/aerial-view/overview
-[14] https://github.com/jawj/OverlappingMarkerSpiderfier
+[4] https://developers.google.com/maps/documentation/javascript/advanced-markers/collision-behavior
+[5] https://developers.google.com/maps/documentation/javascript/advanced-markers/accessible-markers
+[6] https://developers.google.com/maps/documentation/javascript/vector-map
+[7] https://developers.google.com/maps/documentation/aerial-view/overview
+[8] https://github.com/jawj/OverlappingMarkerSpiderfier

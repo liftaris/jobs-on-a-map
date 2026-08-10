@@ -52,7 +52,7 @@ Required Google APIs:
 - Maps JavaScript API
 - Map Tiles API
 
-The browser key must be restricted by HTTP referrer and restricted to those APIs. Cloud quotas and budget alerts should cap accidental Map Tiles traffic. The Google Map ID supplies the cloud-styled dark vector map; it is not used by the raw 3D tile renderer.
+The browser key must be restricted by HTTP referrer and restricted to those APIs. The Google Map ID supplies the cloud-styled dark vector map; it is not used by the raw 3D tile renderer.
 
 No key values may be logged, committed, copied into screenshots, or included in test artifacts.
 
@@ -205,7 +205,7 @@ Extend the established JOAM system rather than importing Google-demo styling:
 - Google controls and attribution remain legible; avoid custom chrome that imitates or obscures them.
 - No salary, experience, or description UI is added merely because it appears in the lo-fi drawing.
 
-## Loading, failure, and billing behavior
+## Loading and failure behavior
 
 ### Main Google map failure
 
@@ -225,13 +225,12 @@ Extend the established JOAM system rather than importing Google-demo styling:
 - Explain that Street View coverage was not found near the office anchor.
 - Offer `Return to map`.
 
-### Cost controls
+### Resource lifecycle
 
 - Mount no 3D viewer on initial unfiltered load.
 - Mount only one viewer after explicit company focus or job selection.
 - Reuse one Street View panorama object.
 - Track tile-load counts in development without transmitting analytics.
-- Document Cloud quota and budget configuration in the README.
 - Live Google browser smoke tests are opt-in and bounded to a single office.
 
 ## Testing strategy

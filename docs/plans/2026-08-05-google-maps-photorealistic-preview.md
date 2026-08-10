@@ -623,7 +623,6 @@ Document:
 
 - Google API prerequisites without key values
 - test adapter versus opt-in live smoke
-- Map Tiles quotas/budget alerts
 - Street View office-anchor caveat
 - no caching/persistence of Google imagery
 - standard commands and live smoke command
@@ -647,7 +646,7 @@ git commit -m "chore: complete Google map provider migration"
 
 ---
 
-## Task 10: Final browser, visual, cost-safety, and repository verification
+## Task 10: Final browser, visual, and repository verification
 
 **Objective:** Deliver a working Google/3D feature backed by fresh local and live evidence.
 
@@ -686,14 +685,13 @@ Review fresh screenshots for:
 
 Fix one visual pass only if a concrete defect exists.
 
-**Step 4: Security and billing checks**
+**Step 4: Credential and network checks**
 
 - `.env.local` remains ignored.
 - repository search finds no key value.
 - logs/reports/screenshots contain no key.
 - standard Playwright issued no Google requests.
 - live suite remains separate and serial.
-- README documents quotas and budget alerts.
 
 **Step 5: Final git verification**
 

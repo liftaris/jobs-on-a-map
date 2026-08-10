@@ -52,7 +52,7 @@ VITE_GOOGLE_MAPS_API_KEY=...
 VITE_GOOGLE_MAPS_ID=...
 ```
 
-The Google Cloud project must have billing enabled plus the Maps JavaScript API, Places API (New), and Aerial View API enabled. Restrict the browser key by HTTP referrer and allow only those APIs. Standard Vitest and Playwright runs use explicit zero-network map and Aerial View adapters plus a zero-network Places photo test mode, so they do not require credentials or issue Google requests.
+The Google Cloud project must have the Maps JavaScript API, Places API (New), and Aerial View API enabled. Restrict the browser key by HTTP referrer and allow only those APIs. Standard Vitest and Playwright runs use explicit zero-network map and Aerial View adapters plus a zero-network Places photo test mode, so they do not require credentials or issue Google requests.
 
 Aerial View media, its short-lived signed URLs, and Google Places photos with their author attribution are runtime-only and are never persisted. An available flyover autoplays muted and inline, retains native controls, and does not loop.
 

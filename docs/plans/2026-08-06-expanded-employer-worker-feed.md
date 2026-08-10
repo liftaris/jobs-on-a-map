@@ -8,7 +8,7 @@
 
 **Tech Stack:** React 19, TypeScript 6, Vite 8, Bun, `@cloudflare/vite-plugin`, Wrangler 4, workerd/Miniflare, D1, KV, Queues, Vitest 4, `@cloudflare/vitest-pool-workers`, Playwright, Google Maps JS.
 
-**Execution boundary:** Work only in `/home/kaio/Dev/job-on-a-map/.worktrees/expanded-employer-worker` on `feat/expanded-employer-worker`. Commit locally in coherent units. Do not touch the primary checkout, push, merge, deploy, authenticate, provision remote resources, or run billable Google-live tests.
+**Execution boundary:** Work only in `/home/kaio/Dev/job-on-a-map/.worktrees/expanded-employer-worker` on `feat/expanded-employer-worker`. Commit locally in coherent units. Do not touch the primary checkout, push, merge, deploy, authenticate, provision remote resources, or run Google-live tests.
 
 ---
 
