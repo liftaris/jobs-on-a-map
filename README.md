@@ -81,13 +81,13 @@ Standard Vitest and Playwright runs explicitly use zero-network test sources for
 
 `bun run test:local-worker` copies the project into an isolated temporary directory, applies the real D1 migrations/bootstrap, starts the Vite/Worker runtime on strict port 4187, and verifies progressive rendering plus a 22-company warm KV feed. Browser egress is blocked and asserted empty.
 
-With restricted Google credentials configured, run the explicit opt-in, billable live smoke test separately:
+With restricted Google credentials configured, run the explicit opt-in live smoke test separately:
 
 ```bash
 bun run test:google-live
 ```
 
-The Google-live test uses production Google Maps and Aerial View adapters plus production Places photo behavior, so Maps, Aerial View, and Places can issue billable Google requests. Jobs remain deterministic fixtures, and no job-board provider requests are made. Playwright's Chromium runtime is required once per machine:
+The Google-live test uses production Google Maps and Aerial View adapters plus production Places photo behavior. Jobs remain deterministic fixtures, and no job-board provider requests are made. Playwright's Chromium runtime is required once per machine:
 
 ```bash
 bunx playwright install chromium
