@@ -10,7 +10,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const SEEDS_PATH = path.join(ROOT, 'data/curation/employer-seeds.json')
 const REGISTRY_PATH = path.join(ROOT, 'data/registry/employers.json')
 const MANIFEST_PATH = path.join(ROOT, 'data/registry/manifest.json')
-const REGISTRY_VERSION = '2026-08-07.2'
+const REGISTRY_VERSION = '2026-08-09.1'
 
 function record(value: unknown, label: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {

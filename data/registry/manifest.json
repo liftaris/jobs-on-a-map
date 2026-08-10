@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "registryVersion": "2026-08-07.2",
-  "generatedOn": "2026-08-07",
+  "registryVersion": "2026-08-09.1",
+  "generatedOn": "2026-08-09",
   "seedPath": "data/curation/employer-seeds.json",
   "minimumPublishedCount": 21,
   "employerCount": 37,
-  "employersSha256": "c6fa982df89286365bcf0e9b09037547dfc51fb58ad815e67fc5bab771f6a29e",
-  "outputSha256": "3e5878e04544dccaf5aaf088f99eaac61d3003f8a080715de1dd4b01e05337d5"
+  "employersSha256": "be554fece2605baacb270208a57a09de8c11f29c07e746476fb4fcb4a699538c",
+  "outputSha256": "c2379362cc73b3569740701d68e1c1a56aa06007e30c30f22c3baab567aff749"
 }
