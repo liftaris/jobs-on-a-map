@@ -514,19 +514,20 @@ function TestJobMap({
   const [viewport, setViewport] = useState<ViewportSize>({ width: 0, height: 0 })
   const [zoomLevel, setZoomLevel] = useState(0)
   const [cameraState, setCameraState] = useState<{
-    companyId?: string
-    mode: 'map' | 'zoom-3d'
-  }>({ mode: 'map' })
+    kind?: MapCameraRequest['kind']
+    companyIds: string[]
+  }>({ companyIds: [] })
 
   useEffect(() => {
     if (!cameraRequest) return
     setCameraState({
-      companyId: cameraRequest.companyId,
-      mode: cameraRequest.kind === 'zoom-3d' ? 'zoom-3d' : 'map',
+      kind: cameraRequest.kind,
+      companyIds:
+        cameraRequest.kind === 'stack'
+          ? [...cameraRequest.companyIds]
+          : [cameraRequest.companyId],
     })
-    if (cameraRequest.kind === 'zoom-3d') {
-      setZoomLevel((current) => Math.max(current, 2))
-    }
+    setZoomLevel((current) => Math.max(current, 2))
   }, [cameraRequest])
 
   useLayoutEffect(() => {
@@ -597,8 +598,9 @@ function TestJobMap({
     <div
       ref={mapSurfaceRef}
       data-testid="test-map"
-      data-camera-company-id={cameraState.companyId}
-      data-camera-mode={cameraState.mode}
+      data-camera-kind={cameraState.kind}
+      data-camera-company-ids={cameraState.companyIds.join(',')}
+      data-camera-zoom={zoomLevel}
       className="absolute inset-0 overflow-hidden bg-muted"
     >
       <div className="absolute top-3 right-3 z-[10000] flex flex-col gap-1">

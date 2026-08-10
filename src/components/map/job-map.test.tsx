@@ -134,6 +134,23 @@ function ExternalStreetViewControl() {
   )
 }
 
+function ExternalCameraControls() {
+  const { focusOffice, focusStack, zoomToOffice } = useOfficeViewActions()
+  return (
+    <>
+      <button type="button" onClick={() => focusOffice('acme')}>
+        Focus Acme office
+      </button>
+      <button type="button" onClick={() => focusStack(['beta', 'acme'])}>
+        Focus company stack
+      </button>
+      <button type="button" onClick={() => zoomToOffice('beta')}>
+        Zoom Beta in 3D
+      </button>
+    </>
+  )
+}
+
 function makeJob(id: string, companyId: string): Job {
   return {
     id,
@@ -230,6 +247,47 @@ describe('JobMap', () => {
     ).toBeInTheDocument()
     expect(screen.queryByRole('complementary', { name: 'Map legend' })).not.toBeInTheDocument()
     expect(screen.queryByText('Marker key')).not.toBeInTheDocument()
+  })
+
+  it('mirrors office, stack, and zoom-3d camera requests in the deterministic adapter', async () => {
+    const user = userEvent.setup()
+    render(
+      <OfficeViewProvider>
+        <ExternalCameraControls />
+        <JobMap
+          {...defaultProps}
+          groups={[makeGroup('acme', 'Acme Labs'), makeGroup('beta', 'Beta Systems')]}
+        />
+      </OfficeViewProvider>,
+    )
+    const map = screen.getByTestId('test-map')
+
+    await user.click(screen.getByRole('button', { name: 'Focus Acme office' }))
+    await waitFor(() => {
+      expect(map).toHaveAttribute('data-camera-kind', 'office')
+      expect(map).toHaveAttribute('data-camera-company-ids', 'acme')
+      expect(map).toHaveAttribute('data-camera-zoom', '2')
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Zoom out' }))
+    await user.click(screen.getByRole('button', { name: 'Zoom out' }))
+    expect(map).toHaveAttribute('data-camera-zoom', '0')
+
+    await user.click(screen.getByRole('button', { name: 'Focus company stack' }))
+    await waitFor(() => {
+      expect(map).toHaveAttribute('data-camera-kind', 'stack')
+      expect(map).toHaveAttribute('data-camera-company-ids', 'beta,acme')
+      expect(map).toHaveAttribute('data-camera-zoom', '2')
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Zoom out' }))
+    await user.click(screen.getByRole('button', { name: 'Zoom out' }))
+    await user.click(screen.getByRole('button', { name: 'Zoom Beta in 3D' }))
+    await waitFor(() => {
+      expect(map).toHaveAttribute('data-camera-kind', 'zoom-3d')
+      expect(map).toHaveAttribute('data-camera-company-ids', 'beta')
+      expect(map).toHaveAttribute('data-camera-zoom', '2')
+    })
   })
 
   it('keeps exact office points visible across all five borough map bounds', async () => {
