@@ -21,11 +21,16 @@ export function useJobSearch(dataset: Dataset, complete = true) {
   const jobFocusFrameRef = useRef<number | undefined>(undefined)
   const previousDeferredQueryRef = useRef(deferredQuery)
 
-  const restoreSelectedJobFocus = useCallback((previousSelectedJobId: string | undefined) => {
-    const focusTarget = jobFocusReturnRef.current
+  const cancelJobFocusRestoration = useCallback(() => {
     if (jobFocusFrameRef.current !== undefined) {
       window.cancelAnimationFrame(jobFocusFrameRef.current)
     }
+    jobFocusFrameRef.current = undefined
+  }, [])
+
+  const restoreSelectedJobFocus = useCallback((previousSelectedJobId: string | undefined) => {
+    const focusTarget = jobFocusReturnRef.current
+    cancelJobFocusRestoration()
 
     jobFocusFrameRef.current = window.requestAnimationFrame(() => {
       jobFocusFrameRef.current = undefined
@@ -46,7 +51,7 @@ export function useJobSearch(dataset: Dataset, complete = true) {
       const nextFocusTarget = previousTrigger ?? triggers[0] ?? searchInput
       nextFocusTarget?.focus()
     })
-  }, [])
+  }, [cancelJobFocusRestoration])
 
   const jobs = useMemo(
     () => repository.search({ query: deferredQuery }),
@@ -103,16 +108,10 @@ export function useJobSearch(dataset: Dataset, complete = true) {
     restoreSelectedJobFocus(selectedJobId)
   }, [complete, dataset.jobs, deferredQuery, jobs, restoreSelectedJobFocus, selectedJobId])
 
-  useEffect(
-    () => () => {
-      if (jobFocusFrameRef.current !== undefined) {
-        window.cancelAnimationFrame(jobFocusFrameRef.current)
-      }
-    },
-    [],
-  )
+  useEffect(() => () => cancelJobFocusRestoration(), [cancelJobFocusRestoration])
 
   const selectCompany = useCallback((nextCompanyId: string): void => {
+    cancelJobFocusRestoration()
     if (document.activeElement instanceof HTMLElement) {
       companyFocusReturnRef.current = document.activeElement
     }
@@ -120,7 +119,7 @@ export function useJobSearch(dataset: Dataset, complete = true) {
     setFocusedCompanyId(nextCompanyId)
     setCompanyFocusRevision((revision) => revision + 1)
     setHighlightedCompanyId(nextCompanyId)
-  }, [])
+  }, [cancelJobFocusRestoration])
 
   const clearCompany = useCallback((): void => {
     const focusTarget = companyFocusReturnRef.current
@@ -132,6 +131,7 @@ export function useJobSearch(dataset: Dataset, complete = true) {
   }, [])
 
   const selectJob = useCallback((job: Job): void => {
+    cancelJobFocusRestoration()
     if (document.activeElement instanceof HTMLElement) {
       jobFocusReturnRef.current = document.activeElement
     }
@@ -140,12 +140,13 @@ export function useJobSearch(dataset: Dataset, complete = true) {
     setFocusedCompanyId(job.companyId)
     setCompanyFocusRevision((revision) => revision + 1)
     setHighlightedCompanyId(job.companyId)
-  }, [])
+  }, [cancelJobFocusRestoration])
 
   const selectRelatedJob = useCallback((job: Job): void => {
+    cancelJobFocusRestoration()
     setSelectedJobId(job.id)
     setHighlightedCompanyId(job.companyId)
-  }, [])
+  }, [cancelJobFocusRestoration])
 
   const clearSelectedJob = useCallback((): void => {
     setSelectedJobId(undefined)

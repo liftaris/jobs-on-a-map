@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { testDataset } from '@/test/fixtures/job-dataset'
 import { useJobSearch } from './use-job-search'
@@ -89,6 +89,31 @@ async function flushAnimationFrame(): Promise<void> {
   })
 }
 
+function stubAnimationFrames(): () => Promise<void> {
+  const queuedFrames = new Map<number, FrameRequestCallback>()
+  let nextFrameId = 1
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    const frameId = nextFrameId++
+    queuedFrames.set(frameId, callback)
+    return frameId
+  })
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((frameId) => {
+    queuedFrames.delete(frameId)
+  })
+
+  return async () => {
+    await act(async () => {
+      const callbacks = [...queuedFrames.values()]
+      queuedFrames.clear()
+      callbacks.forEach((callback) => callback(0))
+    })
+  }
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
 describe('useJobSearch interactions', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/')
@@ -143,6 +168,45 @@ describe('useJobSearch interactions', () => {
 
     expect(readSearchState().selectedJobId).toBeNull()
     expect(jobTrigger).toHaveFocus()
+  })
+
+  it('does not restore stale job focus after a marker is selected before the queued frame', async () => {
+    const flushQueuedAnimationFrames = stubAnimationFrames()
+    const user = userEvent.setup()
+    render(<InteractionHarness />)
+    const jobTrigger = screen.getByRole('button', { name: 'Select large enterprise job' })
+    const marker = screen.getByRole('button', { name: 'Select Squarespace marker' })
+
+    await user.click(jobTrigger)
+    await user.click(screen.getByRole('button', { name: 'Clear selected job' }))
+    await user.click(marker)
+    expect(marker).toHaveFocus()
+
+    await flushQueuedAnimationFrames()
+
+    expect(marker).toHaveFocus()
+    expect(jobTrigger).not.toHaveFocus()
+  })
+
+  it('does not restore stale job focus after another job is selected before the queued frame', async () => {
+    const flushQueuedAnimationFrames = stubAnimationFrames()
+    const user = userEvent.setup()
+    render(<InteractionHarness />)
+    const previousJobTrigger = screen.getByRole('button', {
+      name: 'Select large enterprise job',
+    })
+    const nextJobTrigger = screen.getByRole('button', { name: 'Select mid enterprise job' })
+
+    await user.click(previousJobTrigger)
+    await user.click(screen.getByRole('button', { name: 'Clear selected job' }))
+    await user.click(nextJobTrigger)
+    expect(nextJobTrigger).toHaveFocus()
+
+    await flushQueuedAnimationFrames()
+
+    expect(readSearchState().selectedJobId).toBe(midEnterpriseJob.id)
+    expect(nextJobTrigger).toHaveFocus()
+    expect(previousJobTrigger).not.toHaveFocus()
   })
 })
 
