@@ -18,6 +18,7 @@ const googleMockState = vi.hoisted(() => {
           colorScheme?: string
           mapId?: string
           onIdle?: () => void
+          reuseMaps?: boolean
         }
       | undefined,
     mapRenderCount: 0,
@@ -84,6 +85,7 @@ vi.mock('@vis.gl/react-google-maps', () => ({
     colorScheme?: string
     mapId?: string
     onIdle?: () => void
+    reuseMaps?: boolean
   }) => {
     googleMockState.mapProps = props
     googleMockState.mapRenderCount += 1
@@ -121,10 +123,10 @@ vi.mock('@vis.gl/react-google-maps', () => ({
 }))
 
 import { JobMap } from './job-map'
-import { OfficeViewProvider, useOfficeView } from './office-view-context'
+import { OfficeViewProvider, useOfficeViewActions } from './office-view-context'
 
 function ExternalStreetViewControl() {
-  const { openStreetView } = useOfficeView()
+  const { openStreetView } = useOfficeViewActions()
   return (
     <button type="button" onClick={() => openStreetView('acme')}>
       Open Acme externally
@@ -475,6 +477,7 @@ describe('JobMap', () => {
 
     expect(screen.getByTestId('google-map')).toBeInTheDocument()
     expect(googleMockState.mapProps?.mapId).toBe('jobs-map-id')
+    expect(googleMockState.mapProps?.reuseMaps).toBe(true)
     expect(googleMockState.mapProps?.colorScheme).toBe('LIGHT')
     expect(screen.queryByRole('button', { name: /Acme Labs/ })).toBeNull()
 

@@ -1,0 +1,57 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { Company } from '@/data/types'
+
+const loader = vi.hoisted(() => vi.fn())
+
+vi.mock('./office-media-gallery-loader', () => ({
+  loadOfficeMediaGallery: loader,
+}))
+
+import { LazyOfficeMediaGallery } from './lazy-office-media-gallery'
+
+const company: Company = {
+  id: 'acme',
+  name: 'Acme',
+  domain: 'acme.example',
+  office: {
+    kind: 'exact',
+    confidence: 'verified',
+    label: 'Acme office',
+    address: '123 Broadway, New York, NY',
+    borough: 'manhattan',
+    latitude: 40.71,
+    longitude: -74,
+    evidenceDate: '2026-08-09',
+  },
+}
+
+let consoleError: ReturnType<typeof vi.spyOn>
+
+describe('LazyOfficeMediaGallery', () => {
+  beforeEach(() => {
+    loader.mockReset()
+    consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  })
+
+  afterEach(() => consoleError.mockRestore())
+
+  it('renders the raw lazy-chunk error and retries with a fresh lazy component', async () => {
+    const user = userEvent.setup()
+    loader
+      .mockRejectedValueOnce(new Error('office media chunk unavailable'))
+      .mockResolvedValueOnce({
+        default: () => <div data-testid="loaded-office-media">Office media loaded</div>,
+      })
+    render(<LazyOfficeMediaGallery company={company} />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('office media chunk unavailable')
+    await user.click(screen.getByRole('button', { name: 'Retry office media' }))
+
+    expect(await screen.findByTestId('loaded-office-media')).toBeInTheDocument()
+    expect(loader).toHaveBeenCalledTimes(2)
+    expect(consoleError).toHaveBeenCalled()
+  })
+})

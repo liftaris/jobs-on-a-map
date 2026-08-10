@@ -5,6 +5,21 @@ export type { LocationOverride } from '../registry/types'
 
 export const LOCATION_RULE_VERSION = '2026-08-06.1'
 
+const LABEL_WHITESPACE_PATTERN = /\s+/g
+const ZIP_PATTERN = /\b\d{5}\b/g
+const REMOTE_NEW_YORK_PATTERN = /\bremote\b.*\bnew york\b|\bnew york\b.*\bremote\b/i
+const NEW_YORK_STATE_PATTERN = /\b(?:new york state|state of new york|ny state)\b/i
+const NEW_YORK_METRO_PATTERN = /\b(?:greater new york|new york(?: city)? metro|new york metropolitan)\b/i
+const OUTSIDE_CITY_PATTERN = /\b(?:new jersey|jersey city|nassau county|suffolk county)\b/i
+const LONG_ISLAND_PATTERN = /\blong island\b/i
+const LONG_ISLAND_CITY_PATTERN = /\blong island city\b/i
+const STATEN_ISLAND_PATTERN = /\b(?:staten island|richmond county)\b/i
+const BRONX_PATTERN = /\b(?:the bronx|bronx county|bronx)\b/i
+const QUEENS_PATTERN = /\b(?:long island city|queens county|queens)\b/i
+const BROOKLYN_PATTERN = /\b(?:kings county|brooklyn)\b/i
+const MANHATTAN_PATTERN = /\b(?:manhattan|new york county|new york city|nyc)\b/i
+const NEW_YORK_CITY_STATE_PATTERN = /\bnew york\s*,\s*(?:ny|new york)(?:\b|\s*,)/i
+
 export type LocationDecision =
   | {
       eligible: true
@@ -59,7 +74,7 @@ const BOROUGH_ORDER = [
 ] as const satisfies readonly NycBorough[]
 
 function normalizedLabel(label: string): string {
-  return label.trim().toLowerCase().replace(/\s+/g, ' ')
+  return label.trim().toLowerCase().replace(LABEL_WHITESPACE_PATTERN, ' ')
 }
 
 function eligible(
@@ -75,7 +90,7 @@ function excluded(ruleId: string): LocationDecision {
 }
 
 function classifyZip(label: string): NycBorough | undefined {
-  const zipMatches = label.match(/\b\d{5}\b/g) ?? []
+  const zipMatches = label.match(ZIP_PATTERN) ?? []
   for (const zip of zipMatches) {
     for (const borough of BOROUGH_ORDER) {
       if (NYC_ZIPS[borough].has(zip)) return borough
@@ -84,21 +99,19 @@ function classifyZip(label: string): NycBorough | undefined {
   return undefined
 }
 
-function classifyOne(label: string): LocationDecision {
-  const normalized = normalizedLabel(label)
-
-  if (/\bremote\b.*\bnew york\b|\bnew york\b.*\bremote\b/i.test(normalized)) {
+function classifyOne(label: string, normalized: string): LocationDecision {
+  if (REMOTE_NEW_YORK_PATTERN.test(normalized)) {
     return excluded('exclude.remote-new-york')
   }
-  if (/\b(?:new york state|state of new york|ny state)\b/i.test(normalized)) {
+  if (NEW_YORK_STATE_PATTERN.test(normalized)) {
     return excluded('exclude.state-only')
   }
-  if (/\b(?:greater new york|new york(?: city)? metro|new york metropolitan)\b/i.test(normalized)) {
+  if (NEW_YORK_METRO_PATTERN.test(normalized)) {
     return excluded('exclude.metro')
   }
   if (
-    /\b(?:new jersey|jersey city|nassau county|suffolk county)\b/i.test(normalized) ||
-    (/\blong island\b/i.test(normalized) && !/\blong island city\b/i.test(normalized))
+    OUTSIDE_CITY_PATTERN.test(normalized) ||
+    (LONG_ISLAND_PATTERN.test(normalized) && !LONG_ISLAND_CITY_PATTERN.test(normalized))
   ) {
     return excluded('exclude.outside-city')
   }
@@ -106,21 +119,21 @@ function classifyOne(label: string): LocationDecision {
   const zipBorough = classifyZip(normalized)
   if (zipBorough) return eligible(zipBorough, label, `zip.${zipBorough}`)
 
-  if (/\b(?:staten island|richmond county)\b/i.test(normalized)) {
+  if (STATEN_ISLAND_PATTERN.test(normalized)) {
     return eligible('staten-island', label, 'alias.staten-island')
   }
-  if (/\b(?:the bronx|bronx county|bronx)\b/i.test(normalized)) {
+  if (BRONX_PATTERN.test(normalized)) {
     return eligible('bronx', label, 'alias.bronx')
   }
-  if (/\b(?:long island city|queens county|queens)\b/i.test(normalized)) {
+  if (QUEENS_PATTERN.test(normalized)) {
     return eligible('queens', label, 'alias.queens')
   }
-  if (/\b(?:kings county|brooklyn)\b/i.test(normalized)) {
+  if (BROOKLYN_PATTERN.test(normalized)) {
     return eligible('brooklyn', label, 'alias.brooklyn')
   }
   if (
-    /\b(?:manhattan|new york county|new york city|nyc)\b/i.test(normalized) ||
-    /\bnew york\s*,\s*(?:ny|new york)(?:\b|\s*,)/i.test(normalized)
+    MANHATTAN_PATTERN.test(normalized) ||
+    NEW_YORK_CITY_STATE_PATTERN.test(normalized)
   ) {
     return eligible('manhattan', label, 'alias.manhattan')
   }
@@ -132,26 +145,27 @@ export function classifyNycLocation(
   labels: readonly string[],
   overrides: readonly LocationOverride[] = [],
 ): LocationDecision {
+  const normalizedLabels = labels.map((label) => ({ label, normalized: normalizedLabel(label) }))
   const overrideByLabel = new Map(
     overrides.map((override) => [normalizedLabel(override.label), override] as const),
   )
+  let firstEligible: LocationDecision | undefined
   let firstExclusion: LocationDecision | undefined
 
-  for (const label of labels) {
-    const override = overrideByLabel.get(normalizedLabel(label))
+  for (const { label, normalized } of normalizedLabels) {
+    const override = overrideByLabel.get(normalized)
     if (override) return eligible(override.borough, label, 'override.reviewed-label')
   }
-  for (const label of labels) {
-    const decision = classifyOne(label)
-    if (!decision.eligible && decision.ruleId === 'exclude.remote-new-york') return decision
-  }
-  for (const label of labels) {
-    const decision = classifyOne(label)
-    if (decision.eligible) return decision
-    firstExclusion ??= decision
+  for (const { label, normalized } of normalizedLabels) {
+    const decision = classifyOne(label, normalized)
+    if (decision.eligible) firstEligible ??= decision
+    else {
+      if (decision.ruleId === 'exclude.remote-new-york') return decision
+      firstExclusion ??= decision
+    }
   }
 
-  return firstExclusion ?? excluded('exclude.no-five-borough-evidence')
+  return firstEligible ?? firstExclusion ?? excluded('exclude.no-five-borough-evidence')
 }
 
 export function findEligibleNycLocation(

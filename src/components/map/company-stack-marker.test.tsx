@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -80,5 +80,51 @@ describe('CompanyStackMarker', () => {
     await user.click(stack)
     expect(onExpand).toHaveBeenCalledWith('stack:alpha|beta')
     expect(stack.querySelectorAll('button')).toHaveLength(0)
+  })
+
+  it('keeps a failed logo suppressed across parent rerenders and retries a changed URL', async () => {
+    const members = [member('alpha', 'Alpha Labs', 2), member('beta', 'Beta Systems', 3)]
+    const { rerender } = render(
+      <CompanyStackMarker
+        nodeId="stack:alpha|beta"
+        members={members}
+        expanded={false}
+        tabIndex={0}
+        onExpand={vi.fn()}
+      />,
+    )
+    const alphaMember = () =>
+      document.querySelector<HTMLElement>('[data-stack-member-id="alpha"]')!
+
+    fireEvent.error(alphaMember().querySelector('img')!)
+    expect(alphaMember()).toHaveTextContent('AL')
+
+    rerender(
+      <CompanyStackMarker
+        nodeId="stack:alpha|beta"
+        members={[member('alpha', 'Alpha Labs', 2), member('beta', 'Beta Systems', 3)]}
+        expanded={false}
+        tabIndex={0}
+        onExpand={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(alphaMember().querySelector('img')).toBeNull())
+
+    const changedAlpha = member('alpha', 'Alpha Labs', 2)
+    changedAlpha.company.logoPath = '/logos/alpha-v2.svg'
+    rerender(
+      <CompanyStackMarker
+        nodeId="stack:alpha|beta"
+        members={[changedAlpha, member('beta', 'Beta Systems', 3)]}
+        expanded={false}
+        tabIndex={0}
+        onExpand={vi.fn()}
+      />,
+    )
+
+    expect(alphaMember().querySelector('img')).toHaveAttribute(
+      'src',
+      '/logos/alpha-v2.svg',
+    )
   })
 })

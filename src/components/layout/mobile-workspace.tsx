@@ -1,5 +1,7 @@
-import { useRef } from 'react'
-import { ListIcon, MapIcon, MapPinIcon } from 'lucide-react'
+import { Activity, memo, useRef, useState } from 'react'
+import ListIcon from 'lucide-react/dist/esm/icons/list.mjs'
+import MapIcon from 'lucide-react/dist/esm/icons/map.mjs'
+import MapPinIcon from 'lucide-react/dist/esm/icons/map-pin.mjs'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
@@ -12,7 +14,10 @@ import {
 } from '@/components/ui/drawer'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { JobList } from '@/components/jobs/job-list'
-import { JobMap } from '@/components/map/job-map'
+import {
+  prepareJobMapFeature,
+} from '@/components/map/job-map-feature-loader'
+import { JobMapFeatureBoundary } from '@/components/map/lazy-job-map-feature'
 import type { CompanyWithJobs, Job } from '@/data/types'
 import { companyAnchorText } from '@/data/company-anchor'
 import type { MobileView } from '@/lib/url-state'
@@ -35,8 +40,9 @@ export type MobileWorkspaceProps = {
   onHighlightCompany: (companyId?: string) => void
 }
 
-export function MobileWorkspace(props: MobileWorkspaceProps) {
+export const MobileWorkspace = memo(function MobileWorkspace(props: MobileWorkspaceProps) {
   const jobsTabRef = useRef<HTMLButtonElement>(null)
+  const [mapVisited, setMapVisited] = useState(() => props.view === 'map')
   const selectedGroup = props.groups.find((group) => group.company.id === props.selectedCompanyId)
 
   return (
@@ -50,21 +56,32 @@ export function MobileWorkspace(props: MobileWorkspaceProps) {
           spacing={0}
           aria-label="Choose jobs or map view"
           onValueChange={(value) => {
-            if (value === 'list' || value === 'map') props.onViewChange(value)
+            if (value === 'map') {
+              setMapVisited(true)
+              prepareJobMapFeature()
+              props.onViewChange(value)
+            } else if (value === 'list') {
+              props.onViewChange(value)
+            }
           }}
         >
           <ToggleGroupItem ref={jobsTabRef} value="list" aria-label="Show job list">
             <ListIcon aria-hidden="true" />
             Jobs
           </ToggleGroupItem>
-          <ToggleGroupItem value="map" aria-label="Show office map">
+          <ToggleGroupItem
+            value="map"
+            aria-label="Show office map"
+            onPointerEnter={prepareJobMapFeature}
+            onFocus={prepareJobMapFeature}
+          >
             <MapIcon aria-hidden="true" />
             Map
           </ToggleGroupItem>
         </ToggleGroup>
       </div>
       <div className="relative min-h-0 overflow-hidden">
-        {props.view === 'list' ? (
+        <Activity mode={props.view === 'list' ? 'visible' : 'hidden'}>
           <JobList
             groups={props.groups}
             selectedCompanyId={props.selectedCompanyId}
@@ -73,19 +90,22 @@ export function MobileWorkspace(props: MobileWorkspaceProps) {
             onSelectJob={props.onSelectJob}
             onHighlightCompany={props.onHighlightCompany}
           />
-        ) : (
-          <section className="map-vignette h-full" aria-label="Company office map">
-            <JobMap
-              groups={props.groups}
-              selectedCompanyId={props.selectedCompanyId}
-              highlightedCompanyId={props.highlightedCompanyId}
-              onSelectCompany={props.onSelectCompany}
-              onClearCompany={props.onClearCompany}
-              onHighlightCompany={props.onHighlightCompany}
-              className="h-full"
-            />
-          </section>
-        )}
+        </Activity>
+        {mapVisited ? (
+          <Activity mode={props.view === 'map' ? 'visible' : 'hidden'}>
+            <section className="map-vignette h-full" aria-label="Company office map">
+              <JobMapFeatureBoundary
+                groups={props.groups}
+                selectedCompanyId={props.selectedCompanyId}
+                highlightedCompanyId={props.highlightedCompanyId}
+                onSelectCompany={props.onSelectCompany}
+                onClearCompany={props.onClearCompany}
+                onHighlightCompany={props.onHighlightCompany}
+                className="h-full"
+              />
+            </section>
+          </Activity>
+        ) : null}
       </div>
       <Drawer
         open={props.view === 'map' && Boolean(selectedGroup)}
@@ -131,4 +151,4 @@ export function MobileWorkspace(props: MobileWorkspaceProps) {
       </Drawer>
     </div>
   )
-}
+})

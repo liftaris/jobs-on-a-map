@@ -1,4 +1,4 @@
-import { SearchXIcon } from 'lucide-react'
+import SearchXIcon from 'lucide-react/dist/esm/icons/search-x.mjs'
 import { Button } from '@/components/ui/button'
 import {
   Empty,

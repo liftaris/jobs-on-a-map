@@ -1088,9 +1088,8 @@ export async function readColdProgress(
     throw new Error('limit must be an integer between 1 and 100')
   }
 
-  const runRow = await db.prepare('SELECT * FROM refresh_runs WHERE id = ?').bind(runId).first()
-  if (runRow === null) return null
-  const result = await db
+  const runRowPromise = db.prepare('SELECT * FROM refresh_runs WHERE id = ?').bind(runId).first()
+  const boardRowsPromise = db
     .prepare(
       `SELECT company_id, sequence, provider, board_id, state,
               fetched_at, job_count, error_code, error_message
@@ -1102,6 +1101,8 @@ export async function readColdProgress(
     )
     .bind(runId, afterSequence, limit + 1)
     .all()
+  const [runRow, result] = await Promise.all([runRowPromise, boardRowsPromise])
+  if (runRow === null) return null
   const boards: ColdBoardProgress[] = []
   for (const row of result.results) {
     const state = field(row, 'state')

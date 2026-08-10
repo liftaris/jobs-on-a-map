@@ -217,6 +217,75 @@ describe('Worker job data source', () => {
     expect(delay).toHaveBeenCalledWith(0, expect.any(AbortSignal))
   })
 
+  it('orders mixed cumulative records from one snapshot across continuation and completion', async () => {
+    const retained = company('beta', 3)
+    retained.source.state = 'retained'
+    const first = responseFromChunks(
+      [
+        bytes([
+          header(),
+          retained,
+          feedError('gamma', 4),
+          company('alpha', 1),
+          feedError('epsilon', 2),
+          continuation(4),
+        ]),
+      ],
+      202,
+      { 'Retry-After': '0' },
+    )
+    const second = responseFromChunks([
+      bytes([header(), company('delta', 5), completion(1)]),
+    ])
+    const fetchFeed = vi
+      .fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(second)
+    const states: JobDataState[] = []
+    const toSorted = vi.spyOn(Array.prototype, 'toSorted')
+
+    try {
+      await createWorkerJobDataSource({
+        fetchFeed,
+        delay: vi.fn(async () => undefined),
+      }).load(new AbortController().signal, (state) => states.push(state))
+
+      const ready = readyStates(states)
+      expect(ready.map((state) => state.dataset.companies.map(({ id }) => id))).toEqual([
+        ['beta'],
+        ['beta'],
+        ['alpha', 'beta'],
+        ['alpha', 'beta'],
+        ['alpha', 'beta', 'delta'],
+        ['alpha', 'beta', 'delta'],
+      ])
+      expect(ready.at(-1)).toMatchObject({
+        dataset: {
+          companies: [{ id: 'alpha' }, { id: 'beta' }, { id: 'delta' }],
+          jobs: [
+            { companyId: 'alpha' },
+            { companyId: 'beta' },
+            { companyId: 'delta' },
+          ],
+        },
+        progress: {
+          complete: true,
+          companyCount: 3,
+          jobCount: 3,
+          errorCount: 2,
+          retainedCompanyIds: ['beta'],
+        },
+        errors: [{ companyId: 'epsilon' }, { companyId: 'gamma' }],
+      })
+      expect(toSorted).toHaveBeenCalledTimes(ready.length * 2)
+      expect(fetchFeed.mock.calls[1]?.[0]).toBe(
+        '/api/jobs/feed?runId=run-1&afterSequence=4',
+      )
+    } finally {
+      toSorted.mockRestore()
+    }
+  })
+
   it('rejects duplicate identities across continuation segments', async () => {
     const fetchFeed = vi
       .fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>()

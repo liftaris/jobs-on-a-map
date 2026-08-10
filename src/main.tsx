@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { GoogleMapsProvider } from '@/components/map/google-maps-provider'
+import { prepareJobMapFeature } from '@/components/map/job-map-feature-loader'
 import { OfficeViewProvider } from '@/components/map/office-view-context'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { createWorkerJobDataSource } from '@/data/worker-client/data-source'
@@ -19,16 +19,16 @@ async function createJobDataSource() {
   return createWorkerJobDataSource()
 }
 
+if (window.matchMedia('(min-width: 1024px)').matches) prepareJobMapFeature()
+
 const jobDataSource = await createJobDataSource()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <GoogleMapsProvider>
-      <OfficeViewProvider>
-        <TooltipProvider>
-          <App jobDataSource={jobDataSource} />
-        </TooltipProvider>
-      </OfficeViewProvider>
-    </GoogleMapsProvider>
+    <OfficeViewProvider>
+      <TooltipProvider>
+        <App jobDataSource={jobDataSource} />
+      </TooltipProvider>
+    </OfficeViewProvider>
   </StrictMode>,
 )

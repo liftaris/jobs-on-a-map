@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ComponentProps } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { GoogleMapsProvider } from '@/components/map/google-maps-provider'
 import type { FeedError, JobDataSource, JobDataState } from '@/data/job-boards/data-source'
 import { testDataset } from '@/test/fixtures/job-dataset'
 import App from './App'
@@ -9,6 +9,22 @@ import App from './App'
 vi.mock('@/components/map/job-map', () => ({
   JobMap: () => <div data-testid="job-map">Map</div>,
 }))
+
+const googleMapsProviderSpy = vi.hoisted(() => vi.fn())
+
+vi.mock('@/components/map/google-maps-provider', async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import('@/components/map/google-maps-provider')
+  >()
+  const ActualGoogleMapsProvider = actual.GoogleMapsProvider
+  return {
+    ...actual,
+    GoogleMapsProvider: (props: ComponentProps<typeof ActualGoogleMapsProvider>) => {
+      googleMapsProviderSpy()
+      return <ActualGoogleMapsProvider {...props} />
+    },
+  }
+})
 
 type Deferred<T> = {
   promise: Promise<T>
@@ -49,11 +65,7 @@ function createReadySource(): JobDataSource {
 }
 
 function renderApp(jobDataSource: JobDataSource) {
-  return render(
-    <GoogleMapsProvider>
-      <App jobDataSource={jobDataSource} />
-    </GoogleMapsProvider>,
-  )
+  return render(<App jobDataSource={jobDataSource} />)
 }
 
 function createDeferredSource() {
@@ -116,6 +128,7 @@ function setDesktop(matches: boolean) {
 
 describe('App', () => {
   beforeEach(() => {
+    googleMapsProviderSpy.mockClear()
     setDesktop(false)
     window.history.replaceState(null, '', '/?q=Klaviyo')
   })
@@ -141,9 +154,31 @@ describe('App', () => {
   it('switches to the mobile map view', async () => {
     const user = userEvent.setup()
     renderApp(createReadySource())
+    expect(screen.queryByTestId('job-map')).not.toBeInTheDocument()
+    expect(googleMapsProviderSpy).not.toHaveBeenCalled()
     await user.click(await screen.findByRole('radio', { name: 'Show office map' }))
-    expect(screen.getByTestId('job-map')).toBeInTheDocument()
+    expect(await screen.findByTestId('job-map')).toBeInTheDocument()
+    expect(googleMapsProviderSpy).toHaveBeenCalled()
     expect(window.location.search).toContain('view=map')
+  })
+
+  it('preserves mobile list collapse state across map toggles', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState(null, '', '/')
+    renderApp(createReadySource())
+
+    const companyHeader = await screen.findByRole('button', { name: /Squarespace/ })
+    await user.click(companyHeader)
+    expect(companyHeader).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(screen.getByRole('radio', { name: 'Show office map' }))
+    expect(await screen.findByTestId('job-map')).toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: 'Show job list' }))
+
+    expect(screen.getByRole('button', { name: /Squarespace/ })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
   })
 
   it('replaces the one-column desktop list with job details and related listings', async () => {
@@ -178,6 +213,27 @@ describe('App', () => {
         screen.getByRole('button', { name: 'Account Executive, Large Enterprise' }),
       ).toHaveFocus()
     })
+  })
+
+  it('preserves desktop company collapse state across detail navigation', async () => {
+    const user = userEvent.setup()
+    setDesktop(true)
+    window.history.replaceState(null, '', '/')
+    renderApp(createReadySource())
+
+    const companyHeader = await screen.findByRole('button', { name: /Squarespace/ })
+    await user.click(companyHeader)
+    expect(companyHeader).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(
+      screen.getByRole('button', { name: 'Account Executive, Large Enterprise' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Back to results' }))
+
+    expect(screen.getByRole('button', { name: /Squarespace/ })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
   })
 
   it('keeps a related job open when it falls outside the active title query', async () => {

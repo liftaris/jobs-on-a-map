@@ -1,13 +1,11 @@
-import {
-  ArrowLeftIcon,
-  ArrowUpRightIcon,
-  Building2Icon,
-  CalendarDaysIcon,
-  MapPinIcon,
-} from 'lucide-react'
+import ArrowLeftIcon from 'lucide-react/dist/esm/icons/arrow-left.mjs'
+import ArrowUpRightIcon from 'lucide-react/dist/esm/icons/arrow-up-right.mjs'
+import Building2Icon from 'lucide-react/dist/esm/icons/building-2.mjs'
+import CalendarDaysIcon from 'lucide-react/dist/esm/icons/calendar-days.mjs'
+import MapPinIcon from 'lucide-react/dist/esm/icons/map-pin.mjs'
 import { useEffect, useRef } from 'react'
-import { useOfficeView } from '@/components/map/office-view-context'
-import { OfficeMediaGallery } from '@/components/place-photos'
+import { useOfficeViewActions } from '@/components/map/office-view-context'
+import { LazyOfficeMediaGallery } from '@/components/place-photos/lazy-office-media-gallery'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -46,7 +44,7 @@ export function DesktopJobDetailPanel({
   onSelectRelatedJob,
 }: DesktopJobDetailPanelProps) {
   const detailRef = useRef<HTMLElement>(null)
-  const { zoomToOffice } = useOfficeView()
+  const { zoomToOffice } = useOfficeViewActions()
 
   useEffect(() => {
     detailRef.current?.focus()
@@ -95,7 +93,7 @@ export function DesktopJobDetailPanel({
           </Button>
         </header>
 
-        {hasExactCompanyAnchor(company) ? <OfficeMediaGallery company={company} /> : null}
+        {hasExactCompanyAnchor(company) ? <LazyOfficeMediaGallery company={company} /> : null}
 
         <header>
           <h2

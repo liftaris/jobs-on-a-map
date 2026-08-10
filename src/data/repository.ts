@@ -1,5 +1,8 @@
 import type { Company, CompanyWithJobs, Dataset, Job } from './types'
 
+const DIACRITIC_PATTERN = /\p{Diacritic}/gu
+const WHITESPACE_PATTERN = /\s+/g
+
 export type SearchCriteria = {
   query: string
 }
@@ -7,15 +10,21 @@ export type SearchCriteria = {
 export function normalizeQuery(value: string): string {
   return value
     .normalize('NFKD')
-    .replace(/\p{Diacritic}/gu, '')
+    .replace(DIACRITIC_PATTERN, '')
     .trim()
-    .replace(/\s+/g, ' ')
+    .replace(WHITESPACE_PATTERN, ' ')
     .toLocaleLowerCase('en-US')
 }
 
 export function createJobRepository(dataset: Dataset) {
   const companyById = new Map(dataset.companies.map((company) => [company.id, company]))
   const companyOrder = new Map(dataset.companies.map((company, index) => [company.id, index]))
+  const searchIndex = dataset.jobs.map((job) => ({
+    job,
+    normalizedHaystack: normalizeQuery(
+      `${job.title} ${companyById.get(job.companyId)?.name ?? ''}`,
+    ),
+  }))
 
   function getCompany(companyId: string): Company | undefined {
     return companyById.get(companyId)
@@ -24,14 +33,17 @@ export function createJobRepository(dataset: Dataset) {
   function search({ query }: SearchCriteria): Job[] {
     const normalized = normalizeQuery(query)
     const queryTokens = normalized ? normalized.split(' ') : []
+    const results: Job[] = []
 
-    return dataset.jobs.filter((job) => {
-      if (queryTokens.length === 0) return true
-
-      const company = companyById.get(job.companyId)
-      const haystack = normalizeQuery(`${job.title} ${company?.name ?? ''}`)
-      return queryTokens.every((token) => haystack.includes(token))
-    })
+    for (const { job, normalizedHaystack } of searchIndex) {
+      if (
+        queryTokens.length === 0 ||
+        queryTokens.every((token) => normalizedHaystack.includes(token))
+      ) {
+        results.push(job)
+      }
+    }
+    return results
   }
 
   function groupByCompany(jobs: Job[]): CompanyWithJobs[] {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { startTransition, useCallback, useEffect, useState } from 'react'
 import type { JobDataSource, JobDataState } from '@/data/job-boards/data-source'
 
 export type JobDataHookState =
@@ -15,6 +15,7 @@ export function useJobData(source: JobDataSource) {
 
   useEffect(() => {
     const controller = new AbortController()
+    let readySeen = false
     setState({ status: 'loading' })
 
     queueMicrotask(() => {
@@ -29,7 +30,13 @@ export function useJobData(source: JobDataSource) {
       try {
         void source
           .load(controller.signal, (nextState) => {
-            if (!controller.signal.aborted) setState(nextState)
+            if (controller.signal.aborted) return
+            if (nextState.status === 'ready' && readySeen) {
+              startTransition(() => setState(nextState))
+              return
+            }
+            if (nextState.status === 'ready') readySeen = true
+            setState(nextState)
           })
           .catch(handleUnexpectedError)
       } catch (error) {

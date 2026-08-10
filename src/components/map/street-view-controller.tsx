@@ -6,42 +6,8 @@ export type OfficePosition = {
   lng: number
 }
 
-type PanoramaPosition =
-  | OfficePosition
-  | {
-      lat: () => number
-      lng: () => number
-    }
-
-type StreetViewResponse = {
-  data?: {
-    location?: {
-      latLng?: PanoramaPosition | null
-      pano?: string | null
-    }
-  }
-}
-
-type StreetViewLibrary = {
-  StreetViewPreference: { NEAREST: string }
-  StreetViewService: new () => {
-    getPanorama: (request: {
-      location: OfficePosition
-      preference: string
-      radius: number
-      sources: string[]
-    }) => Promise<StreetViewResponse>
-  }
-  StreetViewSource: { OUTDOOR: string }
-}
-
 type GoogleMapsApi = {
-  geometry?: {
-    spherical?: {
-      computeHeading: (from: PanoramaPosition, to: OfficePosition) => number
-    }
-  }
-  importLibrary: (library: string) => Promise<unknown>
+  importLibrary: typeof google.maps.importLibrary
 }
 
 type StreetViewControllerProps = {
@@ -118,9 +84,11 @@ export function StreetViewController({
         const mapsApi = getGoogleMapsApi()
         if (!mapsApi) throw new Error('Google Maps Street View library is unavailable.')
 
-        const streetViewLibrary = (await mapsApi.importLibrary(
-          'streetView',
-        )) as StreetViewLibrary
+        const [streetViewLibrary, geometryLibrary] = await Promise.all([
+          mapsApi.importLibrary('streetView'),
+          mapsApi.importLibrary('geometry'),
+        ])
+        if (cancelled) return
         const service = new streetViewLibrary.StreetViewService()
         const response = await service.getPanorama({
           location: office,
@@ -136,12 +104,7 @@ export function StreetViewController({
           throw new Error('Street View panorama location is unavailable.')
         }
 
-        const computeHeading = mapsApi.geometry?.spherical?.computeHeading
-        if (!computeHeading) {
-          throw new Error('Google Maps geometry library is unavailable.')
-        }
-
-        const heading = computeHeading(panoramaPosition, office)
+        const heading = geometryLibrary.spherical.computeHeading(panoramaPosition, office)
         panorama.setPano(panoramaId)
         panorama.setPov({ heading, pitch: 0 })
         panorama.setVisible(true)

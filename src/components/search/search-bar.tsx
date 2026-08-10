@@ -1,4 +1,5 @@
-import { SearchIcon, XIcon } from 'lucide-react'
+import SearchIcon from 'lucide-react/dist/esm/icons/search.mjs'
+import XIcon from 'lucide-react/dist/esm/icons/x.mjs'
 import {
   InputGroup,
   InputGroupAddon,

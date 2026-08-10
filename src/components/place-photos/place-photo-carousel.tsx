@@ -1,5 +1,6 @@
 import { useApiIsLoaded } from '@vis.gl/react-google-maps'
-import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react'
+import ChevronLeftIcon from 'lucide-react/dist/esm/icons/chevron-left.mjs'
+import ChevronRightIcon from 'lucide-react/dist/esm/icons/chevron-right.mjs'
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
 
 import { useMapRuntime } from '@/components/map/map-runtime-context'

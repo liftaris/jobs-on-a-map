@@ -16,6 +16,9 @@ export default defineConfig({
       '@': path.resolve(import.meta.dirname, './src'),
     },
   },
+  optimizeDeps: {
+    include: ['@vis.gl/react-google-maps'],
+  },
   build: {
     chunkSizeWarningLimit: 1_000,
   },

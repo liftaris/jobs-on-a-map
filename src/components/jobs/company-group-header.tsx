@@ -1,4 +1,4 @@
-import { ChevronDownIcon } from 'lucide-react'
+import ChevronDownIcon from 'lucide-react/dist/esm/icons/chevron-down.mjs'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import type { Company } from '@/data/types'
@@ -74,13 +74,15 @@ export function CompanyGroupHeader({
         >
           {jobCount} {jobCount === 1 ? 'job' : 'jobs'}
         </Badge>
-        <ChevronDownIcon
+        <span
           aria-hidden="true"
           className={cn(
             'col-start-3 row-span-2 row-start-1 size-4 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none @sm/company-header:col-start-4 @sm/company-header:row-span-1',
             !expanded && '-rotate-90',
           )}
-        />
+        >
+          <ChevronDownIcon className="size-4" />
+        </span>
       </button>
     </header>
   )

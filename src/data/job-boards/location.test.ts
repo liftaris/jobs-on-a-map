@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   LOCATION_RULE_VERSION,
   classifyNycLocation,
@@ -66,7 +66,47 @@ describe('five-borough location classifier', () => {
       ruleId: 'exclude.remote-new-york',
       ruleVersion: LOCATION_RULE_VERSION,
     })
+    expect(classifyNycLocation(['Brooklyn, NY', 'Remote - New York'])).toEqual({
+      eligible: false,
+      ruleId: 'exclude.remote-new-york',
+      ruleVersion: LOCATION_RULE_VERSION,
+    })
     expect(findEligibleNycLocation(['Remote - New York', 'Brooklyn, NY'])).toBeUndefined()
+  })
+
+  it('classifies each label once while retaining first-eligible precedence', () => {
+    const toLowerCase = vi.spyOn(String.prototype, 'toLowerCase')
+
+    try {
+      expect(classifyNycLocation(['New York State', 'Brooklyn, NY', 'Queens, NY'])).toEqual({
+        eligible: true,
+        borough: 'brooklyn',
+        label: 'Brooklyn, NY',
+        ruleId: 'alias.brooklyn',
+        ruleVersion: LOCATION_RULE_VERSION,
+      })
+      expect(toLowerCase).toHaveBeenCalledTimes(3)
+    } finally {
+      toLowerCase.mockRestore()
+    }
+  })
+
+  it('returns the first ordinary exclusion and preserves the empty fallback', () => {
+    expect(classifyNycLocation(['New York State', 'Greater New York Metro Area'])).toEqual({
+      eligible: false,
+      ruleId: 'exclude.state-only',
+      ruleVersion: LOCATION_RULE_VERSION,
+    })
+    expect(classifyNycLocation(['Greater New York Metro Area', 'New York State'])).toEqual({
+      eligible: false,
+      ruleId: 'exclude.metro',
+      ruleVersion: LOCATION_RULE_VERSION,
+    })
+    expect(classifyNycLocation([])).toEqual({
+      eligible: false,
+      ruleId: 'exclude.no-five-borough-evidence',
+      ruleVersion: LOCATION_RULE_VERSION,
+    })
   })
 
   it('uses an exact reviewed neighborhood override before generic exclusions', () => {
@@ -80,6 +120,13 @@ describe('five-borough location classifier', () => {
     ]
 
     expect(classifyNycLocation(['DUMBO'], overrides)).toEqual({
+      eligible: true,
+      borough: 'brooklyn',
+      label: 'DUMBO',
+      ruleId: 'override.reviewed-label',
+      ruleVersion: LOCATION_RULE_VERSION,
+    })
+    expect(classifyNycLocation(['Remote - New York', 'DUMBO'], overrides)).toEqual({
       eligible: true,
       borough: 'brooklyn',
       label: 'DUMBO',

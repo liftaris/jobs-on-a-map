@@ -11,8 +11,6 @@ import {
   type MapRuntimeContextValue,
 } from './map-runtime-context'
 
-const googleMapsLibraries = ['geometry']
-
 type GoogleMapsProviderProps = PropsWithChildren<{
   config?: GoogleMapsConfigResult
 }>
@@ -44,7 +42,6 @@ function ProductionGoogleMapsProvider({
     <MapRuntimeContext value={runtime}>
       <APIProvider
         apiKey={config.apiKey}
-        libraries={googleMapsLibraries}
         onError={handleLoadError}
       >
         {children}

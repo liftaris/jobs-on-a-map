@@ -100,17 +100,20 @@ test.describe('job map workflow', () => {
     test.skip(testInfo.project.name !== 'desktop-chromium', 'Desktop-specific map keyboard flow')
     await page.goto('/')
     await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
-    const initialIdentityCount = await page.evaluate(
-      () =>
-        new Set([
-          ...Array.from(document.querySelectorAll<HTMLElement>('[data-company-marker-id]')).map(
-            (element) => element.dataset.companyMarkerId,
-          ),
-          ...Array.from(document.querySelectorAll<HTMLElement>('[data-stack-member-id]')).map(
-            (element) => element.dataset.stackMemberId,
-          ),
-        ]).size,
-    )
+    const representedIdentityCount = () =>
+      page.evaluate(
+        () =>
+          new Set([
+            ...Array.from(document.querySelectorAll<HTMLElement>('[data-company-marker-id]')).map(
+              (element) => element.dataset.companyMarkerId,
+            ),
+            ...Array.from(document.querySelectorAll<HTMLElement>('[data-stack-member-id]')).map(
+              (element) => element.dataset.stackMemberId,
+            ),
+          ]).size,
+      )
+    await expect.poll(representedIdentityCount).toBeGreaterThan(1)
+    const initialIdentityCount = await representedIdentityCount()
 
     await page.getByRole('button', { name: 'Zoom in' }).click()
     await page.getByRole('button', { name: 'Zoom in' }).click()
@@ -308,7 +311,8 @@ test.describe('job map workflow', () => {
     await expect(page.getByLabel('Company office map')).toBeVisible()
     await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
     await page.getByRole('button', { name: /^Klaviyo, \d+ open jobs,/i }).click()
-    await expect(page.getByText('1251 Avenue of the Americas')).toBeVisible()
+    const drawer = page.getByRole('dialog')
+    await expect(drawer.getByText('1251 Avenue of the Americas')).toBeVisible()
     await expect
       .poll(() =>
         page.locator('[data-slot="drawer-header"]').evaluate(

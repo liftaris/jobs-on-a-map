@@ -16,6 +16,12 @@ const FORBIDDEN = [
   'api.ashbyhq.com',
   'api.lever.co',
 ] as const
+const LAZY_FEATURE_SENTINELS = [
+  'GMP_visgl_rgmlibrary',
+  'Company markers could not be placed.',
+  'Google Places photos',
+  'Aerial View lookup failed',
+] as const
 
 async function files(directory: string): Promise<string[]> {
   const entries = await readdir(directory, { withFileTypes: true })
@@ -28,8 +34,64 @@ async function files(directory: string): Promise<string[]> {
   return nested.flat()
 }
 
-const bundle = Buffer.concat(await Promise.all((await files(CLIENT)).map((file) => readFile(file))))
-const text = bundle.toString('utf8')
-const leaked = FORBIDDEN.filter((sentinel) => text.includes(sentinel))
-if (leaked.length > 0) throw new Error(`Production client contains forbidden sentinels: ${leaked.join(', ')}`)
-console.info(JSON.stringify({ status: 'ok', checked: FORBIDDEN.length, client: 'dist/client' }))
+const emittedFiles = await files(CLIENT)
+const artifactByPath = new Map(
+  await Promise.all(
+    emittedFiles.map(async (file) => [file, await readFile(file)] as const),
+  ),
+)
+const completeBundle = Buffer.concat([...artifactByPath.values()])
+const completeText = completeBundle.toString('utf8')
+const leaked = FORBIDDEN.filter((sentinel) => completeText.includes(sentinel))
+if (leaked.length > 0) {
+  throw new Error(`Production client contains forbidden sentinels: ${leaked.join(', ')}`)
+}
+
+const javascript = emittedFiles.filter((file) => file.endsWith('.js'))
+const sourceByPath = new Map(
+  javascript.map((file) => [file, artifactByPath.get(file)!.toString('utf8')] as const),
+)
+const javascriptText = [...sourceByPath.values()].join('\n')
+
+const html = await readFile(path.join(CLIENT, 'index.html'), 'utf8')
+const entryMatch = html.match(/<script[^>]+src="([^"?]+\.js)"/)
+if (!entryMatch?.[1]) throw new Error('Production client entry script was not found')
+const entryPath = path.join(CLIENT, entryMatch[1].replace(/^\//, ''))
+const eagerPaths = new Set<string>()
+const pendingPaths = [entryPath]
+while (pendingPaths.length > 0) {
+  const currentPath = pendingPaths.pop()!
+  if (eagerPaths.has(currentPath)) continue
+  const currentSource = sourceByPath.get(currentPath)
+  if (currentSource === undefined) {
+    throw new Error(`Production entry imports a missing JavaScript asset: ${currentPath}`)
+  }
+  eagerPaths.add(currentPath)
+
+  const staticImportPattern = /(?:\bfrom\s*|\bimport\s*)["'](\.\/[^"']+\.js)["']/g
+  for (const match of currentSource.matchAll(staticImportPattern)) {
+    if (match[1]) pendingPaths.push(path.resolve(path.dirname(currentPath), match[1]))
+  }
+}
+const eagerText = [...eagerPaths].map((file) => sourceByPath.get(file)!).join('\n')
+const eagerFeatures = LAZY_FEATURE_SENTINELS.filter((sentinel) => eagerText.includes(sentinel))
+if (eagerFeatures.length > 0) {
+  throw new Error(`Production entry eagerly contains lazy features: ${eagerFeatures.join(', ')}`)
+}
+const missingFeatures = LAZY_FEATURE_SENTINELS.filter(
+  (sentinel) => !javascriptText.includes(sentinel),
+)
+if (missingFeatures.length > 0) {
+  throw new Error(`Production client omitted expected lazy features: ${missingFeatures.join(', ')}`)
+}
+
+console.info(
+  JSON.stringify({
+    status: 'ok',
+    checked: FORBIDDEN.length,
+    lazyChecked: LAZY_FEATURE_SENTINELS.length,
+    entry: path.relative(CLIENT, entryPath),
+    eagerFiles: eagerPaths.size,
+    client: 'dist/client',
+  }),
+)

@@ -75,6 +75,28 @@ describe('extended-technology role classifier', () => {
     })
   })
 
+  it('keeps exclusion precedence and technical-context exceptions for overlapping titles', () => {
+    expect(classifyRole({ title: 'Physical Security Engineer' })).toMatchObject({
+      eligible: false,
+      ruleId: 'exclude.physical-security',
+    })
+    expect(
+      classifyRole({ title: 'Product Marketing Manager', department: 'Product Engineering' }),
+    ).toMatchObject({ eligible: false, ruleId: 'exclude.product-marketing' })
+    expect(classifyRole({ title: 'Civil Engineer', team: 'Software Engineering' })).toMatchObject({
+      eligible: true,
+      roleFamily: 'engineering',
+      ruleId: 'include.engineering',
+    })
+    expect(
+      classifyRole({ title: 'Customer Support Representative', team: 'API Support' }),
+    ).toMatchObject({
+      eligible: true,
+      roleFamily: 'technical-support',
+      ruleId: 'include.technical-support',
+    })
+  })
+
   it('uses team and department as bounded supporting metadata', () => {
     expect(classifyRole({ title: 'Director', department: 'Data Science' })).toMatchObject({
       eligible: true,

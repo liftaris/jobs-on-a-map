@@ -15,10 +15,13 @@ export type MapCameraRequest = {
   revision: number
 }
 
-export type OfficeViewContextValue = {
+export type OfficeViewStateValue = {
   mode: OfficeViewMode
   streetViewCompanyId?: string
   cameraRequest?: MapCameraRequest
+}
+
+export type OfficeViewActions = {
   panToOffice: (companyId: string) => void
   zoomToOffice: (companyId: string) => void
   openStreetView: (companyId: string) => void
@@ -29,15 +32,19 @@ type OfficeViewState =
   | { mode: 'map'; streetViewCompanyId?: undefined }
   | { mode: 'street-view'; streetViewCompanyId: string }
 
-const fallbackOfficeView: OfficeViewContextValue = {
+const fallbackOfficeViewState: OfficeViewStateValue = {
   mode: 'map',
+}
+
+const fallbackOfficeViewActions: OfficeViewActions = {
   panToOffice: () => undefined,
   zoomToOffice: () => undefined,
   openStreetView: () => undefined,
   showMap: () => undefined,
 }
 
-const OfficeViewContext = createContext<OfficeViewContextValue>(fallbackOfficeView)
+const OfficeViewStateContext = createContext<OfficeViewStateValue>(fallbackOfficeViewState)
+const OfficeViewActionsContext = createContext<OfficeViewActions>(fallbackOfficeViewActions)
 
 export function OfficeViewProvider({ children }: PropsWithChildren) {
   const [state, setState] = useState<OfficeViewState>({ mode: 'map' })
@@ -60,23 +67,38 @@ export function OfficeViewProvider({ children }: PropsWithChildren) {
     setState({ mode: 'street-view', streetViewCompanyId: companyId })
   }, [])
   const showMap = useCallback(() => setState({ mode: 'map' }), [])
-  const value = useMemo<OfficeViewContextValue>(
+  const stateValue = useMemo<OfficeViewStateValue>(
     () => ({
       ...state,
       cameraRequest,
+    }),
+    [cameraRequest, state],
+  )
+  const actions = useMemo<OfficeViewActions>(
+    () => ({
       panToOffice,
       zoomToOffice,
       openStreetView,
       showMap,
     }),
-    [cameraRequest, openStreetView, panToOffice, showMap, state, zoomToOffice],
+    [openStreetView, panToOffice, showMap, zoomToOffice],
   )
 
-  return <OfficeViewContext value={value}>{children}</OfficeViewContext>
+  return (
+    <OfficeViewActionsContext value={actions}>
+      <OfficeViewStateContext value={stateValue}>{children}</OfficeViewStateContext>
+    </OfficeViewActionsContext>
+  )
 }
 
 // Context modules intentionally colocate their provider and consumer hook.
 // oxlint-disable-next-line react/only-export-components
-export function useOfficeView(): OfficeViewContextValue {
-  return useContext(OfficeViewContext)
+export function useOfficeViewState(): OfficeViewStateValue {
+  return useContext(OfficeViewStateContext)
+}
+
+// Context modules intentionally colocate their provider and consumer hook.
+// oxlint-disable-next-line react/only-export-components
+export function useOfficeViewActions(): OfficeViewActions {
+  return useContext(OfficeViewActionsContext)
 }

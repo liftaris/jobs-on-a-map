@@ -1,4 +1,4 @@
-import { ChevronRightIcon } from 'lucide-react'
+import ChevronRightIcon from 'lucide-react/dist/esm/icons/chevron-right.mjs'
 import { Button } from '@/components/ui/button'
 import type { Job } from '@/data/types'
 

@@ -1,5 +1,7 @@
-import { ArrowUpRightIcon, Building2Icon, CalendarDaysIcon } from 'lucide-react'
-import { OfficeMediaGallery } from '@/components/place-photos'
+import ArrowUpRightIcon from 'lucide-react/dist/esm/icons/arrow-up-right.mjs'
+import Building2Icon from 'lucide-react/dist/esm/icons/building-2.mjs'
+import CalendarDaysIcon from 'lucide-react/dist/esm/icons/calendar-days.mjs'
+import { LazyOfficeMediaGallery } from '@/components/place-photos/lazy-office-media-gallery'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
@@ -71,7 +73,7 @@ export function JobDetailSheet({
               data-mobile-detail-scroll
               className="flex min-w-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pb-4"
             >
-              {hasExactCompanyAnchor(company) ? <OfficeMediaGallery company={company} /> : null}
+              {hasExactCompanyAnchor(company) ? <LazyOfficeMediaGallery company={company} /> : null}
               <dl className="grid gap-4 text-sm">
                 <div className="grid grid-cols-[24px_1fr] gap-2">
                   <dt className="contents">

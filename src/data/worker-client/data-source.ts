@@ -75,35 +75,41 @@ function feedError(record: FeedErrorRecord): FeedError {
   }
 }
 
-function buildDataset(
-  generatedAt: string,
-  companiesBySequence: ReadonlyMap<number, CompanyEnvelope>,
-): Dataset {
-  const envelopes = [...companiesBySequence.values()].toSorted(compareSequence)
-  return {
-    capturedAt: generatedAt.slice(0, 10),
-    companies: envelopes.map((envelope) => envelope.company),
-    jobs: envelopes.flatMap((envelope) => envelope.jobs),
-  }
-}
-
-function buildProgress(
-  runId: string,
+function buildAccumulatedState(
+  header: FeedHeader,
   complete: boolean,
   companiesBySequence: ReadonlyMap<number, CompanyEnvelope>,
   errorsBySequence: ReadonlyMap<number, FeedErrorRecord>,
-): FeedProgress {
-  const companies = [...companiesBySequence.values()]
+): { dataset: Dataset; progress: FeedProgress; errors: FeedError[] } {
+  const orderedCompanies = [...companiesBySequence.values()].toSorted(compareSequence)
+  const orderedErrors = [...errorsBySequence.values()].toSorted(compareSequence)
+  const companies: Dataset['companies'] = []
+  const jobs: Dataset['jobs'] = []
+  const retainedCompanyIds: string[] = []
+  const errors: FeedError[] = []
+
+  for (const envelope of orderedCompanies) {
+    companies.push(envelope.company)
+    jobs.push(...envelope.jobs)
+    if (envelope.source.state === 'retained') retainedCompanyIds.push(envelope.company.id)
+  }
+  for (const record of orderedErrors) errors.push(feedError(record))
+
   return {
-    runId,
-    complete,
-    companyCount: companies.length,
-    jobCount: companies.reduce((count, company) => count + company.jobs.length, 0),
-    errorCount: errorsBySequence.size,
-    retainedCompanyIds: companies
-      .filter((company) => company.source.state === 'retained')
-      .toSorted(compareSequence)
-      .map((company) => company.company.id),
+    dataset: {
+      capturedAt: header.generatedAt.slice(0, 10),
+      companies,
+      jobs,
+    },
+    progress: {
+      runId: header.runId,
+      complete,
+      companyCount: companies.length,
+      jobCount: jobs.length,
+      errorCount: errors.length,
+      retainedCompanyIds,
+    },
+    errors,
   }
 }
 
@@ -114,23 +120,18 @@ function emitAccumulated(
   companiesBySequence: ReadonlyMap<number, CompanyEnvelope>,
   errorsBySequence: ReadonlyMap<number, FeedErrorRecord>,
 ): void {
-  const errors = [...errorsBySequence.values()].toSorted(compareSequence).map(feedError)
-  if (complete && companiesBySequence.size === 0 && errors.length > 0) {
-    emit({ status: 'error', errors })
+  const accumulated = buildAccumulatedState(
+    header,
+    complete,
+    companiesBySequence,
+    errorsBySequence,
+  )
+  if (complete && accumulated.dataset.companies.length === 0 && accumulated.errors.length > 0) {
+    emit({ status: 'error', errors: accumulated.errors })
     return
   }
-  if (!complete && companiesBySequence.size === 0) return
-  emit({
-    status: 'ready',
-    dataset: buildDataset(header.generatedAt, companiesBySequence),
-    progress: buildProgress(
-      header.runId,
-      complete,
-      companiesBySequence,
-      errorsBySequence,
-    ),
-    errors,
-  })
+  if (!complete && accumulated.dataset.companies.length === 0) return
+  emit({ status: 'ready', ...accumulated })
 }
 
 export function createWorkerJobDataSource({

@@ -16,7 +16,10 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from 'react'
-import { CameraIcon, MapIcon, MinusIcon, PlusIcon } from 'lucide-react'
+import CameraIcon from 'lucide-react/dist/esm/icons/camera.mjs'
+import MapIcon from 'lucide-react/dist/esm/icons/map.mjs'
+import MinusIcon from 'lucide-react/dist/esm/icons/minus.mjs'
+import PlusIcon from 'lucide-react/dist/esm/icons/plus.mjs'
 
 import { Button } from '@/components/ui/button'
 import type { CompanyWithJobs } from '@/data/types'
@@ -42,7 +45,11 @@ import { MapError } from './map-error'
 import { DEFAULT_MAP_ZOOM, MapCameraController } from './map-camera-controller'
 import { useMapRuntime } from './map-runtime-context'
 import { MapViewModeControl } from './map-view-mode-control'
-import { useOfficeView, type MapCameraRequest } from './office-view-context'
+import {
+  useOfficeViewActions,
+  useOfficeViewState,
+  type MapCameraRequest,
+} from './office-view-context'
 import { StreetViewController } from './street-view-controller'
 
 const NYC_BOUNDS = {
@@ -75,6 +82,11 @@ type IdentityLayoutSnapshot = {
   nodes: IdentityMapNode[]
   layouts: LayoutById
   pointsByCompanyId: globalThis.Map<string, PixelPoint>
+}
+
+type IdentityLayoutCalculation = {
+  snapshot: IdentityLayoutSnapshot
+  error?: Error
 }
 
 type MarkerSurfaceProps = JobMapProps & {
@@ -110,6 +122,93 @@ function projectTestPosition(
   }
 }
 
+function calculateIdentityMarkerLayouts({
+  enabled,
+  expandedStack,
+  groups,
+  lowZoom,
+  project,
+  selectedCompanyId,
+  viewport,
+}: {
+  enabled: boolean
+  expandedStack?: IdentityStackNode
+  groups: CompanyWithJobs[]
+  lowZoom: boolean
+  project: ProjectPosition
+  selectedCompanyId?: string
+  viewport: ViewportSize
+}): IdentityLayoutCalculation {
+  if (!enabled || viewport.width <= 0 || viewport.height <= 0) {
+    return {
+      snapshot: { nodes: [], layouts: {}, pointsByCompanyId: new globalThis.Map() },
+    }
+  }
+
+  try {
+    const visiblePoints: IdentityPoint[] = []
+    const pointsByCompanyId = new globalThis.Map<string, PixelPoint>()
+    for (const group of groups) {
+      const point = project(markerPosition(group))
+      const visible =
+        point &&
+        point.x >= 0 &&
+        point.y >= 0 &&
+        point.x <= viewport.width &&
+        point.y <= viewport.height
+      if (visible) {
+        visiblePoints.push({ id: group.company.id, x: point.x, y: point.y })
+        pointsByCompanyId.set(group.company.id, point)
+      }
+    }
+
+    const collapsedNodes = buildIdentityMapNodes(visiblePoints, {
+      lowZoom,
+      collisionRadius: 92,
+      maxStackSize: 4,
+    })
+    const selectedStack = collapsedNodes.find(
+      (node): node is IdentityStackNode =>
+        node.kind === 'stack' &&
+        selectedCompanyId !== undefined &&
+        node.memberIds.includes(selectedCompanyId),
+    )
+    const expandedStackId = expandedStack?.id ?? selectedStack?.id
+    const nodes =
+      expandedStackId === undefined
+        ? collapsedNodes
+        : buildIdentityMapNodes(visiblePoints, {
+            lowZoom,
+            collisionRadius: 92,
+            maxStackSize: 4,
+            expandedStackId,
+          })
+    const nodeLayouts = layoutMarkers(
+      nodes.map(({ id, x, y }) => ({ id, x, y })),
+      viewport,
+      {
+        selectedId: selectedCompanyId ? `company:${selectedCompanyId}` : undefined,
+        collisionRadius: 92,
+        viewportPadding: 50,
+        reservedTopRight: { width: 72, height: 100 },
+      },
+    )
+
+    return {
+      snapshot: {
+        nodes,
+        layouts: Object.fromEntries(nodeLayouts.map((layout) => [layout.id, layout])) as LayoutById,
+        pointsByCompanyId,
+      },
+    }
+  } catch (error) {
+    return {
+      snapshot: { nodes: [], layouts: {}, pointsByCompanyId: new globalThis.Map() },
+      error: error instanceof Error ? error : new Error('Company markers could not be placed.'),
+    }
+  }
+}
+
 function useIdentityMarkerLayouts({
   enabled,
   expandedStack,
@@ -135,115 +234,60 @@ function useIdentityMarkerLayouts({
   settledRevision: number
   viewport: ViewportSize
 }): IdentityLayoutSnapshot {
-  const [snapshot, setSnapshot] = useState<IdentityLayoutSnapshot>({
-    nodes: [],
-    layouts: {},
-    pointsByCompanyId: new globalThis.Map(),
-  })
+  const activeElement = document.activeElement
+  const focusedNodeId =
+    activeElement instanceof HTMLElement && rootRef.current?.contains(activeElement)
+      ? activeElement.dataset.mapNodeId
+      : undefined
+  const calculation = useMemo(
+    () => {
+      void settledRevision
+      return calculateIdentityMarkerLayouts({
+        enabled,
+        expandedStack,
+        groups,
+        lowZoom,
+        project,
+        selectedCompanyId,
+        viewport,
+      })
+    },
+    [
+      enabled,
+      expandedStack,
+      groups,
+      lowZoom,
+      project,
+      selectedCompanyId,
+      settledRevision,
+      viewport,
+    ],
+  )
 
   useEffect(() => {
-    if (!enabled || viewport.width <= 0 || viewport.height <= 0) {
-      setSnapshot({ nodes: [], layouts: {}, pointsByCompanyId: new globalThis.Map() })
-      return
-    }
+    if (calculation.error) onError?.(calculation.error)
+  }, [calculation.error, onError])
 
-    const visiblePoints: IdentityPoint[] = []
-    const pointsByCompanyId = new globalThis.Map<string, PixelPoint>()
-    for (const group of groups) {
-      const point = project(markerPosition(group))
-      const visible =
-        point &&
-        point.x >= 0 &&
-        point.y >= 0 &&
-        point.x <= viewport.width &&
-        point.y <= viewport.height
-      if (visible) {
-        visiblePoints.push({ id: group.company.id, x: point.x, y: point.y })
-        pointsByCompanyId.set(group.company.id, point)
+  useEffect(() => {
+    if (!enabled || !focusedNodeId || calculation.snapshot.layouts[focusedNodeId]) return
+    const nextNode = calculation.snapshot.nodes
+      .toSorted((left, right) => left.id.localeCompare(right.id))[0]
+    const frame = window.requestAnimationFrame(() => {
+      if (!nextNode) {
+        rootRef.current?.focus()
+        return
       }
-    }
 
-    try {
-      const collapsedNodes = buildIdentityMapNodes(visiblePoints, {
-        lowZoom,
-        collisionRadius: 92,
-        maxStackSize: 4,
-      })
-      const selectedStack = collapsedNodes.find(
-        (node): node is IdentityStackNode =>
-          node.kind === 'stack' &&
-          selectedCompanyId !== undefined &&
-          node.memberIds.includes(selectedCompanyId),
-      )
-      const expandedStackId = expandedStack?.id ?? selectedStack?.id
-      const nodes =
-        expandedStackId === undefined
-          ? collapsedNodes
-          : buildIdentityMapNodes(visiblePoints, {
-              lowZoom,
-              collisionRadius: 92,
-              maxStackSize: 4,
-              expandedStackId,
-            })
-      const nodeLayouts = layoutMarkers(
-        nodes.map(({ id, x, y }) => ({ id, x, y })),
-        viewport,
-        {
-          selectedId: selectedCompanyId ? `company:${selectedCompanyId}` : undefined,
-          collisionRadius: 92,
-          viewportPadding: 50,
-          reservedTopRight: { width: 72, height: 100 },
-        },
-      )
-      const nextVisibleIds = new Set(nodeLayouts.map(({ id }) => id))
-      const activeElement = document.activeElement
-      const focusedNodeId =
-        activeElement instanceof HTMLElement ? activeElement.dataset.mapNodeId : undefined
+      const nextButton = Array.from(
+        rootRef.current?.querySelectorAll<HTMLButtonElement>('[data-map-node-id]') ?? [],
+      ).find((button) => button.dataset.mapNodeId === nextNode.id)
+      nextButton?.focus()
+      onHighlightCompany(nextNode.kind === 'company' ? nextNode.companyId : undefined)
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [calculation.snapshot, enabled, focusedNodeId, onHighlightCompany, rootRef])
 
-      setSnapshot({
-        nodes,
-        layouts: Object.fromEntries(nodeLayouts.map((layout) => [layout.id, layout])) as LayoutById,
-        pointsByCompanyId,
-      })
-
-      if (focusedNodeId && !nextVisibleIds.has(focusedNodeId)) {
-        const nextFocusId = nodeLayouts
-          .map(({ id }) => id)
-          .toSorted((left, right) => left.localeCompare(right))[0]
-
-        window.requestAnimationFrame(() => {
-          if (!nextFocusId) {
-            rootRef.current?.focus()
-            return
-          }
-
-          const nextButton = Array.from(
-            rootRef.current?.querySelectorAll<HTMLButtonElement>('[data-map-node-id]') ?? [],
-          ).find((button) => button.dataset.mapNodeId === nextFocusId)
-          nextButton?.focus()
-          const nextNode = nodes.find(({ id }) => id === nextFocusId)
-          onHighlightCompany(nextNode?.kind === 'company' ? nextNode.companyId : undefined)
-        })
-      }
-    } catch (error) {
-      setSnapshot({ nodes: [], layouts: {}, pointsByCompanyId: new globalThis.Map() })
-      onError?.(error instanceof Error ? error : new Error('Company markers could not be placed.'))
-    }
-  }, [
-    enabled,
-    expandedStack,
-    groups,
-    lowZoom,
-    onError,
-    onHighlightCompany,
-    project,
-    rootRef,
-    selectedCompanyId,
-    settledRevision,
-    viewport,
-  ])
-
-  return snapshot
+  return calculation.snapshot
 }
 
 function useMapNodeKeyboard({
@@ -266,12 +310,8 @@ function useMapNodeKeyboard({
     [nodes],
   )
   const [rovingNodeId, setRovingNodeId] = useState<string>()
-
-  useEffect(() => {
-    setRovingNodeId((current) =>
-      current && keyboardOrder.includes(current) ? current : keyboardOrder[0],
-    )
-  }, [keyboardOrder])
+  const effectiveRovingNodeId =
+    rovingNodeId && keyboardOrder.includes(rovingNodeId) ? rovingNodeId : keyboardOrder[0]
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLButtonElement>, node: IdentityMapNode) => {
@@ -330,7 +370,7 @@ function useMapNodeKeyboard({
   return {
     handleKeyDown,
     handleNodeFocus: setRovingNodeId,
-    tabIndexFor: (nodeId: string): 0 | -1 => (nodeId === rovingNodeId ? 0 : -1),
+    tabIndexFor: (nodeId: string): 0 | -1 => (nodeId === effectiveRovingNodeId ? 0 : -1),
   }
 }
 
@@ -877,6 +917,7 @@ function GoogleJobMap({
   return (
     <>
       <Map
+        reuseMaps
         mapId={mapId}
         colorScheme={ColorScheme.LIGHT}
         renderingType={RenderingType.VECTOR}
@@ -928,8 +969,8 @@ function GoogleJobMap({
 
 export function JobMap(props: JobMapProps) {
   const runtime = useMapRuntime()
-  const { cameraRequest, mode, streetViewCompanyId, openStreetView, showMap } =
-    useOfficeView()
+  const { cameraRequest, mode, streetViewCompanyId } = useOfficeViewState()
+  const { openStreetView, showMap } = useOfficeViewActions()
   const rootRef = useRef<HTMLElement>(null)
   const mapModeButtonRef = useRef<HTMLButtonElement>(null)
   const [streetViewError, setStreetViewError] = useState<Error>()

@@ -29,6 +29,14 @@ const T4 = '2026-08-06T10:04:00.000Z'
 const T5 = '2026-08-06T10:05:00.000Z'
 const T6 = '2026-08-06T10:07:00.000Z'
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise
+  })
+  return { promise, resolve }
+}
+
 function employer(id: string, sequence: number): ApprovedEmployer {
   return {
     sequence,
@@ -697,7 +705,64 @@ describe('D1 refresh repository', () => {
     expect(counts).toEqual({ settled_count: 2, successful_count: 1, failed_count: 1 })
   })
 
+  it('starts cold-progress run and board reads before either resolves', async () => {
+    const runRead = deferred<Record<string, unknown> | null>()
+    const boardsRead = deferred<{ results: Record<string, unknown>[] }>()
+    const starts: string[] = []
+    const db = {
+      prepare(sql: string) {
+        if (sql.includes('FROM refresh_runs')) {
+          const statement = {
+            bind: () => statement,
+            first: () => {
+              starts.push('run')
+              return runRead.promise
+            },
+          }
+          return statement
+        }
+        if (sql.includes('FROM board_runs')) {
+          const statement = {
+            bind: () => statement,
+            all: () => {
+              starts.push('boards')
+              return boardsRead.promise
+            },
+          }
+          return statement
+        }
+        throw new Error(`Unexpected SQL: ${sql}`)
+      },
+    } as unknown as D1Database
+
+    const progressPromise = readColdProgress(db, 'run-parallel')
+    try {
+      expect(starts).toEqual(['run', 'boards'])
+    } finally {
+      runRead.resolve({
+        id: 'run-parallel',
+        source: 'request',
+        state: 'running',
+        expected_count: 0,
+        settled_count: 0,
+        successful_count: 0,
+        failed_count: 0,
+        created_at: T0,
+        started_at: T0,
+        completed_at: null,
+        published_at: null,
+        publication_key: null,
+        publication_version: null,
+      })
+      boardsRead.resolve({ results: [] })
+    }
+
+    await expect(progressPromise).resolves.toMatchObject({ boards: [], hasMore: false })
+  })
+
   it('allows only a fully settled run to claim finalization and pages terminal progress', async () => {
+    expect(await readColdProgress(env.DB, 'missing-run')).toBeNull()
+
     const alpha = employer('alpha', 10)
     const beta = employer('beta', 20)
     const run = await createRun([alpha, beta], 'run-finalize')

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEventHandler } from 'react'
+import { useState, type KeyboardEventHandler } from 'react'
 
 import type { CompanyWithJobs } from '@/data/types'
 import { cn } from '@/lib/utils'
@@ -23,22 +23,12 @@ export function CompanyStackMarker({
   onNodeFocus,
   onKeyDown,
 }: CompanyStackMarkerProps) {
-  const [failedLogos, setFailedLogos] = useState<Set<string>>(
-    () => new Set(members.filter(({ company }) => !company.logoPath).map(({ company }) => company.id)),
-  )
-  const missingLogoIds = useMemo(
-    () => members.filter(({ company }) => !company.logoPath).map(({ company }) => company.id),
-    [members],
-  )
-  const accessibleName = useMemo(
-    () =>
-      `Company stack: ${members
-        .map(({ company, jobs }) => `${company.name}, ${jobs.length} open jobs`)
-        .join('; ')}`,
-    [members],
-  )
-
-  useEffect(() => setFailedLogos(new Set(missingLogoIds)), [missingLogoIds])
+  const [failedLogoPathByCompany, setFailedLogoPathByCompany] = useState<
+    ReadonlyMap<string, string>
+  >(() => new Map())
+  const accessibleName = `Company stack: ${members
+    .map(({ company, jobs }) => `${company.name}, ${jobs.length} open jobs`)
+    .join('; ')}`
 
   return (
     <button
@@ -65,7 +55,7 @@ export function CompanyStackMarker({
           className="flex h-5 min-w-8 items-center overflow-hidden rounded-md border border-border/70 bg-muted"
         >
           <span className="grid size-[18px] shrink-0 place-items-center overflow-hidden bg-card font-mono text-[8px] font-bold tracking-tight text-muted-foreground">
-            {failedLogos.has(company.id) ? (
+            {!company.logoPath || failedLogoPathByCompany.get(company.id) === company.logoPath ? (
               companyMonogram(company.name)
             ) : (
               <img
@@ -73,9 +63,14 @@ export function CompanyStackMarker({
                 alt=""
                 className="size-full object-contain"
                 draggable={false}
-                onError={() =>
-                  setFailedLogos((current) => new Set(current).add(company.id))
-                }
+                onError={() => {
+                  const failedPath = company.logoPath
+                  if (!failedPath) return
+                  setFailedLogoPathByCompany((current) => {
+                    if (current.get(company.id) === failedPath) return current
+                    return new Map(current).set(company.id, failedPath)
+                  })
+                }}
               />
             )}
           </span>

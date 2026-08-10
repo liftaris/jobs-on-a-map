@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { testDataset } from '@/test/fixtures/job-dataset'
 import { createJobRepository, normalizeQuery } from './repository'
 
@@ -25,6 +25,22 @@ describe('job repository', () => {
     const results = repository.search({ query: 'Squarespace' })
     expect(results.length).toBeGreaterThan(0)
     expect(results.every((job) => job.companyId === 'squarespace')).toBe(true)
+  })
+
+  it('normalizes each job haystack once when the repository is created', () => {
+    const normalize = vi.spyOn(String.prototype, 'normalize')
+
+    try {
+      const indexedRepository = createJobRepository(testDataset)
+      const indexedCalls = normalize.mock.calls.length
+
+      expect(indexedCalls).toBe(testDataset.jobs.length)
+      indexedRepository.search({ query: 'engineer' })
+      indexedRepository.search({ query: 'Squarespace' })
+      expect(normalize).toHaveBeenCalledTimes(indexedCalls + 2)
+    } finally {
+      normalize.mockRestore()
+    }
   })
 
   it('groups results in dataset company order with stable title ordering', () => {

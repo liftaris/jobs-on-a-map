@@ -1,4 +1,5 @@
-import { CameraIcon, MapIcon } from 'lucide-react'
+import CameraIcon from 'lucide-react/dist/esm/icons/camera.mjs'
+import MapIcon from 'lucide-react/dist/esm/icons/map.mjs'
 import type { RefObject } from 'react'
 import { Button } from '@/components/ui/button'
 import type { OfficeViewMode } from './office-view-context'

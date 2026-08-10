@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { createJobRepository } from '@/data/repository'
 import type { Dataset, Job } from '@/data/types'
 import { parseUrlState, serializeUrlState, type MobileView } from '@/lib/url-state'
@@ -14,11 +14,12 @@ export function useJobSearch(dataset: Dataset, complete = true) {
   const [view, setView] = useState<MobileView>(initialState.view)
   const [selectedJobId, setSelectedJobId] = useState<string | undefined>()
   const [highlightedCompanyId, setHighlightedCompanyId] = useState<string | undefined>()
+  const deferredQuery = useDeferredValue(query)
   const companyFocusReturnRef = useRef<HTMLElement | null>(null)
   const jobFocusReturnRef = useRef<HTMLElement | null>(null)
   const jobFocusReturnIdRef = useRef<string | null>(null)
   const jobFocusFrameRef = useRef<number | undefined>(undefined)
-  const previousQueryRef = useRef(query)
+  const previousDeferredQueryRef = useRef(deferredQuery)
 
   const restoreSelectedJobFocus = useCallback((previousSelectedJobId: string | undefined) => {
     const focusTarget = jobFocusReturnRef.current
@@ -47,7 +48,10 @@ export function useJobSearch(dataset: Dataset, complete = true) {
     })
   }, [])
 
-  const jobs = useMemo(() => repository.search({ query }), [query, repository])
+  const jobs = useMemo(
+    () => repository.search({ query: deferredQuery }),
+    [deferredQuery, repository],
+  )
   const groups = useMemo(() => repository.groupByCompany(jobs), [jobs, repository])
   const selectedJob = useMemo(
     () => dataset.jobs.find((job) => job.id === selectedJobId),
@@ -87,8 +91,8 @@ export function useJobSearch(dataset: Dataset, complete = true) {
   }, [complete, focusedCompanyId, repository])
 
   useEffect(() => {
-    const queryChanged = previousQueryRef.current !== query
-    previousQueryRef.current = query
+    const queryChanged = previousDeferredQueryRef.current !== deferredQuery
+    previousDeferredQueryRef.current = deferredQuery
 
     if (!selectedJobId) return
     const removedFromDataset = complete && !dataset.jobs.some((job) => job.id === selectedJobId)
@@ -97,7 +101,7 @@ export function useJobSearch(dataset: Dataset, complete = true) {
 
     setSelectedJobId(undefined)
     restoreSelectedJobFocus(selectedJobId)
-  }, [complete, dataset.jobs, jobs, query, restoreSelectedJobFocus, selectedJobId])
+  }, [complete, dataset.jobs, deferredQuery, jobs, restoreSelectedJobFocus, selectedJobId])
 
   useEffect(
     () => () => {
@@ -108,42 +112,42 @@ export function useJobSearch(dataset: Dataset, complete = true) {
     [],
   )
 
-  function selectCompany(nextCompanyId: string): void {
+  const selectCompany = useCallback((nextCompanyId: string): void => {
     if (document.activeElement instanceof HTMLElement) {
       companyFocusReturnRef.current = document.activeElement
     }
     setFocusedCompanyId(nextCompanyId)
     setCompanyFocusRevision((revision) => revision + 1)
     setHighlightedCompanyId(nextCompanyId)
-  }
+  }, [])
 
-  function clearCompany(): void {
+  const clearCompany = useCallback((): void => {
     const focusTarget = companyFocusReturnRef.current
     setFocusedCompanyId(undefined)
     setHighlightedCompanyId(undefined)
     window.requestAnimationFrame(() => {
       if (focusTarget?.isConnected) focusTarget.focus()
     })
-  }
+  }, [])
 
-  function selectJob(job: Job): void {
+  const selectJob = useCallback((job: Job): void => {
     if (document.activeElement instanceof HTMLElement) {
       jobFocusReturnRef.current = document.activeElement
     }
     jobFocusReturnIdRef.current = job.id
     setSelectedJobId(job.id)
     setHighlightedCompanyId(job.companyId)
-  }
+  }, [])
 
-  function selectRelatedJob(job: Job): void {
+  const selectRelatedJob = useCallback((job: Job): void => {
     setSelectedJobId(job.id)
     setHighlightedCompanyId(job.companyId)
-  }
+  }, [])
 
-  function clearSelectedJob(): void {
+  const clearSelectedJob = useCallback((): void => {
     setSelectedJobId(undefined)
     restoreSelectedJobFocus(jobFocusReturnIdRef.current ?? selectedJobId)
-  }
+  }, [restoreSelectedJobFocus, selectedJobId])
 
   return {
     query,

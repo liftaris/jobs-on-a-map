@@ -1,4 +1,5 @@
-import { AerialViewPreview } from '@/components/aerial-view'
+import { AerialViewPreview } from '@/components/aerial-view/aerial-view-preview'
+import { GoogleMapsProvider } from '@/components/map/google-maps-provider'
 import type { Company } from '@/data/types'
 
 import { PlacePhotoCarousel } from './place-photo-carousel'
@@ -9,18 +10,20 @@ export type OfficeMediaGalleryProps = {
 
 export function OfficeMediaGallery({ company }: OfficeMediaGalleryProps) {
   return (
-    <section
-      data-office-media-root
-      aria-label={`Office media for ${company.name}`}
-      className="@container/office-media min-w-0"
-    >
-      <div
-        data-office-media-grid
-        className="grid min-w-0 gap-2 @md/office-media:grid-cols-2"
+    <GoogleMapsProvider>
+      <section
+        data-office-media-root
+        aria-label={`Office media for ${company.name}`}
+        className="@container/office-media min-w-0"
       >
-        <AerialViewPreview company={company} />
-        <PlacePhotoCarousel company={company} />
-      </div>
-    </section>
+        <div
+          data-office-media-grid
+          className="grid min-w-0 gap-2 @md/office-media:grid-cols-2"
+        >
+          <AerialViewPreview company={company} />
+          <PlacePhotoCarousel company={company} />
+        </div>
+      </section>
+    </GoogleMapsProvider>
   )
 }

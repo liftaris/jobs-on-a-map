@@ -45,7 +45,7 @@ beforeEach(() => {
 })
 
 describe('Google Maps runtime boundary', () => {
-  it('wraps a configured production runtime with APIProvider and geometry', () => {
+  it('wraps a configured production runtime without preloading optional libraries', () => {
     const apiKey = 'provider-test-key'
     const mapId = 'provider-test-map-id'
     const logSpy = vi.spyOn(console, 'log')
@@ -64,9 +64,8 @@ describe('Google Maps runtime boundary', () => {
     expect(screen.getByTestId('api-provider')).toBeInTheDocument()
     expect(screen.getByText('Job list survives')).toBeInTheDocument()
     expect(screen.getByText('production')).toBeInTheDocument()
-    expect(apiProviderSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ apiKey, libraries: ['geometry'] }),
-    )
+    expect(apiProviderSpy).toHaveBeenCalledWith(expect.objectContaining({ apiKey }))
+    expect(apiProviderSpy.mock.calls[0]?.[0]).not.toHaveProperty('libraries')
     expect(screen.queryByText(apiKey)).not.toBeInTheDocument()
     expect(screen.queryByText(mapId)).not.toBeInTheDocument()
     expect(logSpy.mock.calls.flat().join(' ')).not.toContain(apiKey)

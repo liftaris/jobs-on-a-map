@@ -1,9 +1,10 @@
+import { useCallback } from 'react'
 import { JobDataBoundary, JobDataNotice, type ReadyJobDataState } from '@/components/jobs/job-data-boundary'
 import { JobDetailSheet } from '@/components/jobs/job-detail-sheet'
 import { AppHeader } from '@/components/layout/app-header'
 import { DesktopWorkspace } from '@/components/layout/desktop-workspace'
 import { MobileWorkspace } from '@/components/layout/mobile-workspace'
-import { useOfficeView } from '@/components/map/office-view-context'
+import { useOfficeViewActions } from '@/components/map/office-view-context'
 import { SearchBar } from '@/components/search/search-bar'
 import type { JobDataSource } from '@/data/job-boards/data-source'
 import type { Job } from '@/data/types'
@@ -17,18 +18,19 @@ export type AppProps = {
 
 function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
   const search = useJobSearch(jobDataState.dataset, jobDataState.progress.complete)
-  const { panToOffice } = useOfficeView()
+  const { clearCompany, selectJob: selectSearchJob, setQuery } = search
+  const { panToOffice } = useOfficeViewActions()
   const isDesktop = useMediaQuery('(min-width: 1024px)')
 
-  const resetSearch = () => {
-    search.setQuery('')
-    search.clearCompany()
-  }
+  const resetSearch = useCallback(() => {
+    setQuery('')
+    clearCompany()
+  }, [clearCompany, setQuery])
 
-  const selectJob = (job: Job) => {
-    search.selectJob(job)
+  const selectJob = useCallback((job: Job) => {
+    selectSearchJob(job)
     panToOffice(job.companyId)
-  }
+  }, [panToOffice, selectSearchJob])
 
   const workspaceProps = {
     groups: search.groups,

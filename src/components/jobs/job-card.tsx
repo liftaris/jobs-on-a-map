@@ -1,9 +1,7 @@
-import {
-  ArrowUpRightIcon,
-  Building2Icon,
-  ChevronRightIcon,
-  Clock3Icon,
-} from 'lucide-react'
+import ArrowUpRightIcon from 'lucide-react/dist/esm/icons/arrow-up-right.mjs'
+import Building2Icon from 'lucide-react/dist/esm/icons/building-2.mjs'
+import ChevronRightIcon from 'lucide-react/dist/esm/icons/chevron-right.mjs'
+import Clock3Icon from 'lucide-react/dist/esm/icons/clock-3.mjs'
 import { Button } from '@/components/ui/button'
 import { companyAnchorLabel, companyAnchorText } from '@/data/company-anchor'
 import type { Company, Job } from '@/data/types'

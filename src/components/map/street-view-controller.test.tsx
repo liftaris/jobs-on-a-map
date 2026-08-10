@@ -47,16 +47,20 @@ beforeEach(() => {
   googleMockState.panorama.setVisible.mockClear()
   googleMockState.getStreetView.mockReturnValue(googleMockState.panorama)
   googleMockState.map = { getStreetView: googleMockState.getStreetView }
-  googleMockState.importLibrary.mockResolvedValue({
-    StreetViewPreference: { NEAREST: 'nearest' },
-    StreetViewService: class {
-      getPanorama = googleMockState.getPanorama
-    },
-    StreetViewSource: { OUTDOOR: 'outdoor' },
+  googleMockState.importLibrary.mockImplementation(async (library: string) => {
+    if (library === 'geometry') {
+      return { spherical: { computeHeading: googleMockState.computeHeading } }
+    }
+    return {
+      StreetViewPreference: { NEAREST: 'nearest' },
+      StreetViewService: class {
+        getPanorama = googleMockState.getPanorama
+      },
+      StreetViewSource: { OUTDOOR: 'outdoor' },
+    }
   })
   vi.stubGlobal('google', {
     maps: {
-      geometry: { spherical: { computeHeading: googleMockState.computeHeading } },
       importLibrary: googleMockState.importLibrary,
     },
   })
@@ -80,6 +84,7 @@ describe('StreetViewController', () => {
 
     await waitFor(() => expect(googleMockState.getPanorama).toHaveBeenCalledOnce())
     expect(googleMockState.importLibrary).toHaveBeenCalledWith('streetView')
+    expect(googleMockState.importLibrary).toHaveBeenCalledWith('geometry')
     expect(googleMockState.getPanorama).toHaveBeenCalledWith({
       location: officePosition,
       preference: 'nearest',

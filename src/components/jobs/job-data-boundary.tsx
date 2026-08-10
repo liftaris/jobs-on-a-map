@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { DatabaseIcon } from 'lucide-react'
+import DatabaseIcon from 'lucide-react/dist/esm/icons/database.mjs'
 import { AppHeader } from '@/components/layout/app-header'
 import { Button } from '@/components/ui/button'
 import type { FeedError, JobDataState } from '@/data/job-boards/data-source'
