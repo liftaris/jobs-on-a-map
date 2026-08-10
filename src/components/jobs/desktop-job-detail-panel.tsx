@@ -12,7 +12,11 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { Company, Job } from '@/data/types'
-import { companyAnchorText, hasExactCompanyAnchor } from '@/data/company-anchor'
+import {
+  companyAnchorLabel,
+  companyAnchorText,
+  hasExactCompanyAnchor,
+} from '@/data/company-anchor'
 import { RelatedJobList } from './related-job-list'
 
 function initials(value: string): string {
@@ -102,7 +106,7 @@ export function DesktopJobDetailPanel({
             <dt className="contents">
               <Building2Icon aria-hidden="true" className="text-muted-foreground" />
               <span className="font-mono text-[9px] tracking-[0.1em] uppercase text-muted-foreground">
-                {hasExactCompanyAnchor(company) ? 'Office Address' : 'Location'}
+                {companyAnchorLabel(company)}
               </span>
             </dt>
             <dd className="col-start-2">{companyAnchorText(company)}</dd>

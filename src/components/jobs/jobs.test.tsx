@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { GoogleMapsProvider } from '@/components/map/google-maps-provider'
 import { OfficeViewProvider } from '@/components/map/office-view-context'
+import type { Company } from '@/data/types'
 import { testDataset } from '@/test/fixtures/job-dataset'
 import { companyAnchorText } from '@/data/company-anchor'
 import { SearchBar } from '@/components/search/search-bar'
@@ -19,6 +20,17 @@ const job = testDataset.jobs.find((candidate) => candidate.companyId === company
 const relatedJob = testDataset.jobs.find(
   (candidate) => candidate.companyId === company.id && candidate.id !== job.id,
 )!
+const likelyCompany: Company = {
+  ...company,
+  id: 'likely-office-company',
+  office: {
+    ...company.office,
+    kind: 'exact',
+    confidence: 'likely',
+    address: '123 Likely Street, New York, NY 10001',
+    borough: 'manhattan',
+  },
+}
 
 function renderJobDetails(children: ReactNode) {
   return render(
@@ -89,7 +101,7 @@ describe('job browsing components', () => {
     )
   })
 
-  it('shows the office address without a source-location row on job cards', () => {
+  it('shows a verified office address without a source-location row on job cards', () => {
     render(
       <JobCard
         job={job}
@@ -103,6 +115,66 @@ describe('job browsing components', () => {
     expect(screen.getByText(companyAnchorText(company))).toBeInTheDocument()
     expect(screen.queryByText('Source location')).not.toBeInTheDocument()
     expect(screen.queryByText(job.locationLabel)).not.toBeInTheDocument()
+  })
+
+  it('labels likely exact anchors honestly on cards and desktop and mobile details', () => {
+    const { container } = renderJobDetails(
+      <>
+        <JobCard
+          job={job}
+          company={likelyCompany}
+          onSelect={() => undefined}
+          onHighlight={() => undefined}
+        />
+        <DesktopJobDetailPanel
+          job={job}
+          company={likelyCompany}
+          relatedJobs={[]}
+          onBack={vi.fn()}
+          onSelectRelatedJob={vi.fn()}
+        />
+        <JobDetailSheet
+          job={job}
+          company={likelyCompany}
+          relatedJobs={[]}
+          onSelectRelatedJob={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </>,
+    )
+    const card = container.querySelector<HTMLElement>(`[data-job-row="${job.id}"]`)!
+    const desktopDetail = container.querySelector<HTMLElement>('[data-job-detail-focus]')!
+    const mobileDetail = screen.getByRole('dialog')
+
+    for (const surface of [card, desktopDetail, mobileDetail]) {
+      expect(within(surface).getByText('Likely Office Address')).toBeInTheDocument()
+      expect(within(surface).getByText(companyAnchorText(likelyCompany))).toBeInTheDocument()
+      expect(within(surface).queryByText('Office Address', { exact: true })).not.toBeInTheDocument()
+    }
+  })
+
+  it('shows a centroid label as a location on job cards without an office address', () => {
+    const centroidCompany = testDataset.companies.find(
+      (candidate) => candidate.office.kind !== 'exact',
+    )!
+    const centroidJob = testDataset.jobs.find(
+      (candidate) => candidate.companyId === centroidCompany.id,
+    )!
+    const { container } = render(
+      <JobCard
+        job={centroidJob}
+        company={centroidCompany}
+        onSelect={() => undefined}
+        onHighlight={() => undefined}
+      />,
+    )
+    const card = container.querySelector<HTMLElement>(
+      `[data-job-row="${centroidJob.id}"]`,
+    )!
+
+    expect(within(card).getByText('Location')).toBeInTheDocument()
+    expect(within(card).getByText(companyAnchorText(centroidCompany))).toBeInTheDocument()
+    expect(within(card).queryByText('Office Address', { exact: true })).not.toBeInTheDocument()
   })
 
   it('opens details when the non-interactive row surface is clicked', () => {

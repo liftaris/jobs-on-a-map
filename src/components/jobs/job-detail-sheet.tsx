@@ -10,7 +10,11 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import type { Company, Job } from '@/data/types'
-import { hasExactCompanyAnchor } from '@/data/company-anchor'
+import {
+  companyAnchorLabel,
+  companyAnchorText,
+  hasExactCompanyAnchor,
+} from '@/data/company-anchor'
 import { RelatedJobList } from './related-job-list'
 
 function initials(value: string): string {
@@ -72,9 +76,9 @@ export function JobDetailSheet({
                 <div className="grid grid-cols-[24px_1fr] gap-2">
                   <dt className="contents">
                     <Building2Icon aria-hidden="true" className="text-paper-subtle" />
-                    <span className="font-mono text-[9px] tracking-[0.1em] uppercase text-paper-subtle">Office Address</span>
+                    <span className="font-mono text-[9px] tracking-[0.1em] uppercase text-paper-subtle">{companyAnchorLabel(company)}</span>
                   </dt>
-                  <dd className="col-start-2">{company.office.address}</dd>
+                  <dd className="col-start-2">{companyAnchorText(company)}</dd>
                 </div>
                 <div className="grid grid-cols-[24px_1fr] gap-2">
                   <dt className="contents">

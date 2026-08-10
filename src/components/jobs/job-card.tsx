@@ -5,6 +5,7 @@ import {
   Clock3Icon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { companyAnchorLabel, companyAnchorText } from '@/data/company-anchor'
 import type { Company, Job } from '@/data/types'
 
 type PostingAge = {
@@ -87,9 +88,9 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
         <div className="flex min-w-0 items-center gap-1.5">
           <dt className="flex shrink-0 items-center gap-1.5 font-medium text-foreground/80">
             <Building2Icon aria-hidden="true" className="size-3.5 shrink-0" />
-            Office Address
+            {companyAnchorLabel(company)}
           </dt>
-          <dd className="truncate">{company.office.address}</dd>
+          <dd className="truncate">{companyAnchorText(company)}</dd>
         </div>
       </dl>
 
