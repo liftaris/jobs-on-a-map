@@ -354,9 +354,13 @@ export function applyOfficeAddresses(
     }
   })
   const unresolvedCentroids = employers.filter((employer) => employer.anchor.kind !== 'exact').length
+  const reviewedOn =
+    discoveriesById.size > 0 && discoveryFile.foundOn > seedFile.reviewedOn
+      ? discoveryFile.foundOn
+      : seedFile.reviewedOn
 
   return {
-    seedFile: { ...seedFile, employers },
+    seedFile: { ...seedFile, reviewedOn, employers },
     summary: {
       input: discoveryFile.addresses.length,
       applied: discoveriesById.size,

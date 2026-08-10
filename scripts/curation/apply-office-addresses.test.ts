@@ -243,7 +243,9 @@ describe('applyOfficeAddressesFromFile', () => {
       unresolvedCentroids: 1,
     })
 
-    const persisted = employersFrom(await readJson(seedPath))
+    const persistedSeed = await readJson(seedPath)
+    expect(persistedSeed.reviewedOn).toBe(FOUND_ON)
+    const persisted = employersFrom(persistedSeed)
     expect(persisted[0]?.anchor).toEqual({
       kind: 'exact',
       confidence: 'likely',
