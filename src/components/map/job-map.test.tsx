@@ -261,23 +261,35 @@ describe('JobMap', () => {
       </OfficeViewProvider>,
     )
     const map = screen.getByTestId('test-map')
+    const stackName = /Company stack: Acme Labs, 2 open jobs; Beta Systems, 2 open jobs/
+
+    expect(await screen.findByRole('button', { name: stackName })).toBeInTheDocument()
+    expect(document.querySelector('[data-company-marker-id]')).toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Focus Acme office' }))
     await waitFor(() => {
       expect(map).toHaveAttribute('data-camera-kind', 'office')
       expect(map).toHaveAttribute('data-camera-company-ids', 'acme')
       expect(map).toHaveAttribute('data-camera-zoom', '2')
+      expect(screen.queryByRole('button', { name: stackName })).toBeNull()
+      expect(document.querySelector('[data-company-marker-id="acme"]')).not.toBeNull()
+      expect(document.querySelector('[data-company-marker-id="beta"]')).not.toBeNull()
     })
 
     await user.click(screen.getByRole('button', { name: 'Zoom out' }))
     await user.click(screen.getByRole('button', { name: 'Zoom out' }))
     expect(map).toHaveAttribute('data-camera-zoom', '0')
+    expect(await screen.findByRole('button', { name: stackName })).toBeInTheDocument()
+    expect(document.querySelector('[data-company-marker-id]')).toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Focus company stack' }))
     await waitFor(() => {
       expect(map).toHaveAttribute('data-camera-kind', 'stack')
       expect(map).toHaveAttribute('data-camera-company-ids', 'beta,acme')
       expect(map).toHaveAttribute('data-camera-zoom', '2')
+      expect(screen.queryByRole('button', { name: stackName })).toBeNull()
+      expect(document.querySelector('[data-company-marker-id="acme"]')).not.toBeNull()
+      expect(document.querySelector('[data-company-marker-id="beta"]')).not.toBeNull()
     })
 
     await user.click(screen.getByRole('button', { name: 'Zoom out' }))

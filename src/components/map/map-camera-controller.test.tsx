@@ -175,8 +175,9 @@ describe('MapCameraController', () => {
     expect(googleMockState.panTo).toHaveBeenCalledWith({ lat: 40.747, lng: -73.987 })
   })
 
-  it('uses one immediate camera move for an office under reduced motion', () => {
+  it('never zooms out when focusing an office under reduced motion', () => {
     stubReducedMotion(true)
+    googleMockState.zoom = 16
 
     render(
       <MapCameraController
@@ -188,7 +189,7 @@ describe('MapCameraController', () => {
     expect(googleMockState.moveCamera).toHaveBeenCalledOnce()
     expect(googleMockState.moveCamera).toHaveBeenCalledWith({
       center: { lat: 40.747, lng: -73.987 },
-      zoom: 14,
+      zoom: 16,
       heading: 0,
       tilt: 0,
     })
@@ -279,9 +280,9 @@ describe('MapCameraController', () => {
     expect(googleMockState.setZoom).not.toHaveBeenCalled()
   })
 
-  it('moves a distinct stack immediately to its bounds center under reduced motion', () => {
+  it('enforces the distinct-stack zoom floor under reduced motion', () => {
     stubReducedMotion(true)
-    googleMockState.zoom = 15
+    googleMockState.zoom = 10.8
     const groups = [
       makeGroup('acme', { lat: 40.7, lng: -74 }),
       makeGroup('beta', { lat: 40.76, lng: -73.94 }),
@@ -297,7 +298,7 @@ describe('MapCameraController', () => {
     expect(googleMockState.moveCamera).toHaveBeenCalledOnce()
     expect(googleMockState.moveCamera).toHaveBeenCalledWith({
       center: { lat: 40.730000000000004, lng: -73.97 },
-      zoom: 15,
+      zoom: 13,
       heading: 0,
       tilt: 0,
     })
