@@ -14,6 +14,7 @@ export type LogoEvidence = {
 
 export type AnchorEvidenceKind =
   | 'office'
+  | 'office-address'
   | 'headquarters'
   | 'careers'
   | 'corporate'

@@ -194,6 +194,7 @@ function validateAnchor(value: unknown, path: string, domains: readonly string[]
   }
   const evidenceKinds = new Set([
     'office',
+    'office-address',
     'headquarters',
     'careers',
     'corporate',

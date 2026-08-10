@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { AnchorEvidence } from './types'
 import { assertApprovedEmployer, assertApprovedEmployerRegistry } from './validation'
 
 function approvedEmployer(sequence = 1) {
@@ -91,6 +92,18 @@ describe('approved employer registry validation', () => {
         },
       ],
     })
+
+    expect(assertApprovedEmployer(employer)).toBe(employer)
+  })
+
+  it('accepts office-address as canonical anchor evidence', () => {
+    const employer = approvedEmployer()
+    const evidence: AnchorEvidence = {
+      url: 'https://directory.example/synthetic-office',
+      kind: 'office-address',
+      verifiedAt: '2026-08-06',
+    }
+    Object.assign(employer.anchor, { confidence: 'likely', evidence: [evidence] })
 
     expect(assertApprovedEmployer(employer)).toBe(employer)
   })

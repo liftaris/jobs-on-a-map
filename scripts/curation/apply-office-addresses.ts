@@ -38,6 +38,12 @@ type DiscoveryAddress = {
   sourceUrl: string
 }
 
+type IdentifiedDiscoveryAddress = {
+  id: string
+  index: number
+  value: JsonRecord
+}
+
 type EmployerSeed = JsonRecord & {
   id: string
   anchor: JsonRecord
@@ -125,29 +131,6 @@ function httpsUrl(value: unknown, label: string): string {
   return value
 }
 
-function registryValidationEmployer(employer: JsonRecord, index: number): JsonRecord {
-  const anchorValue = employer.anchor
-  if (typeof anchorValue !== 'object' || anchorValue === null || Array.isArray(anchorValue)) {
-    return { sequence: (index + 1) * 10, ...employer }
-  }
-
-  const anchor = anchorValue as JsonRecord
-  if (
-    anchor.kind !== 'exact' ||
-    anchor.confidence !== 'likely' ||
-    !Array.isArray(anchor.evidence)
-  ) {
-    return { sequence: (index + 1) * 10, ...employer }
-  }
-
-  const evidence = anchor.evidence.map((value) => {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) return value
-    const item = value as JsonRecord
-    return item.kind === 'office-address' ? { ...item, kind: 'office' } : item
-  })
-  return { sequence: (index + 1) * 10, ...employer, anchor: { ...anchor, evidence } }
-}
-
 function parseEmployerSeedFile(value: unknown): EmployerSeedFile {
   const root = record(value, 'employer seeds')
   onlyKeys(
@@ -171,7 +154,9 @@ function parseEmployerSeedFile(value: unknown): EmployerSeedFile {
     if ('sequence' in employer) fail(`employer seeds employers[${index}]`, 'must not declare sequence')
     return employer
   })
-  assertApprovedEmployerRegistry(employers.map(registryValidationEmployer))
+  assertApprovedEmployerRegistry(
+    employers.map((employer, index) => ({ sequence: (index + 1) * 10, ...employer })),
+  )
 
   return {
     schemaVersion: 1,
@@ -190,20 +175,30 @@ function parseDiscoveryAddress(value: unknown, index: number): DiscoveryAddress 
     label: trimmedString(item.label, `${label}.label`),
     address: trimmedString(item.address, `${label}.address`),
     borough: borough(item.borough, `${label}.borough`),
-    latitude: coordinate(item.latitude, `${label}.latitude`, 40.49, 40.92),
+    latitude: coordinate(item.latitude, `${label}.latitude`, 40.49, 40.93),
     longitude: coordinate(item.longitude, `${label}.longitude`, -74.27, -73.68),
     sourceUrl: httpsUrl(item.sourceUrl, `${label}.sourceUrl`),
   }
 }
 
-function parseDiscoveryFile(value: unknown): { foundOn: string; addresses: DiscoveryAddress[] } {
+function parseDiscoveryFile(value: unknown): {
+  foundOn: string
+  addresses: IdentifiedDiscoveryAddress[]
+} {
   const root = record(value, 'discovery file')
   onlyKeys(root, ['schemaVersion', 'foundOn', 'addresses'], 'discovery file')
   if (root.schemaVersion !== 1) fail('discovery file schemaVersion', 'must be 1')
   const foundOn = dateOnly(root.foundOn, 'discovery file foundOn')
   if (!Array.isArray(root.addresses)) fail('discovery file addresses', 'must be an array')
 
-  const addresses = root.addresses.map(parseDiscoveryAddress)
+  const addresses = root.addresses.map((value, index) => {
+    const item = record(value, `addresses[${index}]`)
+    return {
+      id: trimmedString(item.id, `addresses[${index}].id`),
+      index,
+      value: item,
+    }
+  })
   const ids = new Set<string>()
   for (const address of addresses) {
     if (ids.has(address.id)) throw new Error(`Duplicate discovery id: ${address.id}`)
@@ -224,20 +219,21 @@ export function applyOfficeAddresses(
     if (!employersById.has(address.id)) throw new Error(`Unknown employer id: ${address.id}`)
   }
 
-  const discoveriesById = new Map(
-    discoveryFile.addresses.map((address) => [address.id, address] as const),
-  )
-  let applied = 0
   let skippedExisting = 0
+  const discoveriesById = new Map<string, DiscoveryAddress>()
+  for (const address of discoveryFile.addresses) {
+    const employer = employersById.get(address.id)!
+    if (employer.anchor.kind === 'exact') {
+      skippedExisting += 1
+      continue
+    }
+    discoveriesById.set(address.id, parseDiscoveryAddress(address.value, address.index))
+  }
+
   const employers = seedFile.employers.map((employer) => {
     const discovery = discoveriesById.get(employer.id)
     if (discovery === undefined) return employer
-    if (employer.anchor.kind === 'exact') {
-      skippedExisting += 1
-      return employer
-    }
 
-    applied += 1
     return {
       ...employer,
       anchor: {
@@ -265,7 +261,7 @@ export function applyOfficeAddresses(
     seedFile: { ...seedFile, employers },
     summary: {
       input: discoveryFile.addresses.length,
-      applied,
+      applied: discoveriesById.size,
       skippedExisting,
       unresolvedCentroids,
     },

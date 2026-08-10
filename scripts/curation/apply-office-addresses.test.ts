@@ -105,7 +105,7 @@ function discoveryAddress(id: string): DiscoveryAddress {
   }
 }
 
-function discoveryFile(addresses: DiscoveryAddress[]): JsonRecord {
+function discoveryFile(addresses: unknown[]): JsonRecord {
   return { schemaVersion: 1, foundOn: FOUND_ON, addresses }
 }
 
@@ -136,12 +136,14 @@ afterEach(async () => {
 })
 
 describe('applyOfficeAddressesFromFile', () => {
-  it('applies a centroid discovery and preserves an unrelated seed semantically', async () => {
+  it('accepts latitude 40.925 and preserves an unrelated seed semantically', async () => {
     const target = employer('target', centroidAnchor())
     const unrelated = employer('unrelated', centroidAnchor())
+    const discovery = discoveryAddress('target')
+    discovery.latitude = 40.925
     const { seedPath, discoveryPath } = await temporaryFiles(
       seedFile([target, unrelated]),
-      discoveryFile([discoveryAddress('target')]),
+      discoveryFile([discovery]),
     )
 
     await expect(applyOfficeAddressesFromFile(seedPath, discoveryPath)).resolves.toEqual({
@@ -158,7 +160,7 @@ describe('applyOfficeAddressesFromFile', () => {
       label: 'Likely New York office',
       address: '123 Example Street, New York, NY 10001',
       borough: 'manhattan',
-      latitude: 40.75,
+      latitude: 40.925,
       longitude: -73.99,
       evidence: [
         {
@@ -172,15 +174,18 @@ describe('applyOfficeAddressesFromFile', () => {
     expect(persisted[1]).toEqual(unrelated)
   })
 
-  it('skips an existing exact anchor and leaves it deeply equal', async () => {
+  it('unconditionally skips malformed replacement fields for an existing exact anchor', async () => {
     const storedAnchor = exactAnchor()
     const seed = seedFile([employer('stored', storedAnchor)])
     const replacement = {
-      ...discoveryAddress('stored'),
-      address: '999 Replacement Avenue, Brooklyn, NY 11201',
-      borough: 'brooklyn',
-      latitude: 40.69,
-      longitude: -73.99,
+      id: 'stored',
+      label: '',
+      address: 123,
+      borough: 'not-a-borough',
+      latitude: 'north',
+      longitude: null,
+      sourceUrl: 'http://directory.example/replacement',
+      undeclared: 'ignored for an exact cache hit',
     }
     const { seedPath, discoveryPath } = await temporaryFiles(seed, discoveryFile([replacement]))
 
@@ -191,8 +196,7 @@ describe('applyOfficeAddressesFromFile', () => {
       unresolvedCentroids: 0,
     })
 
-    const persisted = employersFrom(await readJson(seedPath))
-    expect(persisted[0]?.anchor).toEqual(storedAnchor)
+    expect(await readJson(seedPath)).toEqual(seed)
   })
 
   it('is idempotent when the same discovery is rerun', async () => {
@@ -225,7 +229,7 @@ describe('applyOfficeAddressesFromFile', () => {
       name: 'a malformed discovery record',
       change(_seed: JsonRecord, discovery: JsonRecord) {
         const malformed = discoveryAddress('second')
-        malformed.latitude = 40.920_001
+        malformed.latitude = 40.930_001
         discovery.addresses = [discoveryAddress('target'), malformed]
       },
       error: /latitude/i,
