@@ -12,10 +12,15 @@ export function OfficeMediaGallery({ company }: OfficeMediaGalleryProps) {
     <section
       data-office-media-root
       aria-label={`Office media for ${company.name}`}
-      className="grid min-w-0 gap-2 lg:grid-cols-2"
+      className="@container/office-media min-w-0"
     >
-      <AerialViewPreview company={company} />
-      <PlacePhotoCarousel company={company} />
+      <div
+        data-office-media-grid
+        className="grid min-w-0 gap-2 @md/office-media:grid-cols-2"
+      >
+        <AerialViewPreview company={company} />
+        <PlacePhotoCarousel company={company} />
+      </div>
     </section>
   )
 }

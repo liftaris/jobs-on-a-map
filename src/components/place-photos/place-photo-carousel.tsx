@@ -38,7 +38,7 @@ function StateMessage({ children }: { children: ReactNode }) {
   return (
     <div
       role="status"
-      className="flex h-full items-center justify-center bg-muted p-6 text-center text-sm font-medium text-muted-foreground"
+      className="flex h-full items-center justify-center bg-muted p-4 text-center text-sm font-medium text-muted-foreground @xs/place-photo:p-6"
     >
       {children}
     </div>
@@ -49,7 +49,7 @@ function ConfigurationError({ error }: { error: Error }) {
   return (
     <div
       role="alert"
-      className="flex h-full flex-col items-center justify-center gap-1 bg-destructive/10 p-6 text-center text-destructive"
+      className="flex h-full flex-col items-center justify-center gap-1 bg-destructive/10 p-4 text-center text-destructive @xs/place-photo:p-6"
     >
       <p className="m-0 text-sm font-medium">{error.message}</p>
       <p className="m-0 font-mono text-[10px] tracking-[0.08em] uppercase">
@@ -63,10 +63,16 @@ function RequestError({ error, onRetry }: { error: Error; onRetry: () => void })
   return (
     <div
       role="alert"
-      className="flex h-full flex-col items-center justify-center gap-3 bg-destructive/10 p-6 text-center text-destructive"
+      className="flex h-full flex-col items-center justify-center gap-3 bg-destructive/10 p-4 text-center text-destructive @xs/place-photo:p-6"
     >
       <p className="m-0 text-sm font-medium">{error.message}</p>
-      <Button type="button" size="sm" variant="destructive" onClick={onRetry}>
+      <Button
+        type="button"
+        className="w-full @xs/place-photo:w-auto"
+        size="sm"
+        variant="destructive"
+        onClick={onRetry}
+      >
         Retry Places photos
       </Button>
     </div>
@@ -164,7 +170,7 @@ function ActiveCarousel({
         </div>
       ) : null}
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex min-w-0 items-end justify-between gap-3 bg-gradient-to-t from-ink/95 via-ink/70 to-transparent px-3 pb-3 pt-12">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex min-w-0 items-end justify-between gap-2 bg-gradient-to-t from-ink/95 via-ink/70 to-transparent px-2 pb-2 pt-10 @xs/place-photo:gap-3 @xs/place-photo:px-3 @xs/place-photo:pb-3 @xs/place-photo:pt-12">
         <PhotoAttribution photo={photo} />
         <span className="shrink-0 rounded-full bg-ink/75 px-2 py-1 font-mono text-[11px] font-medium text-white tabular-nums">
           {position} / {photoCount}
@@ -304,7 +310,7 @@ export function PlacePhotoCarousel({ company }: PlacePhotoCarouselProps) {
     content = (
       <div
         data-testid="place-photo-test-placeholder"
-        className="paper-grid flex aspect-video w-full items-center justify-center bg-muted p-6 text-center text-sm font-medium text-muted-foreground"
+        className="paper-grid flex aspect-video w-full items-center justify-center bg-muted p-4 text-center text-sm font-medium text-muted-foreground @xs/place-photo:p-6"
       >
         Google Places photo test preview for {company.name}
       </div>
@@ -319,7 +325,7 @@ export function PlacePhotoCarousel({ company }: PlacePhotoCarouselProps) {
     <section
       data-place-photo-root
       aria-label={`Google Places photos for ${company.name}`}
-      className="aspect-video w-full overflow-hidden rounded-xl bg-card text-card-foreground ring-1 ring-ink/10"
+      className="@container/place-photo aspect-video w-full overflow-hidden rounded-xl bg-card text-card-foreground ring-1 ring-ink/10"
     >
       {content}
     </section>

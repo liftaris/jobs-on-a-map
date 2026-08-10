@@ -42,7 +42,7 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
     <article
       data-job-row={job.id}
       data-job-list-navigation-item
-      className="relative min-w-0 cursor-pointer px-3 py-3 text-foreground [contain-intrinsic-size:auto_164px] [content-visibility:auto] transition-colors duration-150 hover:bg-muted/55 focus-within:bg-muted/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring motion-reduce:transition-none"
+      className="@container/job-card relative min-w-0 cursor-pointer px-3 py-3 text-foreground [contain-intrinsic-size:auto_164px] [content-visibility:auto] transition-colors duration-150 hover:bg-muted/55 focus-within:bg-muted/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring motion-reduce:transition-none"
       onClick={(event) => {
         if ((event.target as HTMLElement).closest('a, button')) return
         onSelect(job)
@@ -56,7 +56,10 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
         if (!event.currentTarget.contains(event.relatedTarget)) onHighlight(undefined)
       }}
     >
-      <div className="flex min-w-0 items-start justify-between gap-3">
+      <div
+        data-job-row-heading
+        className="flex min-w-0 flex-col items-start gap-1 @xs/job-card:flex-row @xs/job-card:justify-between @xs/job-card:gap-3"
+      >
         <h3 className="min-w-0 flex-1 text-sm font-semibold leading-5">
           <button
             type="button"
@@ -94,8 +97,16 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
         </div>
       </dl>
 
-      <div className="mt-3 flex min-w-0 items-center justify-between gap-2">
-        <Button asChild size="xs" variant="ghost">
+      <div
+        data-job-row-actions
+        className="mt-3 flex min-w-0 flex-col items-stretch gap-2 @xs/job-card:flex-row @xs/job-card:items-center @xs/job-card:justify-between"
+      >
+        <Button
+          asChild
+          className="w-full justify-between @xs/job-card:w-auto"
+          size="xs"
+          variant="ghost"
+        >
           <a href={job.sourceUrl} target="_blank" rel="noreferrer">
             Job posting
             <ArrowUpRightIcon data-icon="inline-end" aria-hidden="true" />
@@ -103,6 +114,7 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
         </Button>
         <Button
           data-job-trigger-id={job.id}
+          className="w-full justify-between @xs/job-card:w-auto"
           size="xs"
           variant="ghost"
           onClick={() => onSelect(job)}

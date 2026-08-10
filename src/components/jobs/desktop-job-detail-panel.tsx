@@ -59,28 +59,33 @@ export function DesktopJobDetailPanel({
         data-job-detail-focus
         tabIndex={-1}
         aria-labelledby="desktop-job-detail-title"
-        className="flex min-w-0 flex-col gap-5 p-5 pb-10 outline-none"
+        className="@container/job-detail flex min-w-0 flex-col gap-5 p-5 pb-10 outline-none"
       >
         <Button className="w-fit" size="sm" variant="ghost" onClick={onBack}>
           <ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
           Back to results
         </Button>
 
-        <header data-detail-company-identity className="flex min-w-0 items-center gap-3">
-          <Avatar className="size-12 shrink-0 rounded-xl bg-background ring-1 ring-border">
-            {company.logoPath ? (
-              <AvatarImage className="object-contain p-1.5" src={company.logoPath} alt="" />
-            ) : null}
-            <AvatarFallback className="rounded-xl font-mono text-xs">
-              {initials(company.name)}
-            </AvatarFallback>
-          </Avatar>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-base font-semibold text-foreground">{company.name}</p>
-            <p className="truncate text-xs text-muted-foreground">{company.domain}</p>
+        <header
+          data-detail-company-identity
+          className="flex min-w-0 flex-col items-stretch gap-3 @md/job-detail:flex-row @md/job-detail:items-center"
+        >
+          <div className="flex min-w-0 items-center gap-3 @md/job-detail:flex-1">
+            <Avatar className="size-12 shrink-0 rounded-xl bg-background ring-1 ring-border">
+              {company.logoPath ? (
+                <AvatarImage className="object-contain p-1.5" src={company.logoPath} alt="" />
+              ) : null}
+              <AvatarFallback className="rounded-xl font-mono text-xs">
+                {initials(company.name)}
+              </AvatarFallback>
+            </Avatar>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-base font-semibold text-foreground">{company.name}</p>
+              <p className="truncate text-xs text-muted-foreground">{company.domain}</p>
+            </div>
           </div>
           <Button
-            className="shrink-0"
+            className="w-full @md/job-detail:ml-auto @md/job-detail:w-auto"
             size="sm"
             variant="outline"
             onClick={() => zoomToOffice(company.id)}

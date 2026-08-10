@@ -40,7 +40,7 @@ function StateMessage({ children }: { children: ReactNode }) {
   return (
     <div
       role="status"
-      className="flex h-full items-center justify-center bg-muted p-6 text-center text-sm font-medium text-muted-foreground"
+      className="flex h-full items-center justify-center bg-muted p-4 text-center text-sm font-medium text-muted-foreground @xs/aerial-view:p-6"
     >
       {children}
     </div>
@@ -70,10 +70,16 @@ function RequestError({ error, onRetry }: { error: Error; onRetry: () => void })
   return (
     <div
       role="alert"
-      className="flex h-full flex-col items-center justify-center gap-3 bg-destructive/10 p-6 text-center text-destructive"
+      className="flex h-full flex-col items-center justify-center gap-3 bg-destructive/10 p-4 text-center text-destructive @xs/aerial-view:p-6"
     >
       <p className="m-0 text-sm font-medium">{error.message}</p>
-      <Button type="button" size="sm" variant="destructive" onClick={onRetry}>
+      <Button
+        type="button"
+        className="w-full @xs/aerial-view:w-auto"
+        size="sm"
+        variant="destructive"
+        onClick={onRetry}
+      >
         Retry Aerial View
       </Button>
     </div>
@@ -84,7 +90,7 @@ function ConfigurationError({ error }: { error: Error }) {
   return (
     <div
       role="alert"
-      className="flex h-full flex-col items-center justify-center gap-1 bg-destructive/10 p-6 text-center text-destructive"
+      className="flex h-full flex-col items-center justify-center gap-1 bg-destructive/10 p-4 text-center text-destructive @xs/aerial-view:p-6"
     >
       <p className="m-0 text-sm font-medium">{error.message}</p>
       <p className="m-0 font-mono text-[10px] tracking-[0.08em] uppercase">
@@ -153,7 +159,7 @@ export function AerialViewPreview({ company }: AerialViewPreviewProps) {
     content = (
       <div
         data-testid="aerial-view-test-placeholder"
-        className="paper-grid flex aspect-video w-full items-center justify-center bg-muted p-6 text-center text-sm font-medium text-muted-foreground"
+        className="paper-grid flex aspect-video w-full items-center justify-center bg-muted p-4 text-center text-sm font-medium text-muted-foreground @xs/aerial-view:p-6"
       >
         Aerial View test preview for {company.name}
       </div>
@@ -180,7 +186,7 @@ export function AerialViewPreview({ company }: AerialViewPreviewProps) {
   return (
     <section
       data-aerial-view-root
-      className="aspect-video w-full overflow-hidden rounded-xl bg-card text-card-foreground ring-1 ring-ink/10"
+      className="@container/aerial-view aspect-video w-full overflow-hidden rounded-xl bg-card text-card-foreground ring-1 ring-ink/10"
     >
       {content}
     </section>
