@@ -28,7 +28,7 @@ const approvedCandidate = {
 
 function candidateFile(candidate: Record<string, unknown>): unknown {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     reviewedOn: '2026-08-09',
     candidates: [candidate],
   }
@@ -51,6 +51,14 @@ describe('curation contracts', () => {
     await expect(
       loadCandidateFile(await temporaryJson(candidateFile(approvedCandidate))),
     ).resolves.toMatchObject({ candidates: [approvedCandidate] })
+  })
+
+  it('rejects the retired candidate schema version', async () => {
+    const source = candidateFile(approvedCandidate) as Record<string, unknown>
+    source.schemaVersion = 1
+    await expect(loadCandidateFile(await temporaryJson(source))).rejects.toThrow(
+      /schemaVersion must be 2/i,
+    )
   })
 
   it.each([
@@ -134,8 +142,10 @@ describe('curation contracts', () => {
     await expect(loadManifest(await temporaryJson(source))).rejects.toThrow(/roleRules/i)
   })
 
-  it('pins the exact candidates file SHA-256 in the manifest', async () => {
+  it('validates the checked-in candidate artifact before pinning its SHA-256', async () => {
+    const candidates = await loadCandidateFile('data/curation/candidates.json')
     const manifest = await loadManifest('data/curation/manifest.json')
+    expect(candidates.schemaVersion).toBe(2)
     await expect(sha256File('data/curation/candidates.json')).resolves.toBe(
       manifest.candidatesSha256,
     )

@@ -14,13 +14,13 @@ Candidate approval does not approve an anchor or logo. Canonical provider job UR
 
 ## Persisted anchor workflow
 
-`data/curation/employer-seeds.json` is the sole persisted source for employer anchors. For a seed that still uses a centroid, research stops at the first plausible exact NYC office result and records it in a temporary input under `.curation/`, for example `.curation/office-addresses-2026-08-09.json`. Apply it with:
+`data/curation/employer-seeds.json` is the sole canonical editable source for employer anchors. Generated registry artifacts contain derived copies. For a seed that still uses a centroid, research stops at the first plausible exact NYC office result and records it in a temporary input under `.curation/`, for example `.curation/office-addresses-2026-08-09.json`. Apply it with:
 
 ```bash
 bun run curate:apply-office-addresses -- --input .curation/office-addresses-2026-08-09.json
 ```
 
-The command validates the complete input, then atomically changes accepted centroid anchors to `exact / likely`. Seeds that already have an exact anchor are skipped: automatic runs do not re-search or replace them. No second-source or logo gate blocks a plausible result. Ambiguous or missing results remain centroids rather than receiving a synthesized street address.
+The command validates the complete input, then atomically changes accepted centroid anchors to `exact / likely`. Seeds that already have an exact anchor are skipped: automatic runs do not re-search or replace them. No second-source or logo gate blocks a plausible result. Ambiguous or missing results remain centroids rather than receiving a synthesized street address. The ignored `.curation` input is not deleted automatically and may be removed after a successful apply.
 
 An anchor never proves that a role is assigned to that point. Exact anchors retain their source evidence and confidence; centroids carry no street address.
 
@@ -48,7 +48,7 @@ Re-run public board and employer-evidence checks explicitly:
 bun scripts/curation/review-candidates.ts --live
 ```
 
-A live failure exits nonzero. Before release, maintainers must demote the affected registry/candidate entry and commit the updated review; the command does not mutate approval state automatically.
+A live failure exits nonzero. Before release, a board or current-role failure may demote the candidate; an exact-anchor evidence failure downgrades or clears only that anchor. The command does not mutate candidate or anchor state automatically.
 
 ### Bounded Common Crawl ATS discovery
 

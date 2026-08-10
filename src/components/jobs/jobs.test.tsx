@@ -151,6 +151,11 @@ describe('job browsing components', () => {
       expect(within(surface).getByText(companyAnchorText(likelyCompany))).toBeInTheDocument()
       expect(within(surface).queryByText('Office Address', { exact: true })).not.toBeInTheDocument()
     }
+    for (const detail of [desktopDetail, mobileDetail]) {
+      expect(detail.querySelectorAll('[data-office-media-root]')).toHaveLength(1)
+      expect(detail.querySelectorAll('[data-aerial-view-root]')).toHaveLength(1)
+      expect(detail.querySelectorAll('[data-place-photo-root]')).toHaveLength(1)
+    }
   })
 
   it('shows a centroid label as a location on job cards without an office address', () => {

@@ -6,7 +6,7 @@ import { ROLE_RULE_VERSION } from '../../src/data/roles/classifier'
 export const CURATION_PARSER_VERSIONS = {
   commonCrawl: '1.1.0',
   dolLca: '1.1.0',
-  candidateReview: '1.1.0',
+  candidateReview: '2.0.0',
 } as const
 
 export type CandidateStatus = 'nominated' | 'approved' | 'pending' | 'rejected'
@@ -32,13 +32,13 @@ export type CandidateRecord = {
 }
 
 export type CandidateFile = {
-  schemaVersion: 1
+  schemaVersion: 2
   reviewedOn: string
   candidates: CandidateRecord[]
 }
 
 export type CurationManifest = {
-  schemaVersion: 1
+  schemaVersion: 2
   runDate: string
   registryVersion: string
   parserVersions: typeof CURATION_PARSER_VERSIONS & {
@@ -177,7 +177,7 @@ export async function loadCandidateFile(path: string): Promise<CandidateFile> {
   const value: unknown = JSON.parse(await readFile(path, 'utf8'))
   const root = record(value, 'candidate file')
   onlyKeys(root, ['schemaVersion', 'reviewedOn', 'candidates'], 'candidate file')
-  if (root.schemaVersion !== 1) throw new Error('candidate file schemaVersion must be 1')
+  if (root.schemaVersion !== 2) throw new Error('candidate file schemaVersion must be 2')
   if (!Array.isArray(root.candidates)) throw new Error('candidate file candidates must be an array')
   const candidates = root.candidates.map(parseCandidate)
   const ids = new Set<string>()
@@ -197,7 +197,7 @@ export async function loadCandidateFile(path: string): Promise<CandidateFile> {
       throw new Error(`Unapproved candidate ${candidate.id} must record gate reasons`)
     }
   }
-  return { schemaVersion: 1, reviewedOn: date(root.reviewedOn, 'reviewedOn'), candidates }
+  return { schemaVersion: 2, reviewedOn: date(root.reviewedOn, 'reviewedOn'), candidates }
 }
 
 export async function loadManifest(path: string): Promise<CurationManifest> {
@@ -218,7 +218,7 @@ export async function loadManifest(path: string): Promise<CurationManifest> {
     ],
     'manifest',
   )
-  if (root.schemaVersion !== 1) throw new Error('manifest schemaVersion must be 1')
+  if (root.schemaVersion !== 2) throw new Error('manifest schemaVersion must be 2')
   const parserVersions = record(root.parserVersions, 'manifest.parserVersions')
   onlyKeys(
     parserVersions,
@@ -255,7 +255,7 @@ export async function loadManifest(path: string): Promise<CurationManifest> {
   const digest = string(root.candidatesSha256, 'candidatesSha256')
   if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error('candidatesSha256 must be SHA-256 hex')
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     runDate: date(root.runDate, 'runDate'),
     registryVersion: string(root.registryVersion, 'registryVersion'),
     parserVersions: expectedVersions,

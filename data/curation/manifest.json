@@ -1,11 +1,11 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "runDate": "2026-08-07",
   "registryVersion": "2026-08-07.1",
   "parserVersions": {
     "commonCrawl": "1.1.0",
     "dolLca": "1.1.0",
-    "candidateReview": "1.1.0",
+    "candidateReview": "2.0.0",
     "locationRules": "2026-08-06.1",
     "roleRules": "2026-08-07.1"
   },
@@ -106,5 +106,5 @@
     "data/curation/employer-seeds.json is the canonical source for persisted anchors and optional logo metadata.",
     "Checked-in evidence is time-scoped; explicit live review is required to revalidate current boards, roles, and exact-anchor evidence."
   ],
-  "candidatesSha256": "ae8c5fc8e40006f33bba7c424465de2d18a14895d899f7cff8302fe10c2a2fce"
+  "candidatesSha256": "fc92117510e4d02e7fef82091870b0dcfd6d95df390473e7f00f695df00c7785"
 }
