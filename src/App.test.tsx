@@ -1,14 +1,40 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FeedError, JobDataSource, JobDataState } from '@/data/job-boards/data-source'
+import {
+  OfficeViewProvider,
+  useOfficeViewState,
+  type MapCameraRequest,
+} from '@/components/map/office-view-context'
 import { testDataset } from '@/test/fixtures/job-dataset'
 import App from './App'
 
-vi.mock('@/components/map/job-map', () => ({
-  JobMap: () => <div data-testid="job-map">Map</div>,
-}))
+vi.mock('@/components/map/job-map', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/map/job-map')>()
+  return {
+    ...actual,
+    JobMap: ({
+      groups,
+      onSelectCompany,
+      selectedCompanyId,
+    }: ComponentProps<typeof actual.JobMap>) => (
+      <div data-testid="job-map">
+        {groups.map(({ company }) => (
+          <button
+            key={company.id}
+            type="button"
+            aria-pressed={company.id === selectedCompanyId}
+            onClick={() => onSelectCompany(company.id)}
+          >
+            Select {company.name} marker
+          </button>
+        ))}
+      </div>
+    ),
+  }
+})
 
 const googleMapsProviderSpy = vi.hoisted(() => vi.fn())
 
@@ -64,8 +90,35 @@ function createReadySource(): JobDataSource {
   }
 }
 
+function CameraStateProbe() {
+  const { cameraRequest } = useOfficeViewState()
+  return <div data-testid="camera-state">{JSON.stringify(cameraRequest ?? null)}</div>
+}
+
 function renderApp(jobDataSource: JobDataSource) {
-  return render(<App jobDataSource={jobDataSource} />)
+  return render(
+    <OfficeViewProvider>
+      <App jobDataSource={jobDataSource} />
+      <CameraStateProbe />
+    </OfficeViewProvider>,
+  )
+}
+
+function readCameraRequest(): MapCameraRequest | null {
+  return JSON.parse(screen.getByTestId('camera-state').textContent ?? 'null') as MapCameraRequest | null
+}
+
+async function findCompanyHeader(companyName: string): Promise<HTMLElement> {
+  const buttons = await screen.findAllByRole('button', { name: new RegExp(companyName) })
+  const header = buttons.find((button) => button.hasAttribute('aria-expanded'))
+  if (!header) throw new Error(`Could not find the ${companyName} company header`)
+  return header
+}
+
+async function flushAnimationFrame(): Promise<void> {
+  await act(async () => {
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+  })
 }
 
 function createDeferredSource() {
@@ -129,8 +182,16 @@ function setDesktop(matches: boolean) {
 describe('App', () => {
   beforeEach(() => {
     googleMapsProviderSpy.mockClear()
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(),
+    })
     setDesktop(false)
     window.history.replaceState(null, '', '/?q=Klaviyo')
+  })
+
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
   })
 
   it('renders a focused search result and updates the URL', async () => {
@@ -167,7 +228,7 @@ describe('App', () => {
     window.history.replaceState(null, '', '/')
     renderApp(createReadySource())
 
-    const companyHeader = await screen.findByRole('button', { name: /Squarespace/ })
+    const companyHeader = await findCompanyHeader('Squarespace')
     await user.click(companyHeader)
     expect(companyHeader).toHaveAttribute('aria-expanded', 'false')
 
@@ -175,7 +236,7 @@ describe('App', () => {
     expect(await screen.findByTestId('job-map')).toBeInTheDocument()
     await user.click(screen.getByRole('radio', { name: 'Show job list' }))
 
-    expect(screen.getByRole('button', { name: /Squarespace/ })).toHaveAttribute(
+    expect(await findCompanyHeader('Squarespace')).toHaveAttribute(
       'aria-expanded',
       'false',
     )
@@ -192,6 +253,11 @@ describe('App', () => {
     await user.click(initialJobTrigger)
 
     expect(screen.getByRole('complementary', { name: 'Job details' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Select Klaviyo marker' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(readCameraRequest()).toEqual({ kind: 'office', companyId: 'klaviyo', revision: 1 })
     const detailFocusTarget = container.querySelector<HTMLElement>('[data-job-detail-focus]')!
     expect(detailFocusTarget).toHaveFocus()
     expect(
@@ -215,13 +281,45 @@ describe('App', () => {
     })
   })
 
+  it('exits stale details and preserves marker focus when a different office marker is selected', async () => {
+    const user = userEvent.setup()
+    setDesktop(true)
+    window.history.replaceState(null, '', '/')
+    renderApp(createReadySource())
+
+    const oldJobTrigger = await screen.findByRole('button', {
+      name: 'Account Executive, Large Enterprise',
+    })
+    await user.click(oldJobTrigger)
+    expect(screen.getByRole('complementary', { name: 'Job details' })).toBeInTheDocument()
+    expect(readCameraRequest()).toEqual({ kind: 'office', companyId: 'klaviyo', revision: 1 })
+
+    const squarespaceMarker = await screen.findByRole('button', {
+      name: 'Select Squarespace marker',
+    })
+    await user.click(squarespaceMarker)
+
+    expect(screen.queryByRole('complementary', { name: 'Job details' })).not.toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: 'Job results' })).toBeInTheDocument()
+    expect(squarespaceMarker).toHaveAttribute('aria-pressed', 'true')
+    expect(readCameraRequest()).toEqual({
+      kind: 'office',
+      companyId: 'squarespace',
+      revision: 2,
+    })
+    await waitFor(() => expect(window.location.search).toBe('?company=squarespace'))
+    await flushAnimationFrame()
+    expect(squarespaceMarker).toHaveFocus()
+    expect(oldJobTrigger).not.toHaveFocus()
+  })
+
   it('preserves desktop company collapse state across detail navigation', async () => {
     const user = userEvent.setup()
     setDesktop(true)
     window.history.replaceState(null, '', '/')
     renderApp(createReadySource())
 
-    const companyHeader = await screen.findByRole('button', { name: /Squarespace/ })
+    const companyHeader = await findCompanyHeader('Squarespace')
     await user.click(companyHeader)
     expect(companyHeader).toHaveAttribute('aria-expanded', 'false')
 
@@ -230,7 +328,7 @@ describe('App', () => {
     )
     await user.click(screen.getByRole('button', { name: 'Back to results' }))
 
-    expect(screen.getByRole('button', { name: /Squarespace/ })).toHaveAttribute(
+    expect(await findCompanyHeader('Squarespace')).toHaveAttribute(
       'aria-expanded',
       'false',
     )

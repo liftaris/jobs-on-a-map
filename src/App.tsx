@@ -18,8 +18,13 @@ export type AppProps = {
 
 function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
   const search = useJobSearch(jobDataState.dataset, jobDataState.progress.complete)
-  const { clearCompany, selectJob: selectSearchJob, setQuery } = search
-  const { panToOffice } = useOfficeViewActions()
+  const {
+    clearCompany,
+    selectCompany: selectSearchCompany,
+    selectJob: selectSearchJob,
+    setQuery,
+  } = search
+  const { focusOffice } = useOfficeViewActions()
   const isDesktop = useMediaQuery('(min-width: 1024px)')
 
   const resetSearch = useCallback(() => {
@@ -27,10 +32,21 @@ function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
     clearCompany()
   }, [clearCompany, setQuery])
 
-  const selectJob = useCallback((job: Job) => {
-    selectSearchJob(job)
-    panToOffice(job.companyId)
-  }, [panToOffice, selectSearchJob])
+  const selectCompany = useCallback(
+    (companyId: string) => {
+      selectSearchCompany(companyId)
+      focusOffice(companyId)
+    },
+    [focusOffice, selectSearchCompany],
+  )
+
+  const selectJob = useCallback(
+    (job: Job) => {
+      selectSearchJob(job)
+      focusOffice(job.companyId)
+    },
+    [focusOffice, selectSearchJob],
+  )
 
   const workspaceProps = {
     groups: search.groups,
@@ -40,7 +56,7 @@ function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
     selectedJob: search.selectedJob,
     selectedJobCompany: search.selectedJobCompany,
     selectedCompanyJobs: search.selectedCompanyJobs,
-    onSelectCompany: search.selectCompany,
+    onSelectCompany: selectCompany,
     onClearCompany: search.clearCompany,
     onClearSelectedJob: search.clearSelectedJob,
     onReset: resetSearch,

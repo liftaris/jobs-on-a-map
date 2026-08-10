@@ -116,6 +116,7 @@ export function useJobSearch(dataset: Dataset, complete = true) {
     if (document.activeElement instanceof HTMLElement) {
       companyFocusReturnRef.current = document.activeElement
     }
+    setSelectedJobId(undefined)
     setFocusedCompanyId(nextCompanyId)
     setCompanyFocusRevision((revision) => revision + 1)
     setHighlightedCompanyId(nextCompanyId)
@@ -136,6 +137,8 @@ export function useJobSearch(dataset: Dataset, complete = true) {
     }
     jobFocusReturnIdRef.current = job.id
     setSelectedJobId(job.id)
+    setFocusedCompanyId(job.companyId)
+    setCompanyFocusRevision((revision) => revision + 1)
     setHighlightedCompanyId(job.companyId)
   }, [])
 
