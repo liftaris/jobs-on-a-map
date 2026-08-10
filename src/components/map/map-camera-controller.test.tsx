@@ -1,4 +1,5 @@
 import { render } from '@testing-library/react'
+import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Company, CompanyWithJobs } from '@/data/types'
@@ -260,6 +261,79 @@ describe('MapCameraController', () => {
 
     unmount()
     expect(listener?.remove).toHaveBeenCalledOnce()
+  })
+
+  it('keeps distinct-stack idle work live through the StrictMode effect lifecycle', () => {
+    const groups = [
+      makeGroup('acme', { lat: 40.7, lng: -74 }),
+      makeGroup('beta', { lat: 40.76, lng: -73.94 }),
+    ]
+    const request = {
+      kind: 'stack' as const,
+      companyIds: ['acme', 'beta'],
+      revision: 1,
+    }
+    const { rerender } = render(
+      <StrictMode>
+        <MapCameraController groups={groups} request={request} />
+      </StrictMode>,
+    )
+
+    expect(googleMockState.listeners.size).toBe(1)
+    const currentListener = [...googleMockState.listeners][0]?.listener
+
+    googleMockState.zoom = 12
+    fireIdle()
+
+    expect(googleMockState.setZoom).toHaveBeenCalledOnce()
+    expect(googleMockState.setZoom).toHaveBeenCalledWith(13)
+
+    const fitBoundsCallCount = googleMockState.fitBounds.mock.calls.length
+    rerender(
+      <StrictMode>
+        <MapCameraController
+          groups={[...groups]}
+          request={{ ...request, companyIds: [...request.companyIds] }}
+        />
+      </StrictMode>,
+    )
+
+    expect(googleMockState.fitBounds).toHaveBeenCalledTimes(fitBoundsCallCount)
+    expect(googleMockState.listeners.size).toBe(0)
+    expect(currentListener?.remove).toHaveBeenCalledOnce()
+  })
+
+  it('replaces pending distinct-stack idle work when groups change before idle', () => {
+    const groups = [
+      makeGroup('acme', { lat: 40.7, lng: -74 }),
+      makeGroup('beta', { lat: 40.76, lng: -73.94 }),
+    ]
+    const request = {
+      kind: 'stack' as const,
+      companyIds: ['acme', 'beta'],
+      revision: 1,
+    }
+    const { rerender, unmount } = render(
+      <MapCameraController groups={groups} request={request} />,
+    )
+    const oldListener = [...googleMockState.listeners][0]
+
+    rerender(<MapCameraController groups={[...groups]} request={request} />)
+
+    expect(oldListener?.listener.remove).toHaveBeenCalledOnce()
+    expect(googleMockState.listeners.has(oldListener!)).toBe(false)
+    expect(googleMockState.listeners.size).toBe(1)
+    const replacementListener = [...googleMockState.listeners][0]
+    expect(replacementListener).not.toBe(oldListener)
+
+    googleMockState.zoom = 12
+    fireIdle()
+
+    expect(googleMockState.setZoom).toHaveBeenCalledOnce()
+    expect(googleMockState.setZoom).toHaveBeenCalledWith(13)
+
+    unmount()
+    expect(replacementListener?.listener.remove).toHaveBeenCalledOnce()
   })
 
   it('does not lower a fitted stack zoom that already meets the floor', () => {

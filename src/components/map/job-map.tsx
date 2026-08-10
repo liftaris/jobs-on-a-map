@@ -511,6 +511,7 @@ function TestJobMap({
   ...props
 }: MarkerSurfaceProps & { cameraRequest?: MapCameraRequest }) {
   const mapSurfaceRef = useRef<HTMLDivElement>(null)
+  const handledRevisionRef = useRef<number | undefined>(undefined)
   const [viewport, setViewport] = useState<ViewportSize>({ width: 0, height: 0 })
   const [zoomLevel, setZoomLevel] = useState(0)
   const [cameraState, setCameraState] = useState<{
@@ -519,16 +520,23 @@ function TestJobMap({
   }>({ companyIds: [] })
 
   useEffect(() => {
-    if (!cameraRequest) return
+    if (!cameraRequest || handledRevisionRef.current === cameraRequest.revision) return
+    const availableCompanyIds = new Set(props.groups.map(({ company }) => company.id))
+    const resolvedCompanyIds =
+      cameraRequest.kind === 'stack'
+        ? cameraRequest.companyIds.filter((companyId) => availableCompanyIds.has(companyId))
+        : availableCompanyIds.has(cameraRequest.companyId)
+          ? [cameraRequest.companyId]
+          : []
+    if (resolvedCompanyIds.length === 0) return
+
     setCameraState({
       kind: cameraRequest.kind,
-      companyIds:
-        cameraRequest.kind === 'stack'
-          ? [...cameraRequest.companyIds]
-          : [cameraRequest.companyId],
+      companyIds: resolvedCompanyIds,
     })
     setZoomLevel((current) => Math.max(current, 2))
-  }, [cameraRequest])
+    handledRevisionRef.current = cameraRequest.revision
+  }, [cameraRequest, props.groups])
 
   useLayoutEffect(() => {
     const surface = mapSurfaceRef.current

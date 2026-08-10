@@ -151,6 +151,20 @@ function ExternalCameraControls() {
   )
 }
 
+function ExternalPendingCameraControls() {
+  const { focusOffice, focusStack } = useOfficeViewActions()
+  return (
+    <>
+      <button type="button" onClick={() => focusOffice('beta')}>
+        Focus missing Beta office
+      </button>
+      <button type="button" onClick={() => focusStack(['missing', 'beta'])}>
+        Focus unresolved company stack
+      </button>
+    </>
+  )
+}
+
 function makeJob(id: string, companyId: string): Job {
   return {
     id,
@@ -297,6 +311,62 @@ describe('JobMap', () => {
     await user.click(screen.getByRole('button', { name: 'Zoom Beta in 3D' }))
     await waitFor(() => {
       expect(map).toHaveAttribute('data-camera-kind', 'zoom-3d')
+      expect(map).toHaveAttribute('data-camera-company-ids', 'beta')
+      expect(map).toHaveAttribute('data-camera-zoom', '2')
+    })
+  })
+
+  it('keeps a missing office request pending until its group is available', async () => {
+    const user = userEvent.setup()
+    const renderMap = (groups: CompanyWithJobs[]) => (
+      <OfficeViewProvider>
+        <ExternalPendingCameraControls />
+        <JobMap {...defaultProps} groups={groups} />
+      </OfficeViewProvider>
+    )
+    const { rerender } = render(renderMap([makeGroup('acme', 'Acme Labs')]))
+    const map = screen.getByTestId('test-map')
+
+    await user.click(screen.getByRole('button', { name: 'Focus missing Beta office' }))
+
+    expect(map).not.toHaveAttribute('data-camera-kind')
+    expect(map).toHaveAttribute('data-camera-company-ids', '')
+    expect(map).toHaveAttribute('data-camera-zoom', '0')
+
+    rerender(
+      renderMap([makeGroup('acme', 'Acme Labs'), makeGroup('beta', 'Beta Systems')]),
+    )
+
+    await waitFor(() => {
+      expect(map).toHaveAttribute('data-camera-kind', 'office')
+      expect(map).toHaveAttribute('data-camera-company-ids', 'beta')
+      expect(map).toHaveAttribute('data-camera-zoom', '2')
+    })
+  })
+
+  it('keeps a zero-resolution stack pending and records only resolved IDs', async () => {
+    const user = userEvent.setup()
+    const renderMap = (groups: CompanyWithJobs[]) => (
+      <OfficeViewProvider>
+        <ExternalPendingCameraControls />
+        <JobMap {...defaultProps} groups={groups} />
+      </OfficeViewProvider>
+    )
+    const { rerender } = render(renderMap([makeGroup('acme', 'Acme Labs')]))
+    const map = screen.getByTestId('test-map')
+
+    await user.click(screen.getByRole('button', { name: 'Focus unresolved company stack' }))
+
+    expect(map).not.toHaveAttribute('data-camera-kind')
+    expect(map).toHaveAttribute('data-camera-company-ids', '')
+    expect(map).toHaveAttribute('data-camera-zoom', '0')
+
+    rerender(
+      renderMap([makeGroup('acme', 'Acme Labs'), makeGroup('beta', 'Beta Systems')]),
+    )
+
+    await waitFor(() => {
+      expect(map).toHaveAttribute('data-camera-kind', 'stack')
       expect(map).toHaveAttribute('data-camera-company-ids', 'beta')
       expect(map).toHaveAttribute('data-camera-zoom', '2')
     })

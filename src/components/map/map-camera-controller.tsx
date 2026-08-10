@@ -103,8 +103,8 @@ export function MapCameraController({ groups, request }: MapCameraControllerProp
     const idleListener = google.maps.event.addListenerOnce(map, 'idle', () => {
       const fittedZoom = map.getZoom() ?? DEFAULT_MAP_ZOOM
       if (fittedZoom < STACK_EXPANSION_ZOOM) map.setZoom(STACK_EXPANSION_ZOOM)
+      handledRevisionRef.current = request.revision
     })
-    handledRevisionRef.current = request.revision
 
     return () => idleListener.remove()
   }, [groups, map, request])
