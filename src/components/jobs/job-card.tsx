@@ -58,7 +58,7 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
     >
       <div
         data-job-row-heading
-        className="flex min-w-0 flex-col items-start gap-1 @xs/job-card:flex-row @xs/job-card:justify-between @xs/job-card:gap-3"
+        className="flex min-w-0 flex-col items-start gap-1 @sm/job-card:flex-row @sm/job-card:justify-between @sm/job-card:gap-3"
       >
         <h3 className="min-w-0 flex-1 text-sm font-semibold leading-5">
           <button
@@ -99,11 +99,11 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
 
       <div
         data-job-row-actions
-        className="mt-3 flex min-w-0 flex-col items-stretch gap-2 @xs/job-card:flex-row @xs/job-card:items-center @xs/job-card:justify-between"
+        className="mt-3 flex min-w-0 flex-col items-stretch gap-2 @sm/job-card:flex-row @sm/job-card:items-center @sm/job-card:justify-between"
       >
         <Button
           asChild
-          className="w-full justify-between @xs/job-card:w-auto"
+          className="w-full justify-between @sm/job-card:w-auto"
           size="xs"
           variant="ghost"
         >
@@ -114,7 +114,7 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
         </Button>
         <Button
           data-job-trigger-id={job.id}
-          className="w-full justify-between @xs/job-card:w-auto"
+          className="w-full justify-between @sm/job-card:w-auto"
           size="xs"
           variant="ghost"
           onClick={() => onSelect(job)}

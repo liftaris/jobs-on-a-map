@@ -40,7 +40,7 @@ export function CompanyGroupHeader({
         data-job-list-navigation-target
         aria-expanded={expanded}
         aria-controls={`company-jobs-${company.id}`}
-        className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-t-[inherit] px-3 py-3 text-left text-foreground outline-none transition-colors hover:bg-muted/55 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none @xs/company-header:grid-cols-[auto_minmax(0,1fr)_auto_auto]"
+        className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-t-[inherit] px-3 py-3 text-left text-foreground outline-none transition-colors hover:bg-muted/55 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none @sm/company-header:grid-cols-[auto_minmax(0,1fr)_auto_auto]"
         onClick={onToggle}
         onPointerEnter={() => onHighlight(company.id)}
         onPointerLeave={(event) => {
@@ -51,7 +51,7 @@ export function CompanyGroupHeader({
           if (!event.currentTarget.contains(event.relatedTarget)) onHighlight(undefined)
         }}
       >
-        <Avatar className="row-span-2 size-9 shrink-0 rounded-lg bg-background ring-1 ring-border @xs/company-header:row-span-1">
+        <Avatar className="row-span-2 size-9 shrink-0 rounded-lg bg-background ring-1 ring-border @sm/company-header:row-span-1">
           <AvatarImage className="object-contain p-1" src={company.logoPath} alt="" />
           <AvatarFallback className="rounded-lg font-mono text-[10px]">
             {initials(company.name)}
@@ -70,14 +70,14 @@ export function CompanyGroupHeader({
         </span>
         <Badge
           variant="secondary"
-          className="col-start-2 row-start-2 shrink-0 justify-self-start font-mono text-[10px] @xs/company-header:col-start-3 @xs/company-header:row-start-1"
+          className="col-start-2 row-start-2 shrink-0 justify-self-start font-mono text-[10px] @sm/company-header:col-start-3 @sm/company-header:row-start-1"
         >
           {jobCount} {jobCount === 1 ? 'job' : 'jobs'}
         </Badge>
         <ChevronDownIcon
           aria-hidden="true"
           className={cn(
-            'col-start-3 row-span-2 row-start-1 size-4 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none @xs/company-header:col-start-4 @xs/company-header:row-span-1',
+            'col-start-3 row-span-2 row-start-1 size-4 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none @sm/company-header:col-start-4 @sm/company-header:row-span-1',
             !expanded && '-rotate-90',
           )}
         />

@@ -131,6 +131,44 @@ test.describe('job map workflow', () => {
     expect(visibleIds).toContain(focusedId)
   })
 
+  test('minimum desktop rail keeps cards compact and inside the map boundary', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop-chromium', 'Desktop-specific geometry check')
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await page.goto('/?q=Klaviyo')
+
+    const rail = page.getByRole('complementary', { name: 'Job results' })
+    const map = page.getByLabel('Company office map')
+    const companyHeader = page.locator('[data-company-header] > button').first()
+    const jobRow = page.locator('[data-job-row]').first()
+    await expect(rail).toBeVisible()
+    await expect(map).toBeVisible()
+
+    await expect.poll(() => renderedGridColumnCount(companyHeader)).toBe(3)
+    await expect
+      .poll(() => renderedFlexDirection(jobRow.locator('[data-job-row-heading]')))
+      .toBe('column')
+    await expect
+      .poll(() => renderedFlexDirection(jobRow.locator('[data-job-row-actions]')))
+      .toBe('column')
+
+    const geometry = await page.evaluate(() => {
+      const rail = document.querySelector<HTMLElement>('aside[aria-label="Job results"]')!
+      const map = document.querySelector<HTMLElement>('section[aria-label="Company office map"]')!
+      const railRect = rail.getBoundingClientRect()
+      const mapRect = map.getBoundingClientRect()
+      const overflow = Array.from(
+        rail.querySelectorAll<HTMLElement>('[data-company-header], [data-job-row]'),
+      ).some((element) => element.getBoundingClientRect().right > railRect.right + 0.5)
+      return {
+        railRight: railRect.right,
+        mapLeft: mapRect.left,
+        overflow,
+      }
+    })
+    expect(Math.abs(geometry.railRight - geometry.mapLeft)).toBeLessThan(1)
+    expect(geometry.overflow).toBe(false)
+  })
+
   test('desktop search, map focus, and canonical job details', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop-chromium', 'Desktop-specific flow')
     await page.goto('/?q=Klaviyo')
