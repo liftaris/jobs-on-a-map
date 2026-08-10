@@ -2,47 +2,27 @@
 
 These scripts build a dated candidate universe and deterministically generate the production registry. The current generated artifact contains 37 supported employers and has no legacy 20-company ceiling.
 
-## Approval gates
+## Candidate approval
 
-Every generated employer requires:
+The candidate artifact is limited to employer discovery. Approval requires:
 
-1. A current anonymous Greenhouse, Ashby, or Lever board supported by the Worker adapters.
-2. At least one current five-borough role that passes the versioned technical-role classifier.
-3. Either an exact verified/corroborated/likely address or an explicit borough/NYC centroid supported by posting-location evidence.
-4. Reviewed NYC coordinates. Logos are optional; verified local assets retain SHA-256, media type, and dimensions.
-5. Canonical provider job URLs. No descriptions, raw payloads, application forms, or inferred compensation are retained.
+1. A resolved employer identity.
+2. A current anonymous Greenhouse, Ashby, or Lever board supported by the Worker adapters.
+3. At least one current five-borough role that passes the versioned technical-role classifier.
 
-An anchor never proves that a role is assigned to that point. Centroids carry no street address and exact points retain their evidence confidence.
+Candidate approval does not approve an anchor or logo. Canonical provider job URLs are retained as representative-role evidence; descriptions, raw payloads, application forms, and inferred compensation are not.
 
-## Public office-address nomination sources
+## Persisted anchor workflow
 
-| Source | Useful fields | Meaning | JOAM use |
-|---|---|---|---|
-| [NYC SBS Certified Business List `ci93-uc8s`](https://data.cityofnewyork.us/d/ci93-uc8s) | Business/mailing address, website, borough, coordinates, BIN, BBL | Certified-business address | High-value nomination and domain join for covered firms |
-| [NYC DCWP Issued Licenses `w7w3-xahh`](https://data.cityofnewyork.us/d/w7w3-xahh) | Licensed business name, complete premises address, coordinates | Licensed premises, limited business categories | Nomination/corroboration only |
-| [NYS Active Corporations `n9v6-gdp6`](https://data.ny.gov/d/n9v6-gdp6) | Legal name, DOS ID, filing location fields | Often process/registration address; physical-location coverage is limited | Legal-name/ID join, not office proof |
-| [NYS Corporation Address History `2tms-hftb`](https://data.ny.gov/d/2tms-hftb) | DOS ID and address type | Service of process, agent, CEO, or principal executive office | Prioritize address type 4, then verify on employer domain |
-| [GLEIF LEI API](https://api.gleif.org/api/v1/lei-records) | Legal and headquarters address, LEI, registration IDs, update dates | Explicit headquarters when populated, but may be stale or wrong | Strong nomination/corroboration |
-| [SEC EDGAR Submissions](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) | CIK, EIN, business/mailing address, filings | Filer metadata; a filing cover page may explicitly say principal executive office | Strong regulatory corroboration |
-| [DOL OFLC disclosure data](https://www.dol.gov/agencies/eta/foreign-labor/performance) | Employer, FEIN, SOC, worksite, secondary entity | Employment/worksite signal, not an employer office | Candidate-universe discovery only |
-| [Built In NYC](https://www.builtinnyc.com/companies) | Company identity, profile, city/location, official website link | Third-party company directory; exact street addresses are inconsistent | Manual nomination/domain discovery only |
+`data/curation/employer-seeds.json` is the sole persisted source for employer anchors. For a seed that still uses a centroid, research stops at the first plausible exact NYC office result and records it in a temporary input under `.curation/`, for example `.curation/office-addresses-2026-08-09.json`. Apply it with:
 
-Built In is not the bulk address source it first appears to be. Sample public profiles consistently exposed company and city/location context and linked official websites, but did not reliably expose exact street addresses. Built In's current terms also restrict crawling/scraping and copying substantial site content. Do not automate or redistribute its profiles. A reviewer may use a public profile to discover an employer domain, then the pipeline continues only against permitted public datasets and the employer's own site.
+```bash
+bun run curate:apply-office-addresses -- --input .curation/office-addresses-2026-08-09.json
+```
 
-Checkbook NYC is useful for vendor/payee identity and spend, but its documented feeds do not expose a general vendor-address field. WARN data describes impacted work sites. PLUTO/DOB/DOF describe buildings, parcels, permits, or owners rather than a complete tenant directory. None is a general technology-office registry.
+The command validates the complete input, then atomically changes accepted centroid anchors to `exact / likely`. Seeds that already have an exact anchor are skipped: automatic runs do not re-search or replace them. No second-source or logo gate blocks a plausible result. Ambiguous or missing results remain centroids rather than receiving a synthesized street address.
 
-## Exact-address and centroid selection
-
-For each nominated domain:
-
-1. Read `robots.txt` and sitemap declarations.
-2. Enumerate a bounded set of same-domain pages from sitemaps and common paths: `contact`, `locations`, `offices`, `about`, `careers`, `privacy`, `terms`, `legal`, and `imprint`.
-3. Extract visible text, JSON-LD `Organization`/`PostalAddress`, and structured footer addresses.
-4. Compare a normalized exact-address candidate from SBS, GLEIF, SEC, NYS, DOL, or manual Built In review.
-5. Preserve source URLs, evidence kinds, confidence, and review date.
-6. If no exact candidate survives, use the accepted posting's borough centroid or NYC centroid without synthesizing a street.
-
-Respect robots and explicit site terms. Do not enumerate undocumented private APIs, bypass bot controls, or search private browser requests.
+An anchor never proves that a role is assigned to that point. Exact anchors retain their source evidence and confidence; centroids carry no street address.
 
 ## Commands
 
@@ -105,8 +85,9 @@ The standard-library XLSX reader joins each complete disclosure/worksite pair by
 
 ## Checked-in artifacts
 
-- `data/curation/manifest.json`: pinned source URLs, sizes, digests, parser/rule versions, and limitations.
-- `data/curation/employer-seeds.json`: strict board, representative-role, anchor, and evidence inputs.
+- `data/curation/candidates.json`: employer identity, supported-board, and current representative-role review only; it does not approve anchors or logos.
+- `data/curation/manifest.json`: pinned discovery source URLs, sizes, digests, parser/rule versions, approval policy, and limitations.
+- `data/curation/employer-seeds.json`: the sole canonical persisted anchor source plus strict board, representative-role, evidence, and optional logo inputs.
 - `data/registry/employers.json`: deterministic generated 37-employer production registry.
 - `data/registry/manifest.json`: minimum count and SHA-256 integrity metadata.
 - `src/data/approved-employer-registry.ts`: strict generated-artifact import boundary.

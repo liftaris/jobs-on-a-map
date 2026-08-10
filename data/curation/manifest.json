@@ -30,7 +30,10 @@
     "release": "FY2025 Q1-Q4 final annual union",
     "retrievedOn": "2026-08-07",
     "joinKey": "CASE_NUMBER",
-    "technicalSocPrefixes": ["15-", "17-"],
+    "technicalSocPrefixes": [
+      "15-",
+      "17-"
+    ],
     "quarters": [
       {
         "quarter": "FY2025 Q1",
@@ -89,70 +92,19 @@
     "candidateCount": 4296,
     "outputSha256": "45df8385cc7511c3e4d5179c9277da33b997bc4c227f57c038656e5cd935c124"
   },
-  "officeNominationSources": [
-    {
-      "name": "NYC SBS Certified Business List",
-      "url": "https://data.cityofnewyork.us/resource/ci93-uc8s.json",
-      "datasetId": "ci93-uc8s",
-      "addressSemantics": "certified business address",
-      "approvalGrade": false
-    },
-    {
-      "name": "NYC DCWP Issued Licenses",
-      "url": "https://data.cityofnewyork.us/resource/w7w3-xahh.json",
-      "datasetId": "w7w3-xahh",
-      "addressSemantics": "licensed premises",
-      "approvalGrade": false
-    },
-    {
-      "name": "NYS Active Corporations",
-      "url": "https://data.ny.gov/resource/n9v6-gdp6.json",
-      "datasetId": "n9v6-gdp6",
-      "addressSemantics": "entity filing address; often process or registration address",
-      "approvalGrade": false
-    },
-    {
-      "name": "NYS Corporation Address History",
-      "url": "https://data.ny.gov/resource/2tms-hftb.json",
-      "datasetId": "2tms-hftb",
-      "addressSemantics": "service, registered agent, CEO, or principal executive office by address type",
-      "approvalGrade": false
-    },
-    {
-      "name": "GLEIF LEI",
-      "url": "https://api.gleif.org/api/v1/lei-records",
-      "datasetId": null,
-      "addressSemantics": "legal and headquarters addresses",
-      "approvalGrade": false
-    },
-    {
-      "name": "SEC EDGAR Submissions",
-      "url": "https://data.sec.gov/submissions/",
-      "datasetId": null,
-      "addressSemantics": "filer business and mailing address; underlying filing may identify principal executive office",
-      "approvalGrade": false
-    },
-    {
-      "name": "Built In NYC",
-      "url": "https://www.builtinnyc.com/companies",
-      "datasetId": null,
-      "addressSemantics": "company and city/location nomination; exact street addresses are inconsistent",
-      "approvalGrade": false
-    }
-  ],
   "approvalPolicy": {
     "requiresSupportedAnonymousBoard": true,
     "requiresCurrentEligibleNycRole": true,
-    "requiresEmployerOwnedExactAddress": true,
-    "requiresLocalEmployerLogo": true,
-    "thirdPartyDirectoriesNominateOnly": true
+    "requiresResolvedEmployerIdentity": true,
+    "anchorSource": "data/curation/employer-seeds.json",
+    "logoPolicy": "optional"
   },
   "limitations": [
     "The candidate universe is a finite dated union, not all NYC employers.",
-    "DOL worksites and job location labels do not prove an employer office.",
-    "Legal, registered-agent, licensing, and vendor addresses may not be staffed offices.",
-    "Built In, GLEIF, SEC metadata, NYC/NYS datasets, geocoders, and search snippets nominate or corroborate; they do not bypass employer-owned address review.",
-    "Provider postings and office evidence are revalidated before registry promotion."
+    "Discovery inputs nominate employer and board identities; candidate approval still requires a resolved employer identity, a supported anonymous board, and a current eligible NYC role.",
+    "The candidate artifact does not approve anchors or logos.",
+    "data/curation/employer-seeds.json is the canonical source for persisted anchors and optional logo metadata.",
+    "Checked-in evidence is time-scoped; explicit live review is required to revalidate current boards, roles, and exact-anchor evidence."
   ],
-  "candidatesSha256": "43fa701cc21d5d3380de16a60fb92f5fa455cb6cd0c1a72fc236d7c2a36efb5a"
+  "candidatesSha256": "ae8c5fc8e40006f33bba7c424465de2d18a14895d899f7cff8302fe10c2a2fce"
 }

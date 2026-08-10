@@ -10,13 +10,7 @@ export const CURATION_PARSER_VERSIONS = {
 } as const
 
 export type CandidateStatus = 'nominated' | 'approved' | 'pending' | 'rejected'
-export type CandidateReason =
-  | 'board-unverified'
-  | 'no-current-eligible-role'
-  | 'exact-address-missing'
-  | 'office-source-missing'
-  | 'logo-source-missing'
-  | 'coordinates-unreviewed'
+export type CandidateReason = 'board-unverified' | 'no-current-eligible-role'
 
 export type CandidateRecord = {
   id: string
@@ -34,9 +28,6 @@ export type CandidateRecord = {
     ruleId: string
     ruleVersion: string
   } | null
-  officeAddress: string | null
-  addressEvidenceNeedle: string | null
-  evidenceUrls: string[]
   reasons: CandidateReason[]
 }
 
@@ -54,6 +45,13 @@ export type CurationManifest = {
     locationRules: string
     roleRules: string
   }
+  approvalPolicy: {
+    requiresSupportedAnonymousBoard: true
+    requiresCurrentEligibleNycRole: true
+    requiresResolvedEmployerIdentity: true
+    anchorSource: 'data/curation/employer-seeds.json'
+    logoPolicy: 'optional'
+  }
   candidatesSha256: string
   limitations: string[]
 }
@@ -61,11 +59,15 @@ export type CurationManifest = {
 const CANDIDATE_REASONS = new Set<CandidateReason>([
   'board-unverified',
   'no-current-eligible-role',
-  'exact-address-missing',
-  'office-source-missing',
-  'logo-source-missing',
-  'coordinates-unreviewed',
 ])
+
+const APPROVAL_POLICY: CurationManifest['approvalPolicy'] = {
+  requiresSupportedAnonymousBoard: true,
+  requiresCurrentEligibleNycRole: true,
+  requiresResolvedEmployerIdentity: true,
+  anchorSource: 'data/curation/employer-seeds.json',
+  logoPolicy: 'optional',
+}
 
 function record(value: unknown, label: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -122,9 +124,6 @@ function parseCandidate(value: unknown, index: number): CandidateRecord {
       'provider',
       'boardId',
       'representativeJob',
-      'officeAddress',
-      'addressEvidenceNeedle',
-      'evidenceUrls',
       'reasons',
     ],
     `candidates[${index}]`,
@@ -170,14 +169,6 @@ function parseCandidate(value: unknown, index: number): CandidateRecord {
     provider: provider as CandidateRecord['provider'],
     boardId: nullableString(item.boardId, `candidates[${index}].boardId`),
     representativeJob,
-    officeAddress: nullableString(item.officeAddress, `candidates[${index}].officeAddress`),
-    addressEvidenceNeedle: nullableString(
-      item.addressEvidenceNeedle,
-      `candidates[${index}].addressEvidenceNeedle`,
-    ),
-    evidenceUrls: stringArray(item.evidenceUrls, `candidates[${index}].evidenceUrls`).map(
-      (url, urlIndex) => httpsUrl(url, `candidates[${index}].evidenceUrls[${urlIndex}]`),
-    ),
     reasons: reasons as CandidateReason[],
   }
 }
@@ -198,9 +189,6 @@ export async function loadCandidateFile(path: string): Promise<CandidateFile> {
       (candidate.representativeJob === null ||
         candidate.provider === null ||
         candidate.boardId === null ||
-        candidate.officeAddress === null ||
-        candidate.addressEvidenceNeedle === null ||
-        candidate.evidenceUrls.length === 0 ||
         candidate.reasons.length > 0)
     ) {
       throw new Error(`Approved candidate ${candidate.id} is missing approval evidence`)
@@ -224,7 +212,6 @@ export async function loadManifest(path: string): Promise<CurationManifest> {
       'parserVersions',
       'commonCrawl',
       'dolLca',
-      'officeNominationSources',
       'approvalPolicy',
       'limitations',
       'candidatesSha256',
@@ -254,14 +241,16 @@ export async function loadManifest(path: string): Promise<CurationManifest> {
     [
       'requiresSupportedAnonymousBoard',
       'requiresCurrentEligibleNycRole',
-      'requiresEmployerOwnedExactAddress',
-      'requiresLocalEmployerLogo',
-      'thirdPartyDirectoriesNominateOnly',
+      'requiresResolvedEmployerIdentity',
+      'anchorSource',
+      'logoPolicy',
     ],
     'manifest.approvalPolicy',
   )
-  if (Object.values(approvalPolicy).some((value) => value !== true)) {
-    throw new Error('manifest.approvalPolicy gates must all be true')
+  for (const [name, expected] of Object.entries(APPROVAL_POLICY)) {
+    if (approvalPolicy[name] !== expected) {
+      throw new Error(`manifest.approvalPolicy.${name} must equal ${String(expected)}`)
+    }
   }
   const digest = string(root.candidatesSha256, 'candidatesSha256')
   if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error('candidatesSha256 must be SHA-256 hex')
@@ -270,6 +259,7 @@ export async function loadManifest(path: string): Promise<CurationManifest> {
     runDate: date(root.runDate, 'runDate'),
     registryVersion: string(root.registryVersion, 'registryVersion'),
     parserVersions: expectedVersions,
+    approvalPolicy: APPROVAL_POLICY,
     candidatesSha256: digest,
     limitations: stringArray(root.limitations, 'limitations'),
   }

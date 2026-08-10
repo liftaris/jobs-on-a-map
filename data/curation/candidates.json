@@ -17,11 +17,6 @@
         "ruleId": "include.data-ai",
         "ruleVersion": "2026-08-07.1"
       },
-      "officeAddress": "55 Hudson Yards, 10th Floor, New York, NY 10001",
-      "addressEvidenceNeedle": "55 Hudson Yards",
-      "evidenceUrls": [
-        "https://point72.com/locations/"
-      ],
       "reasons": []
     },
     {
@@ -39,12 +34,6 @@
         "ruleId": "include.it-qa",
         "ruleVersion": "2026-08-07.1"
       },
-      "officeAddress": "75 Varick Street, Floor 9, New York, NY 10013",
-      "addressEvidenceNeedle": "75 Varick Street, Floor 9",
-      "evidenceUrls": [
-        "https://www.mammothbrands.com/termsofuse",
-        "https://www.mammothbrands.com/news/press-release-harry-s-inc-rebrands-as-mammoth-brands-to-reflect-growing-portfolio-of-brands"
-      ],
       "reasons": [],
       "aliases": [
         "Harry's",
@@ -66,11 +55,6 @@
         "ruleId": "include.engineering",
         "ruleVersion": "2026-08-07.1"
       },
-      "officeAddress": "620 8th Avenue, 45th Floor, New York, NY 10018",
-      "addressEvidenceNeedle": "620 8th Ave 45th Floor",
-      "evidenceUrls": [
-        "https://www.datadoghq.com/about/contact/"
-      ],
       "reasons": []
     },
     {
@@ -88,11 +72,6 @@
         "ruleId": "include.security",
         "ruleVersion": "2026-08-07.1"
       },
-      "officeAddress": "1633 Broadway, 38th Floor, New York, NY 10019",
-      "addressEvidenceNeedle": "1633 Broadway, 38th Floor",
-      "evidenceUrls": [
-        "https://www.mongodb.com/company/office-locations"
-      ],
       "reasons": []
     },
     {
@@ -110,11 +89,6 @@
         "ruleId": "include.engineering",
         "ruleVersion": "2026-08-07.1"
       },
-      "officeAddress": "28 West 23rd Street, Floor 2, New York, NY 10010",
-      "addressEvidenceNeedle": "28 West 23rd Street, Floor 2",
-      "evidenceUrls": [
-        "https://ramp.com/careers"
-      ],
       "reasons": []
     },
     {
@@ -132,11 +106,6 @@
         "ruleId": "include.data-ai",
         "ruleVersion": "2026-08-07.1"
       },
-      "officeAddress": "4 World Trade Center, New York, NY 10007",
-      "addressEvidenceNeedle": "4 World Trade Centre",
-      "evidenceUrls": [
-        "https://www.lifeatspotify.com/find-your-team/locations/new-york"
-      ],
       "reasons": []
     },
     {
@@ -146,12 +115,6 @@
       "provider": "greenhouse",
       "boardId": "nytco",
       "representativeJob": null,
-      "officeAddress": "620 Eighth Avenue, New York, NY 10018",
-      "addressEvidenceNeedle": "620 Eighth Avenue",
-      "evidenceUrls": [
-        "https://help.nytimes.com/policies/115014893428-Terms-of-Service",
-        "https://help.nytimes.com/policies/10940941449492-The-New-York-Times-Company-Privacy-Policy"
-      ],
       "reasons": [
         "board-unverified",
         "no-current-eligible-role"
@@ -164,12 +127,6 @@
       "provider": "greenhouse",
       "boardId": "appboy",
       "representativeJob": null,
-      "officeAddress": "28 East 28th Street, Floor 12, New York, NY 10016",
-      "addressEvidenceNeedle": "28 E. 28th St., Floor 12",
-      "evidenceUrls": [
-        "https://www.braze.com/company/contact",
-        "https://www.braze.com/company/legal/privacy"
-      ],
       "reasons": [
         "board-unverified",
         "no-current-eligible-role"
@@ -182,11 +139,6 @@
       "provider": "lever",
       "boardId": "soundcloud71",
       "representativeJob": null,
-      "officeAddress": "2 Gansevoort Street, 6th Floor, New York, NY 10014",
-      "addressEvidenceNeedle": "2 Gansevoort St, 6th Floor",
-      "evidenceUrls": [
-        "https://soundcloud.com/terms-of-use"
-      ],
       "reasons": [
         "board-unverified",
         "no-current-eligible-role"
@@ -199,16 +151,9 @@
       "provider": null,
       "boardId": null,
       "representativeJob": null,
-      "officeAddress": null,
-      "addressEvidenceNeedle": null,
-      "evidenceUrls": [],
       "reasons": [
         "board-unverified",
-        "no-current-eligible-role",
-        "exact-address-missing",
-        "office-source-missing",
-        "logo-source-missing",
-        "coordinates-unreviewed"
+        "no-current-eligible-role"
       ]
     },
     {
@@ -218,16 +163,9 @@
       "provider": null,
       "boardId": null,
       "representativeJob": null,
-      "officeAddress": null,
-      "addressEvidenceNeedle": null,
-      "evidenceUrls": [],
       "reasons": [
         "board-unverified",
-        "no-current-eligible-role",
-        "exact-address-missing",
-        "office-source-missing",
-        "logo-source-missing",
-        "coordinates-unreviewed"
+        "no-current-eligible-role"
       ]
     },
     {
@@ -237,16 +175,9 @@
       "provider": null,
       "boardId": null,
       "representativeJob": null,
-      "officeAddress": null,
-      "addressEvidenceNeedle": null,
-      "evidenceUrls": [],
       "reasons": [
         "board-unverified",
-        "no-current-eligible-role",
-        "exact-address-missing",
-        "office-source-missing",
-        "logo-source-missing",
-        "coordinates-unreviewed"
+        "no-current-eligible-role"
       ]
     },
     {
@@ -256,16 +187,9 @@
       "provider": null,
       "boardId": null,
       "representativeJob": null,
-      "officeAddress": null,
-      "addressEvidenceNeedle": null,
-      "evidenceUrls": [],
       "reasons": [
         "board-unverified",
-        "no-current-eligible-role",
-        "exact-address-missing",
-        "office-source-missing",
-        "logo-source-missing",
-        "coordinates-unreviewed"
+        "no-current-eligible-role"
       ]
     },
     {
@@ -275,16 +199,9 @@
       "provider": null,
       "boardId": null,
       "representativeJob": null,
-      "officeAddress": null,
-      "addressEvidenceNeedle": null,
-      "evidenceUrls": [],
       "reasons": [
         "board-unverified",
-        "no-current-eligible-role",
-        "exact-address-missing",
-        "office-source-missing",
-        "logo-source-missing",
-        "coordinates-unreviewed"
+        "no-current-eligible-role"
       ]
     }
   ]
