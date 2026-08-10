@@ -9,11 +9,15 @@ import {
 } from 'react'
 
 export type OfficeViewMode = 'map' | 'street-view'
-export type MapCameraRequest = {
-  companyId: string
-  kind: 'pan' | 'zoom-3d'
-  revision: number
-}
+export type MapCameraRequest =
+  | { kind: 'office'; companyId: string; revision: number }
+  | { kind: 'stack'; companyIds: string[]; revision: number }
+  | { kind: 'zoom-3d'; companyId: string; revision: number }
+
+type MapCameraIntent =
+  | { kind: 'office'; companyId: string }
+  | { kind: 'stack'; companyIds: string[] }
+  | { kind: 'zoom-3d'; companyId: string }
 
 export type OfficeViewStateValue = {
   mode: OfficeViewMode
@@ -22,7 +26,8 @@ export type OfficeViewStateValue = {
 }
 
 export type OfficeViewActions = {
-  panToOffice: (companyId: string) => void
+  focusOffice: (companyId: string) => void
+  focusStack: (companyIds: readonly string[]) => void
   zoomToOffice: (companyId: string) => void
   openStreetView: (companyId: string) => void
   showMap: () => void
@@ -37,7 +42,8 @@ const fallbackOfficeViewState: OfficeViewStateValue = {
 }
 
 const fallbackOfficeViewActions: OfficeViewActions = {
-  panToOffice: () => undefined,
+  focusOffice: () => undefined,
+  focusStack: () => undefined,
   zoomToOffice: () => undefined,
   openStreetView: () => undefined,
   showMap: () => undefined,
@@ -50,17 +56,21 @@ export function OfficeViewProvider({ children }: PropsWithChildren) {
   const [state, setState] = useState<OfficeViewState>({ mode: 'map' })
   const [cameraRequest, setCameraRequest] = useState<MapCameraRequest>()
   const cameraRevisionRef = useRef(0)
-  const requestCamera = useCallback((companyId: string, kind: MapCameraRequest['kind']) => {
+  const requestCamera = useCallback((intent: MapCameraIntent) => {
     cameraRevisionRef.current += 1
     setState({ mode: 'map' })
-    setCameraRequest({ companyId, kind, revision: cameraRevisionRef.current })
+    setCameraRequest({ ...intent, revision: cameraRevisionRef.current })
   }, [])
-  const panToOffice = useCallback(
-    (companyId: string) => requestCamera(companyId, 'pan'),
+  const focusOffice = useCallback(
+    (companyId: string) => requestCamera({ kind: 'office', companyId }),
+    [requestCamera],
+  )
+  const focusStack = useCallback(
+    (companyIds: readonly string[]) => requestCamera({ kind: 'stack', companyIds: [...companyIds] }),
     [requestCamera],
   )
   const zoomToOffice = useCallback(
-    (companyId: string) => requestCamera(companyId, 'zoom-3d'),
+    (companyId: string) => requestCamera({ kind: 'zoom-3d', companyId }),
     [requestCamera],
   )
   const openStreetView = useCallback((companyId: string) => {
@@ -76,12 +86,13 @@ export function OfficeViewProvider({ children }: PropsWithChildren) {
   )
   const actions = useMemo<OfficeViewActions>(
     () => ({
-      panToOffice,
+      focusOffice,
+      focusStack,
       zoomToOffice,
       openStreetView,
       showMap,
     }),
-    [openStreetView, panToOffice, showMap, zoomToOffice],
+    [focusOffice, focusStack, openStreetView, showMap, zoomToOffice],
   )
 
   return (
