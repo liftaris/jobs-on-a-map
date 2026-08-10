@@ -84,6 +84,7 @@ export const MobileWorkspace = memo(function MobileWorkspace(props: MobileWorksp
         <Activity mode={props.view === 'list' ? 'visible' : 'hidden'}>
           <JobList
             groups={props.groups}
+            active={props.view === 'list'}
             selectedCompanyId={props.selectedCompanyId}
             companyFocusRevision={props.companyFocusRevision}
             onReset={props.onReset}

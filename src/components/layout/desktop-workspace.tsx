@@ -41,6 +41,7 @@ export const DesktopWorkspace = memo(function DesktopWorkspace(props: DesktopWor
         <Activity mode={detailOpen ? 'hidden' : 'visible'}>
           <JobList
             groups={props.groups}
+            active={!detailOpen}
             selectedCompanyId={props.selectedCompanyId}
             companyFocusRevision={props.companyFocusRevision}
             onReset={props.onReset}

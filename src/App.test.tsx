@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -37,6 +37,7 @@ vi.mock('@/components/map/job-map', async (importOriginal) => {
 })
 
 const googleMapsProviderSpy = vi.hoisted(() => vi.fn())
+const jobListScrollTo = vi.fn()
 
 vi.mock('@/components/map/google-maps-provider', async (importOriginal) => {
   const actual = await importOriginal<
@@ -182,16 +183,17 @@ function setDesktop(matches: boolean) {
 describe('App', () => {
   beforeEach(() => {
     googleMapsProviderSpy.mockClear()
-    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    jobListScrollTo.mockReset()
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
       configurable: true,
-      value: vi.fn(),
+      value: jobListScrollTo,
     })
     setDesktop(false)
     window.history.replaceState(null, '', '/?q=Klaviyo')
   })
 
   afterEach(() => {
-    Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo')
   })
 
   it('renders a focused search result and updates the URL', async () => {
@@ -221,6 +223,21 @@ describe('App', () => {
     expect(await screen.findByTestId('job-map')).toBeInTheDocument()
     expect(googleMapsProviderSpy).toHaveBeenCalled()
     expect(window.location.search).toContain('view=map')
+  })
+
+  it('defers mobile marker scrolling until View jobs reveals the list', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState(null, '', '/')
+    renderApp(createReadySource())
+
+    await user.click(await screen.findByRole('radio', { name: 'Show office map' }))
+    await user.click(await screen.findByRole('button', { name: 'Select Squarespace marker' }))
+    await flushAnimationFrame()
+    expect(jobListScrollTo).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: /View \d+ jobs/ }))
+
+    await waitFor(() => expect(jobListScrollTo).toHaveBeenCalledOnce())
   })
 
   it('preserves mobile list collapse state across map toggles', async () => {

@@ -30,6 +30,7 @@ function handleListNavigation(event: KeyboardEvent<HTMLDivElement>): void {
 
 export type JobListProps = {
   groups: CompanyWithJobs[]
+  active?: boolean
   selectedCompanyId?: string
   companyFocusRevision?: number
   onReset: () => void
@@ -39,6 +40,7 @@ export type JobListProps = {
 
 export function JobList({
   groups,
+  active = true,
   selectedCompanyId,
   companyFocusRevision = 0,
   onReset,
@@ -46,15 +48,15 @@ export function JobList({
   onHighlightCompany,
 }: JobListProps) {
   const [collapsedCompanyIds, setCollapsedCompanyIds] = useState<Set<string>>(() => new Set())
+  const viewportRef = useRef<HTMLDivElement>(null)
   const groupRefs = useRef(new Map<string, HTMLElement>())
   const handledFocusRef = useRef<string | undefined>(undefined)
   const selectedGroupAvailable = groups.some(({ company }) => company.id === selectedCompanyId)
 
   useEffect(() => {
-    if (!selectedCompanyId || !selectedGroupAvailable) return
+    if (!active || !selectedCompanyId || !selectedGroupAvailable) return
     const focusKey = `${selectedCompanyId}:${companyFocusRevision}`
     if (handledFocusRef.current === focusKey) return
-    handledFocusRef.current = focusKey
 
     setCollapsedCompanyIds((current) => {
       if (!current.has(selectedCompanyId)) return current
@@ -64,13 +66,20 @@ export function JobList({
     })
 
     const frame = window.requestAnimationFrame(() => {
+      const viewport = viewportRef.current
+      const target = groupRefs.current.get(selectedCompanyId)
+      if (!viewport || !target) return
+      const viewportRect = viewport.getBoundingClientRect()
+      const targetRect = target.getBoundingClientRect()
+      const top = Math.max(0, viewport.scrollTop + targetRect.top - viewportRect.top - 16)
       const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-        ? 'auto'
+        ? 'instant'
         : 'smooth'
-      groupRefs.current.get(selectedCompanyId)?.scrollIntoView({ block: 'start', behavior })
+      viewport.scrollTo({ top, behavior })
+      handledFocusRef.current = focusKey
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [companyFocusRevision, selectedCompanyId, selectedGroupAvailable])
+  }, [active, companyFocusRevision, selectedCompanyId, selectedGroupAvailable])
 
   const toggleCompany = (companyId: string) => {
     setCollapsedCompanyIds((current) => {
@@ -82,7 +91,10 @@ export function JobList({
   }
 
   return (
-    <ScrollArea className="@container/job-list h-full min-w-0 bg-transparent">
+    <ScrollArea
+      viewportRef={viewportRef}
+      className="@container/job-list h-full min-w-0 bg-transparent"
+    >
       <div
         className="flex min-w-0 flex-col gap-4 p-4 pb-24 @sm/job-list:p-5 @sm/job-list:pb-8"
         onKeyDown={handleListNavigation}
