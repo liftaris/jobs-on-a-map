@@ -12,11 +12,16 @@ import {
   claimRunFinalization,
   commitPublication,
   createOrReuseRefreshRun,
+  reserveRefreshRun,
 } from '../db/repository'
 import { replaceEmployerRegistry } from '../db/registry-repository'
 import type { ClassifiedJob } from '../db/types'
-import { publishFinalizedRunAndSchedulePlaceRefresh } from '../feed/finalize'
+import {
+  publishFinalizedRunAndSchedulePlaceRefresh,
+  schedulePendingPlaceRefresh,
+} from '../feed/finalize'
 import { publishFinalizedRun, type PublishedFeed } from '../feed/publish'
+import { readPlacePublicationGeneration } from '../places/repository'
 import { type OperationScheduler, providerJobIdFromNormalizedJobId } from './fetch-board'
 import {
   consumeRefreshMessage,
@@ -220,6 +225,7 @@ async function seedLastGood(company: ApprovedEmployer, job: Job): Promise<void> 
       generatedAt: T2,
       totalCompanies: 1,
       totalJobs: 1,
+      placeGeneration: 0,
     }))
   ) {
     throw new Error('seed publication failed')
@@ -267,6 +273,159 @@ describe('refresh Queue message validation', () => {
 })
 
 describe('refresh Queue producer', () => {
+  it('retains a reusable pending outbox when the first Queue send fails', async () => {
+    const registry = [employer('alpha', 1), employer('beta', 2)]
+    await replaceEmployerRegistry(env.DB, registry, 'test-first-send-failure', '2026-08-07')
+    const firstQueue = {
+      sendBatch: vi.fn(async () => {
+        throw new Error('temporary Queue failure')
+      }),
+    }
+
+    await expect(
+      startRefreshRun(
+        { DB: env.DB, JOB_REFRESH_QUEUE: firstQueue },
+        'request',
+        {
+          now: T0,
+          createId: () => 'run-first-send-failure',
+          createDispatchToken: () => 'dispatch-first',
+        },
+      ),
+    ).rejects.toThrow(/temporary Queue failure/)
+
+    expect(
+      await env.DB.prepare(
+        'SELECT state, claim_token, lease_expires_at, dispatched_at FROM refresh_run_dispatch WHERE run_id = ?',
+      )
+        .bind('run-first-send-failure')
+        .first(),
+    ).toEqual({ state: 'pending', claim_token: null, lease_expires_at: null, dispatched_at: null })
+    expect(
+      await env.DB.prepare(
+        'SELECT COUNT(*) AS count FROM refresh_queue_outbox WHERE run_id = ? AND sent_at IS NULL',
+      )
+        .bind('run-first-send-failure')
+        .first<number>('count'),
+    ).toBe(registry.length)
+
+    const retryQueue = recordingQueue()
+    await expect(
+      startRefreshRun(
+        { DB: env.DB, JOB_REFRESH_QUEUE: retryQueue.binding },
+        'scheduled',
+        { now: T1, createDispatchToken: () => 'dispatch-retry' },
+      ),
+    ).resolves.toEqual({
+      status: 'queued',
+      runId: 'run-first-send-failure',
+      queuedCount: registry.length,
+    })
+    expect(retryQueue.sent).toEqual(
+      registry.map((company) => ({ runId: 'run-first-send-failure', companyId: company.id })),
+    )
+    expect(
+      await env.DB.prepare(
+        'SELECT state, claim_token, lease_expires_at, dispatched_at FROM refresh_run_dispatch WHERE run_id = ?',
+      )
+        .bind('run-first-send-failure')
+        .first(),
+    ).toEqual({ state: 'sent', claim_token: null, lease_expires_at: null, dispatched_at: T1 })
+  })
+
+  it('does not resend a recorded first batch when a later Queue batch fails', async () => {
+    const registry = Array.from({ length: 155 }, (_, index) =>
+      employer(`company-${String(index + 1).padStart(3, '0')}`, index + 1),
+    )
+    await replaceEmployerRegistry(env.DB, registry, 'test-partial-send-failure', '2026-08-07')
+    const firstAttemptBodies: RefreshQueueMessage[][] = []
+    let attempt = 0
+    const failingQueue = {
+      sendBatch: vi.fn(async (messages: Iterable<MessageSendRequest<RefreshQueueMessage>>) => {
+        attempt += 1
+        const bodies = Array.from(messages, ({ body }) => body)
+        firstAttemptBodies.push(bodies)
+        if (attempt === 2) throw new Error('second Queue batch failed')
+      }),
+    }
+
+    await expect(
+      startRefreshRun(
+        { DB: env.DB, JOB_REFRESH_QUEUE: failingQueue },
+        'request',
+        {
+          now: T0,
+          createId: () => 'run-partial-send-failure',
+          createDispatchToken: () => 'dispatch-partial-first',
+        },
+      ),
+    ).rejects.toThrow(/second Queue batch failed/)
+    expect(firstAttemptBodies.map((batch) => batch.length)).toEqual([100, 55])
+    expect(
+      await env.DB.prepare(
+        'SELECT COUNT(*) AS count FROM refresh_queue_outbox WHERE run_id = ? AND sent_at IS NOT NULL',
+      )
+        .bind('run-partial-send-failure')
+        .first<number>('count'),
+    ).toBe(100)
+
+    const retryQueue = recordingQueue()
+    await expect(
+      startRefreshRun(
+        { DB: env.DB, JOB_REFRESH_QUEUE: retryQueue.binding },
+        'scheduled',
+        { now: T1, createDispatchToken: () => 'dispatch-partial-retry' },
+      ),
+    ).resolves.toEqual({
+      status: 'queued',
+      runId: 'run-partial-send-failure',
+      queuedCount: 55,
+    })
+    expect(retryQueue.sent.map(({ companyId }) => companyId)).toEqual(
+      registry.slice(100).map(({ id }) => id),
+    )
+  })
+
+  it('does not reclaim an active dispatch lease and reclaims it after expiry', async () => {
+    const registry = [employer('alpha', 1), employer('beta', 2)]
+    await replaceEmployerRegistry(env.DB, registry, 'test-dispatch-lease', '2026-08-07')
+    const reservation = await reserveRefreshRun(
+      env.DB,
+      'test',
+      registry,
+      T0,
+      () => 'run-dispatch-lease',
+    )
+    expect(reservation.created).toBe(true)
+    await env.DB.prepare(
+      `UPDATE refresh_run_dispatch
+       SET state = 'sending', claim_token = 'active-dispatch',
+           lease_expires_at = ?, dispatched_at = NULL
+       WHERE run_id = ?`,
+    )
+      .bind(T4, reservation.run.id)
+      .run()
+    const queue = recordingQueue()
+
+    await expect(
+      startRefreshRun(
+        { DB: env.DB, JOB_REFRESH_QUEUE: queue.binding },
+        'scheduled',
+        { now: T1, createDispatchToken: () => 'blocked-dispatch' },
+      ),
+    ).resolves.toEqual({ status: 'reused', runId: reservation.run.id, queuedCount: 0 })
+    expect(queue.binding.sendBatch).not.toHaveBeenCalled()
+
+    await expect(
+      startRefreshRun(
+        { DB: env.DB, JOB_REFRESH_QUEUE: queue.binding },
+        'scheduled',
+        { now: T4, createDispatchToken: () => 'reclaimed-dispatch' },
+      ),
+    ).resolves.toEqual({ status: 'queued', runId: reservation.run.id, queuedCount: 2 })
+    expect(queue.binding.sendBatch).toHaveBeenCalledOnce()
+  })
+
   it('uses fixed Queue batches for more than 100 approved employers', async () => {
     const registry = Array.from({ length: 205 }, (_, index) =>
       employer(`company-${String(index + 1).padStart(3, '0')}`, index + 1),
@@ -437,6 +596,7 @@ describe('refresh Queue producer', () => {
         generatedAt: T3,
         totalCompanies: 0,
         totalJobs: 0,
+        placeGeneration: 0,
       }),
     ).toBe(true)
 
@@ -453,6 +613,36 @@ describe('refresh Queue producer', () => {
 })
 
 describe('refresh Queue consumer', () => {
+  it('counts a crash-window duplicate Queue delivery only once', async () => {
+    const alpha = employer('alpha', 1)
+    await createRun([alpha], 'run-crash-window-duplicate')
+    await env.DB.prepare(
+      `UPDATE refresh_run_dispatch
+       SET state = 'sending', claim_token = 'crashed-sender',
+           lease_expires_at = ?, dispatched_at = NULL
+       WHERE run_id = ?`,
+    )
+      .bind(T0, 'run-crash-window-duplicate')
+      .run()
+    const body = { runId: 'run-crash-window-duplicate', companyId: alpha.id }
+    const deps = dependencies([alpha], async () => snapshot(alpha))
+    const first = message(body, 'crash-window-first')
+    const redelivery = message(body, 'crash-window-redelivery')
+
+    await consumeRefreshMessage(first, { DB: env.DB }, deps)
+    await consumeRefreshMessage(redelivery, { DB: env.DB }, deps)
+
+    expect(first.ack).toHaveBeenCalledOnce()
+    expect(redelivery.ack).toHaveBeenCalledOnce()
+    expect(
+      await env.DB.prepare(
+        'SELECT settled_count, successful_count, failed_count FROM refresh_runs WHERE id = ?',
+      )
+        .bind(body.runId)
+        .first(),
+    ).toEqual({ settled_count: 1, successful_count: 1, failed_count: 0 })
+  })
+
   it('resolves one exact employer, claims once, and makes duplicate delivery a no-op', async () => {
     const alpha = employer('alpha', 1)
     await createRun([alpha], 'run-one')
@@ -798,6 +988,7 @@ describe('refresh Queue consumer', () => {
         generatedAt: T2,
         totalCompanies: 1,
         totalJobs: 0,
+        placeGeneration: 0,
       })
       if (!committed) throw new Error('publication commit failed')
     })
@@ -824,6 +1015,85 @@ describe('refresh Queue consumer', () => {
         .bind('run-finalize-retry')
         .first(),
     ).toEqual({ state: 'completed' })
+  })
+
+  it('resumes a failed post-publication follow-up from terminal Queue redelivery without resending it after dispatch', async () => {
+    const alpha = employer('alpha', 1)
+    await replaceEmployerRegistry(env.DB, [alpha], 'test-terminal-follow-up-resume', '2026-08-07')
+    await createRun([alpha], 'run-terminal-follow-up-source')
+    const sent: RefreshQueueMessage[] = []
+    let queueAttempts = 0
+    const environment = {
+      DB: env.DB,
+      JOB_REFRESH_QUEUE: {
+        sendBatch: vi.fn(async (messages: Iterable<MessageSendRequest<RefreshQueueMessage>>) => {
+          queueAttempts += 1
+          const bodies = Array.from(messages, ({ body }) => body)
+          if (queueAttempts === 1) throw new Error('temporary follow-up Queue failure')
+          sent.push(...bodies)
+        }),
+      },
+    }
+    const startRefresh = vi.fn<typeof startRefreshRun>((currentEnvironment, source) =>
+      startRefreshRun(currentEnvironment, source, {
+        now: T3,
+        createId: () => 'run-terminal-follow-up',
+        createDispatchToken: () => `follow-up-dispatch-${queueAttempts + 1}`,
+      }),
+    )
+    const publishFinalizedRun = vi.fn(async (runId: string) => {
+      const captured = await readPlacePublicationGeneration(env.DB)
+      await env.DB.prepare(
+        'UPDATE office_place_state_generation SET generation = generation + 1 WHERE singleton_id = 1',
+      ).run()
+      const committed = await commitPublication(env.DB, {
+        runId,
+        key: `jobs/${runId}.ndjson`,
+        schemaVersion: 1,
+        generatedAt: T2,
+        totalCompanies: 1,
+        totalJobs: 0,
+        placeGeneration: captured.generation,
+      })
+      if (!committed) throw new Error('publication commit failed')
+      await schedulePendingPlaceRefresh(environment, { startRefresh })
+    })
+    const resumeTerminalRun = vi.fn(async () => {
+      await schedulePendingPlaceRefresh(environment, { startRefresh })
+    })
+    const deps = dependencies([alpha], async () => snapshot(alpha), {
+      publishFinalizedRun,
+      resumeTerminalRun,
+    })
+    const body = { runId: 'run-terminal-follow-up-source', companyId: alpha.id }
+    const first = message(body, 'terminal-follow-up-first')
+
+    await consumeRefreshMessage(first, { DB: env.DB }, deps)
+
+    expect(first.retry).toHaveBeenCalledOnce()
+    expect(first.ack).not.toHaveBeenCalled()
+    expect(
+      await env.DB.prepare('SELECT state FROM refresh_runs WHERE id = ?')
+        .bind(body.runId)
+        .first(),
+    ).toEqual({ state: 'completed' })
+    expect(
+      await env.DB.prepare('SELECT state FROM refresh_run_dispatch WHERE run_id = ?')
+        .bind('run-terminal-follow-up')
+        .first(),
+    ).toEqual({ state: 'pending' })
+
+    const retry = message(body, 'terminal-follow-up-retry')
+    await consumeRefreshMessage(retry, { DB: env.DB }, deps)
+    expect(retry.ack).toHaveBeenCalledOnce()
+    expect(retry.retry).not.toHaveBeenCalled()
+    expect(sent).toEqual([{ runId: 'run-terminal-follow-up', companyId: alpha.id }])
+
+    const duplicate = message(body, 'terminal-follow-up-duplicate')
+    await consumeRefreshMessage(duplicate, { DB: env.DB }, deps)
+    expect(duplicate.ack).toHaveBeenCalledOnce()
+    expect(environment.JOB_REFRESH_QUEUE.sendBatch).toHaveBeenCalledTimes(2)
+    expect(sent).toHaveLength(1)
   })
 
   it('claims finalization once on the last settled board and invokes the callback once', async () => {

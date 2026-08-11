@@ -18,7 +18,9 @@ import type {
   PublicationState,
   PublishedCompanyData,
   PublishableJobRow,
+  RefreshQueueOutboxRow,
   RefreshRun,
+  RefreshRunDispatchClaim,
   RefreshRunState,
   RefreshSource,
   SanitizedBoardError,
@@ -54,6 +56,7 @@ const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/
 const SOURCE_TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
 export const BOARD_RUN_LEASE_MS = 5 * 60 * 1_000
+export const REFRESH_DISPATCH_LEASE_MS = 5 * 60 * 1_000
 export const D1_JSON_CHUNK_SIZE = 100
 const D1_MAX_BATCH_QUERIES = 50
 const D1_MAX_JSON_PARAMETER_BYTES = 1_500_000
@@ -238,6 +241,15 @@ function mapColdBoard(row: Record<string, unknown>): ColdBoardProgress {
   }
 }
 
+function mapRefreshQueueOutboxRow(row: Record<string, unknown>): RefreshQueueOutboxRow {
+  return {
+    companyId: stringField(row, 'company_id'),
+    sequence: integerField(row, 'sequence'),
+    provider: enumValue(row, 'provider', BOARD_PROVIDERS),
+    boardId: stringField(row, 'board_id'),
+  }
+}
+
 function assertText(value: string, name: string, maximum?: number): void {
   if (value.length === 0) throw new Error(`${name} must not be empty`)
   if (maximum !== undefined && value.length > maximum) {
@@ -388,6 +400,15 @@ function validatedClassifications(
   })
 }
 
+export async function readRefreshRunState(
+  db: D1Database,
+  runId: string,
+): Promise<RefreshRunState | null> {
+  assertText(runId, 'runId')
+  const row = await db.prepare('SELECT state FROM refresh_runs WHERE id = ?').bind(runId).first()
+  return row === null ? null : enumValue(row, 'state', REFRESH_STATES)
+}
+
 async function readActiveRun(db: D1Database): Promise<RefreshRun | null> {
   const row = await db
     .prepare(
@@ -426,9 +447,9 @@ export async function reserveRefreshRun(
     provider: employer.board.provider,
     boardId: boardId(employer),
   }))
-  // Reserve D1 queries for the active-run read, run insert, created-run read,
-  // uniqueness-race recovery, and the producer's queued-board read.
-  const boardChunks = serializeD1Chunks(boardRows, 1, 5, 'approved employer registry')
+  // Reserve D1 queries for the active-run read, run and dispatch inserts,
+  // created-run read, uniqueness-race recovery, and producer dispatch reads.
+  const boardChunks = serializeD1Chunks(boardRows, 1, 6, 'approved employer registry')
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
@@ -438,6 +459,13 @@ export async function reserveRefreshRun(
          ) VALUES (?, ?, 'running', ?, 0, 0, 0, ?, ?)`,
       )
       .bind(id, source, employers.length, now, now),
+    db
+      .prepare(
+        `INSERT INTO refresh_run_dispatch (
+           run_id, state, claim_token, lease_expires_at, dispatched_at
+         ) VALUES (?, 'pending', NULL, NULL, NULL)`,
+      )
+      .bind(id),
   ]
   for (const boardChunk of boardChunks) {
     statements.push(
@@ -481,6 +509,181 @@ export async function createOrReuseRefreshRun(
   createId = (): string => crypto.randomUUID(),
 ): Promise<RefreshRun> {
   return (await reserveRefreshRun(db, source, registry, now, createId)).run
+}
+
+export async function claimRefreshRunDispatch(
+  db: D1Database,
+  runId: string,
+  now = new Date().toISOString(),
+  leaseMilliseconds = REFRESH_DISPATCH_LEASE_MS,
+  createToken = (): string => crypto.randomUUID(),
+): Promise<RefreshRunDispatchClaim | null> {
+  assertText(runId, 'runId')
+  assertTimestamp(now, 'now')
+  if (!Number.isSafeInteger(leaseMilliseconds) || leaseMilliseconds < 1) {
+    throw new Error('leaseMilliseconds must be a positive safe integer')
+  }
+  const token = createToken()
+  assertText(token, 'dispatch claim token')
+  const leaseExpiresAt = new Date(Date.parse(now) + leaseMilliseconds).toISOString()
+  const result = await db
+    .prepare(
+      `UPDATE refresh_run_dispatch
+       SET state = 'sending',
+           claim_token = ?,
+           lease_expires_at = ?,
+           dispatched_at = NULL
+       WHERE run_id = ?
+         AND (
+           state = 'pending' OR
+           (state = 'sending' AND lease_expires_at <= ?)
+         )
+         AND EXISTS (
+           SELECT 1
+           FROM refresh_runs
+           WHERE id = ? AND state IN ('queued', 'running')
+         )`,
+    )
+    .bind(token, leaseExpiresAt, runId, now, runId)
+    .run()
+  return result.meta.changes === 1 ? { token, leaseExpiresAt } : null
+}
+
+export async function listUnsentRefreshQueueOutbox(
+  db: D1Database,
+  runId: string,
+  claimToken: string,
+  limit = 100,
+): Promise<RefreshQueueOutboxRow[]> {
+  assertText(runId, 'runId')
+  assertText(claimToken, 'claimToken')
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new Error('limit must be an integer between 1 and 100')
+  }
+  const result = await db
+    .prepare(
+      `SELECT outbox.company_id, outbox.sequence, board.provider, board.board_id
+       FROM refresh_queue_outbox AS outbox
+       JOIN board_runs AS board
+         ON board.run_id = outbox.run_id
+        AND board.company_id = outbox.company_id
+       WHERE outbox.run_id = ?
+         AND outbox.sent_at IS NULL
+         AND EXISTS (
+           SELECT 1
+           FROM refresh_run_dispatch AS dispatch
+           WHERE dispatch.run_id = outbox.run_id
+             AND dispatch.state = 'sending'
+             AND dispatch.claim_token = ?
+         )
+       ORDER BY outbox.sequence, outbox.company_id
+       LIMIT ?`,
+    )
+    .bind(runId, claimToken, limit)
+    .all()
+  return result.results.map(mapRefreshQueueOutboxRow)
+}
+
+export async function markRefreshQueueOutboxSent(
+  db: D1Database,
+  runId: string,
+  companyIds: readonly string[],
+  claimToken: string,
+  now = new Date().toISOString(),
+  leaseMilliseconds = REFRESH_DISPATCH_LEASE_MS,
+): Promise<boolean> {
+  assertText(runId, 'runId')
+  assertText(claimToken, 'claimToken')
+  assertTimestamp(now, 'now')
+  if (!Number.isSafeInteger(leaseMilliseconds) || leaseMilliseconds < 1) {
+    throw new Error('leaseMilliseconds must be a positive safe integer')
+  }
+  if (companyIds.length < 1 || companyIds.length > 100) {
+    throw new Error('companyIds must contain between 1 and 100 entries')
+  }
+  const uniqueCompanyIds = new Set(companyIds)
+  if (uniqueCompanyIds.size !== companyIds.length) throw new Error('companyIds must be unique')
+  for (const companyId of companyIds) assertText(companyId, 'companyId')
+  const leaseExpiresAt = new Date(Date.parse(now) + leaseMilliseconds).toISOString()
+  const serializedCompanyIds = JSON.stringify(companyIds)
+  const results = await db.batch([
+    db
+      .prepare(
+        `UPDATE refresh_queue_outbox
+         SET sent_at = ?
+         WHERE run_id = ?
+           AND sent_at IS NULL
+           AND company_id IN (SELECT value FROM json_each(?))
+           AND EXISTS (
+             SELECT 1
+             FROM refresh_run_dispatch AS dispatch
+             WHERE dispatch.run_id = refresh_queue_outbox.run_id
+               AND dispatch.state = 'sending'
+               AND dispatch.claim_token = ?
+           )`,
+      )
+      .bind(now, runId, serializedCompanyIds, claimToken),
+    db
+      .prepare(
+        `UPDATE refresh_run_dispatch
+         SET lease_expires_at = ?
+         WHERE run_id = ? AND state = 'sending' AND claim_token = ?`,
+      )
+      .bind(leaseExpiresAt, runId, claimToken),
+  ])
+  return results[0]?.meta.changes === companyIds.length && results[1]?.meta.changes === 1
+}
+
+export async function completeRefreshRunDispatch(
+  db: D1Database,
+  runId: string,
+  claimToken: string,
+  now = new Date().toISOString(),
+): Promise<boolean> {
+  assertText(runId, 'runId')
+  assertText(claimToken, 'claimToken')
+  assertTimestamp(now, 'now')
+  const result = await db
+    .prepare(
+      `UPDATE refresh_run_dispatch
+       SET state = 'sent',
+           claim_token = NULL,
+           lease_expires_at = NULL,
+           dispatched_at = ?
+       WHERE run_id = ?
+         AND state = 'sending'
+         AND claim_token = ?
+         AND NOT EXISTS (
+           SELECT 1
+           FROM refresh_queue_outbox AS outbox
+           WHERE outbox.run_id = refresh_run_dispatch.run_id
+             AND outbox.sent_at IS NULL
+         )`,
+    )
+    .bind(now, runId, claimToken)
+    .run()
+  return result.meta.changes === 1
+}
+
+export async function releaseRefreshRunDispatch(
+  db: D1Database,
+  runId: string,
+  claimToken: string,
+): Promise<boolean> {
+  assertText(runId, 'runId')
+  assertText(claimToken, 'claimToken')
+  const result = await db
+    .prepare(
+      `UPDATE refresh_run_dispatch
+       SET state = 'pending',
+           claim_token = NULL,
+           lease_expires_at = NULL,
+           dispatched_at = NULL
+       WHERE run_id = ? AND state = 'sending' AND claim_token = ?`,
+    )
+    .bind(runId, claimToken)
+    .run()
+  return result.meta.changes === 1
 }
 
 export async function claimBoardRun(
@@ -604,7 +807,7 @@ export async function applySuccessfulBoard(
   // Reserve the four fixed statements below plus claim/finalization, four
   // publication reads, KV publication, and the two-statement publication
   // commit that can occur in the same Queue invocation.
-  const jobChunks = serializeD1Chunks(jobRows, 2, 13, `board ${employer.id} jobs`)
+  const jobChunks = serializeD1Chunks(jobRows, 2, 14, `board ${employer.id} jobs`)
   // A single D1 batch is the transaction boundary. Expanding normalized rows
   // through json_each keeps a complete board refresh below the Workers Free
   // limit of 50 D1 queries regardless of the number of jobs on that board.
@@ -1170,6 +1373,7 @@ export async function commitPublication(
   assertText(metadata.key, 'metadata.key')
   assertNonNegativeInteger(metadata.totalCompanies, 'metadata.totalCompanies')
   assertNonNegativeInteger(metadata.totalJobs, 'metadata.totalJobs')
+  assertNonNegativeInteger(metadata.placeGeneration, 'metadata.placeGeneration')
   if (!Number.isInteger(metadata.schemaVersion) || metadata.schemaVersion < 1) {
     throw new Error('metadata.schemaVersion must be a positive integer')
   }
@@ -1207,6 +1411,20 @@ export async function commitPublication(
         metadata.totalJobs,
         metadata.runId,
       ),
+    db
+      .prepare(
+        `UPDATE office_place_state_generation
+         SET published_generation = MAX(published_generation, ?)
+         WHERE singleton_id = 1
+           AND EXISTS (
+             SELECT 1
+             FROM refresh_runs
+             WHERE id = ?
+               AND state = 'finalizing'
+               AND settled_count = expected_count
+           )`,
+      )
+      .bind(metadata.placeGeneration, metadata.runId),
     db
       .prepare(
         `UPDATE refresh_runs

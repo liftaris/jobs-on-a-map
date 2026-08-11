@@ -284,6 +284,7 @@ export async function publishFinalizedRun(
     generatedAt: run.generatedAt,
     totalCompanies: companyCount,
     totalJobs: jobCount,
+    placeGeneration: placeGenerationBefore,
   })
   if (!committed) {
     const current = await readPublicationState(environment.DB)

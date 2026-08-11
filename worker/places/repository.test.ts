@@ -9,6 +9,7 @@ import {
   completePlaceRunWithoutSelection,
   failPlaceRun,
   readActivePlaceIds,
+  readPlacePublicationGeneration,
   readPlaceStateGeneration,
   reserveNextPlaceRun,
   type PlaceRun,
@@ -593,8 +594,21 @@ describe('D1 Google Places office anchor repository', () => {
       name: string
     }>()
     const generationRow = await env.DB.prepare('SELECT * FROM office_place_state_generation').first()
-    expect(columns.results.map(({ name }) => name)).toEqual(['singleton_id', 'generation'])
-    expect(generationRow).toEqual({ singleton_id: 1, generation: baseline + 3 })
+    expect(columns.results.map(({ name }) => name)).toEqual([
+      'singleton_id',
+      'generation',
+      'published_generation',
+    ])
+    expect(generationRow).toEqual({
+      singleton_id: 1,
+      generation: baseline + 3,
+      published_generation: 0,
+    })
+    expect(await readPlacePublicationGeneration(env.DB)).toEqual({
+      generation: baseline + 3,
+      publishedGeneration: 0,
+      pending: true,
+    })
     expect(JSON.stringify(generationRow)).not.toContain('opaque-generation-place-id')
     await expect(
       env.DB.prepare(

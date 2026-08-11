@@ -5,8 +5,10 @@ import {
   BOARD_RUN_LEASE_MS,
   claimBoardRun,
   claimRunFinalization,
+  readRefreshRunState,
   releaseBoardRunClaim,
 } from '../db/repository'
+import type { RefreshRunState } from '../db/types'
 import { getRegistryEmployer } from '../db/registry-repository'
 import {
   BoardOperationFailure,
@@ -24,6 +26,7 @@ export type RefreshMessageHandle = {
 }
 
 export type PublishFinalizedRun = (runId: string) => Promise<void>
+export type ResumeTerminalRun = (runId: string) => Promise<void>
 
 type StructuredLogger = {
   info(record: string): void
@@ -36,6 +39,7 @@ type RefreshRepository = {
   applyFailedBoard: typeof applyFailedBoard
   releaseBoardRunClaim: typeof releaseBoardRunClaim
   claimRunFinalization: typeof claimRunFinalization
+  readRefreshRunState: typeof readRefreshRunState
 }
 
 export type RefreshConsumerDependencies = {
@@ -45,6 +49,7 @@ export type RefreshConsumerDependencies = {
   now?: () => string
   signal?: AbortSignal
   publishFinalizedRun?: PublishFinalizedRun
+  resumeTerminalRun?: ResumeTerminalRun
   logger?: StructuredLogger
   repository?: Partial<RefreshRepository>
 }
@@ -59,6 +64,7 @@ const defaultRepository: RefreshRepository = {
   applyFailedBoard,
   releaseBoardRunClaim,
   claimRunFinalization,
+  readRefreshRunState,
 }
 
 const defaultLogger: StructuredLogger = {
@@ -90,11 +96,9 @@ function internalErrorFields(error: unknown): { errorName: string; errorMessage:
 }
 
 
-async function runState(db: D1Database, runId: string): Promise<string | null> {
-  const row = await db.prepare('SELECT state FROM refresh_runs WHERE id = ?').bind(runId).first<{
-    state: string
-  }>()
-  return row?.state ?? null
+type FinalizationResult = {
+  wonFinalization: boolean
+  runState: RefreshRunState | null
 }
 
 async function finalizeIfReady(
@@ -103,19 +107,28 @@ async function finalizeIfReady(
   now: string,
   publishFinalizedRun: PublishFinalizedRun | undefined,
   repository: RefreshRepository,
-): Promise<boolean> {
-  // Do not make the irreversible running -> finalizing transition until a
-  // publisher is wired. Task 6 supplies the production callback.
-  if (publishFinalizedRun === undefined) return false
+): Promise<FinalizationResult> {
+  if (publishFinalizedRun === undefined) {
+    return {
+      wonFinalization: false,
+      runState: await repository.readRefreshRunState(db, runId),
+    }
+  }
 
-  const won = await repository.claimRunFinalization(db, runId, now)
-  const shouldPublish = won || (await runState(db, runId)) === 'finalizing'
-  if (!shouldPublish) return false
+  const wonFinalization = await repository.claimRunFinalization(db, runId, now)
+  if (wonFinalization) {
+    await publishFinalizedRun(runId)
+    return { wonFinalization, runState: null }
+  }
 
-  // Re-entering a finalizing run lets Queue retry resume an interrupted
-  // idempotent publisher instead of stranding the run after the claim.
-  await publishFinalizedRun(runId)
-  return won
+  const state = await repository.readRefreshRunState(db, runId)
+  if (state === 'finalizing') {
+    // Re-entering a finalizing run lets Queue retry resume an interrupted
+    // idempotent publisher instead of stranding the run after the claim.
+    await publishFinalizedRun(runId)
+    return { wonFinalization, runState: null }
+  }
+  return { wonFinalization, runState: state }
 }
 
 function runtimeSignal(injected: AbortSignal | undefined): AbortSignal {
@@ -135,13 +148,19 @@ async function finishTerminalMessage(
   logger: StructuredLogger,
   status: 'succeeded' | 'failed' | 'duplicate',
 ): Promise<void> {
-  const wonFinalization = await finalizeIfReady(
+  const finalization = await finalizeIfReady(
     environment.DB,
     queueMessage.runId,
     now(dependencies.now),
     dependencies.publishFinalizedRun,
     repository,
   )
+  if (
+    dependencies.resumeTerminalRun !== undefined &&
+    (finalization.runState === 'completed' || finalization.runState === 'partial')
+  ) {
+    await dependencies.resumeTerminalRun(queueMessage.runId)
+  }
   message.ack()
   log(logger, 'info', {
     event: 'refresh-message-terminal',
@@ -149,7 +168,7 @@ async function finishTerminalMessage(
     runId: queueMessage.runId,
     companyId: queueMessage.companyId,
     status,
-    wonFinalization,
+    wonFinalization: finalization.wonFinalization,
   })
 }
 

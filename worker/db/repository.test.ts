@@ -24,6 +24,7 @@ import type { ClassifiedJob, PublicationMetadata, RefreshRun } from './types'
 import { replaceEmployerRegistry } from './registry-repository'
 import {
   completePlaceRunWithSelection,
+  readPlacePublicationGeneration,
   reserveNextPlaceRun,
 } from '../places/repository'
 
@@ -196,6 +197,7 @@ function publication(runId: string, key = `jobs/${runId}.ndjson`): PublicationMe
     generatedAt: T3,
     totalCompanies: 1,
     totalJobs: 1,
+    placeGeneration: 0,
   }
 }
 
@@ -259,6 +261,86 @@ describe('D1 refresh repository', () => {
       { company_id: 'earlier', sequence: 10 },
       { company_id: 'later', sequence: 20 },
     ])
+    expect(
+      await env.DB.prepare(
+        'SELECT state, claim_token, lease_expires_at, dispatched_at FROM refresh_run_dispatch WHERE run_id = ?',
+      )
+        .bind(left.id)
+        .first(),
+    ).toEqual({ state: 'pending', claim_token: null, lease_expires_at: null, dispatched_at: null })
+    expect(
+      await env.DB.prepare(
+        'SELECT company_id, sequence, sent_at FROM refresh_queue_outbox WHERE run_id = ? ORDER BY sequence',
+      )
+        .bind(left.id)
+        .all(),
+    ).toMatchObject({
+      results: [
+        { company_id: 'earlier', sequence: 10, sent_at: null },
+        { company_id: 'later', sequence: 20, sent_at: null },
+      ],
+    })
+  })
+
+  it('enforces content-free generation and strict dispatch/outbox shapes', async () => {
+    const company = employer('privacy', 1)
+    const run = await createRun([company], 'run-dispatch-constraints')
+    const generationColumns = await env.DB.prepare(
+      "PRAGMA table_info('office_place_state_generation')",
+    ).all<{ name: string }>()
+    const dispatchColumns = await env.DB.prepare("PRAGMA table_info('refresh_run_dispatch')").all<{
+      name: string
+    }>()
+    const outboxColumns = await env.DB.prepare("PRAGMA table_info('refresh_queue_outbox')").all<{
+      name: string
+    }>()
+
+    expect(generationColumns.results.map(({ name }) => name)).toEqual([
+      'singleton_id',
+      'generation',
+      'published_generation',
+    ])
+    expect(dispatchColumns.results.map(({ name }) => name)).toEqual([
+      'run_id',
+      'state',
+      'claim_token',
+      'lease_expires_at',
+      'dispatched_at',
+    ])
+    expect(outboxColumns.results.map(({ name }) => name)).toEqual([
+      'run_id',
+      'company_id',
+      'sequence',
+      'sent_at',
+    ])
+    const schema = JSON.stringify({
+      generation: generationColumns.results,
+      dispatch: dispatchColumns.results,
+      outbox: outboxColumns.results,
+    })
+    for (const forbidden of ['provider', 'place_id', 'address', 'latitude', 'longitude', 'payload']) {
+      expect(schema).not.toContain(forbidden)
+    }
+
+    await expect(
+      env.DB.prepare(
+        "UPDATE refresh_run_dispatch SET claim_token = 'invalid' WHERE run_id = ?",
+      )
+        .bind(run.id)
+        .run(),
+    ).rejects.toThrow(/CHECK constraint failed/i)
+    await expect(
+      env.DB.prepare(
+        'UPDATE office_place_state_generation SET published_generation = -1 WHERE singleton_id = 1',
+      ).run(),
+    ).rejects.toThrow(/CHECK constraint failed/i)
+    await expect(
+      env.DB.prepare(
+        'UPDATE refresh_queue_outbox SET sequence = 0 WHERE run_id = ? AND company_id = ?',
+      )
+        .bind(run.id, company.id)
+        .run(),
+    ).rejects.toThrow(/CHECK constraint failed/i)
   })
 
   it('creates a registry larger than the Workers Free D1 query limit in one batch', async () => {
@@ -1015,8 +1097,22 @@ describe('D1 refresh repository', () => {
     ).toBe(true)
     expect(await claimRunFinalization(env.DB, run.id, T3)).toBe(true)
 
-    expect(await commitPublication(env.DB, publication(run.id, 'jobs/first.ndjson'))).toBe(true)
-    expect(await commitPublication(env.DB, publication(run.id, 'jobs/second.ndjson'))).toBe(false)
+    const capturedGeneration = (await readPlacePublicationGeneration(env.DB)).generation
+    expect(
+      await commitPublication(env.DB, {
+        ...publication(run.id, 'jobs/first.ndjson'),
+        placeGeneration: capturedGeneration,
+      }),
+    ).toBe(true)
+    await env.DB.prepare(
+      'UPDATE office_place_state_generation SET generation = generation + 1 WHERE singleton_id = 1',
+    ).run()
+    expect(
+      await commitPublication(env.DB, {
+        ...publication(run.id, 'jobs/second.ndjson'),
+        placeGeneration: capturedGeneration + 1,
+      }),
+    ).toBe(false)
     expect(await readPublicationState(env.DB)).toEqual({
       key: 'jobs/first.ndjson',
       schemaVersion: FEED_SCHEMA_VERSION,
@@ -1043,6 +1139,11 @@ describe('D1 refresh repository', () => {
       published_at: T3,
       publication_key: 'jobs/first.ndjson',
       publication_version: FEED_SCHEMA_VERSION,
+    })
+    expect(await readPlacePublicationGeneration(env.DB)).toEqual({
+      generation: capturedGeneration + 1,
+      publishedGeneration: capturedGeneration,
+      pending: true,
     })
   })
 })

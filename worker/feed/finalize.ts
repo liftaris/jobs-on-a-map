@@ -1,4 +1,12 @@
-import { startRefreshRun, type RefreshRunEnvironment } from '../refresh/run'
+import {
+  readPlacePublicationGeneration,
+  type PlacePublicationGeneration,
+} from '../places/repository'
+import {
+  startRefreshRun,
+  type RefreshRunEnvironment,
+  type StartRefreshRunResult,
+} from '../refresh/run'
 import {
   publishFinalizedRun,
   type FeedPublicationEnvironment,
@@ -6,9 +14,23 @@ import {
 
 export type FinalizedPublicationEnvironment = FeedPublicationEnvironment & RefreshRunEnvironment
 
-type FinalizedPublicationDependencies = {
-  publish?: typeof publishFinalizedRun
+type PlaceRefreshSchedulingDependencies = {
   startRefresh?: typeof startRefreshRun
+  readPlaceGeneration?: (db: D1Database) => Promise<PlacePublicationGeneration>
+}
+
+type FinalizedPublicationDependencies = PlaceRefreshSchedulingDependencies & {
+  publish?: typeof publishFinalizedRun
+}
+
+export async function schedulePendingPlaceRefresh(
+  environment: RefreshRunEnvironment,
+  dependencies: PlaceRefreshSchedulingDependencies = {},
+): Promise<StartRefreshRunResult | null> {
+  const readGeneration = dependencies.readPlaceGeneration ?? readPlacePublicationGeneration
+  const generation = await readGeneration(environment.DB)
+  if (!generation.pending) return null
+  return (dependencies.startRefresh ?? startRefreshRun)(environment, 'places-selection')
 }
 
 export async function publishFinalizedRunAndSchedulePlaceRefresh(
@@ -17,10 +39,6 @@ export async function publishFinalizedRunAndSchedulePlaceRefresh(
   dependencies: FinalizedPublicationDependencies = {},
 ): Promise<void> {
   const publish = dependencies.publish ?? publishFinalizedRun
-  const startRefresh = dependencies.startRefresh ?? startRefreshRun
-  const published = await publish(environment, runId)
-
-  if (published.placeStateChangedDuringPublication) {
-    await startRefresh(environment, 'places-selection')
-  }
+  await publish(environment, runId)
+  await schedulePendingPlaceRefresh(environment, dependencies)
 }

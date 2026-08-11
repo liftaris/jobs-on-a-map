@@ -39,6 +39,11 @@ describe('finalized publication Place-state fence', () => {
     const finalization = publishFinalizedRunAndSchedulePlaceRefresh(env, 'run-finalizing-race', {
       publish,
       startRefresh,
+      readPlaceGeneration: vi.fn(async () => ({
+        generation: 8,
+        publishedGeneration: 7,
+        pending: true,
+      })),
     })
     await Promise.resolve()
     expect(events).toEqual(['publication-started'])
@@ -66,6 +71,11 @@ describe('finalized publication Place-state fence', () => {
       publishFinalizedRunAndSchedulePlaceRefresh(env, 'run-stable-publication', {
         publish,
         startRefresh,
+        readPlaceGeneration: vi.fn(async () => ({
+          generation: 7,
+          publishedGeneration: 7,
+          pending: false,
+        })),
       }),
     ).resolves.toBeUndefined()
 

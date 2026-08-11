@@ -39,6 +39,18 @@ export type BoardRunClaim = {
   leaseExpiresAt: string
 }
 
+export type RefreshRunDispatchClaim = {
+  token: string
+  leaseExpiresAt: string
+}
+
+export type RefreshQueueOutboxRow = {
+  companyId: string
+  sequence: number
+  provider: BoardProvider
+  boardId: string
+}
+
 export type ClassifiedJob = {
   job: BoardSnapshot['jobs'][number]
   decision: RoleDecision
@@ -56,6 +68,7 @@ export type PublicationMetadata = {
   generatedAt: string
   totalCompanies: number
   totalJobs: number
+  placeGeneration: number
 }
 
 export type PublicationState = {

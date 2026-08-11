@@ -870,16 +870,40 @@ export async function failPlaceRun(
   return { status: 'failed', run: completed }
 }
 
-export async function readPlaceStateGeneration(db: D1Database): Promise<number> {
-  const generation = await db
+export type PlacePublicationGeneration = {
+  generation: number
+  publishedGeneration: number
+  pending: boolean
+}
+
+export async function readPlacePublicationGeneration(
+  db: D1Database,
+): Promise<PlacePublicationGeneration> {
+  const row = await db
     .prepare(
-      'SELECT generation FROM office_place_state_generation WHERE singleton_id = 1',
+      `SELECT generation, published_generation
+       FROM office_place_state_generation
+       WHERE singleton_id = 1`,
     )
-    .first('generation')
-  if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0) {
-    throw new Error('Expected a non-negative Place-state generation')
+    .first<{ generation: number; published_generation: number }>()
+  if (
+    row === null ||
+    !Number.isSafeInteger(row.generation) ||
+    row.generation < 0 ||
+    !Number.isSafeInteger(row.published_generation) ||
+    row.published_generation < 0
+  ) {
+    throw new Error('Expected non-negative Place-state publication generations')
   }
-  return generation
+  return {
+    generation: row.generation,
+    publishedGeneration: row.published_generation,
+    pending: row.generation > row.published_generation,
+  }
+}
+
+export async function readPlaceStateGeneration(db: D1Database): Promise<number> {
+  return (await readPlacePublicationGeneration(db)).generation
 }
 
 export async function readActivePlaceIds(db: D1Database): Promise<ActivePlaceId[]> {

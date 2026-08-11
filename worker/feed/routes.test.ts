@@ -11,6 +11,7 @@ import {
   applySuccessfulBoard,
   claimBoardRun,
   claimRunFinalization,
+  commitPublication,
   createOrReuseRefreshRun,
   readPublicationState,
 } from '../db/repository'
@@ -18,6 +19,7 @@ import type { ColdProgress, PublishedCompanyData, RefreshRun } from '../db/types
 import { replaceEmployerRegistry } from '../db/registry-repository'
 import {
   completePlaceRunWithSelection,
+  readPlacePublicationGeneration,
   readPlaceStateGeneration,
   reserveNextPlaceRun,
 } from '../places/repository'
@@ -316,6 +318,40 @@ describe('published Worker feeds', () => {
         T1,
       ),
     ).resolves.toMatchObject({ status: 'selected' })
+    const sourceRun = await createOrReuseRefreshRun(
+      env.DB,
+      'test',
+      [company],
+      T0,
+      () => 'run-place-state-race',
+    )
+    const sourceClaim = await claimBoardRun(
+      env.DB,
+      sourceRun.id,
+      company.id,
+      T0,
+      60_000,
+      () => 'place-state-race-board-claim',
+    )
+    if (sourceClaim === null) throw new Error('Expected source board claim')
+    expect(
+      await applySuccessfulBoard(
+        env.DB,
+        sourceRun.id,
+        company,
+        {
+          cacheKey: 'greenhouse:alpha-board',
+          companyId: company.id,
+          provider: 'greenhouse',
+          fetchedAt: T1,
+          jobs: [],
+        },
+        [],
+        sourceClaim.token,
+        T1,
+      ),
+    ).toBe(true)
+    expect(await claimRunFinalization(env.DB, sourceRun.id, T1)).toBe(true)
     const initialGeneration = await readPlaceStateGeneration(env.DB)
     const events: string[] = []
     const readPlaceGeneration = vi.fn(async (db: D1Database) => {
@@ -329,20 +365,15 @@ describe('published Worker feeds', () => {
         .bind(company.id)
         .run()
     })
-    const commit = vi.fn(async () => {
+    const commit = vi.fn(async (db: D1Database, metadata) => {
       events.push('commit')
-      return true
+      return commitPublication(db, metadata)
     })
 
     const result = await publishFinalizedRun(
       { DB: env.DB, JOB_FEED: { put: vi.fn(async () => undefined) } },
-      'run-place-state-race',
+      sourceRun.id,
       {
-        readRunState: vi.fn(async () =>
-          runState({ runId: 'run-place-state-race', expectedCount: 1 }),
-        ),
-        listCompanies: vi.fn(async () => [publishedCompany('alpha', 1)]),
-        readFailures: vi.fn(async () => []),
         putFeed,
         commit,
         readPlaceGeneration,
@@ -356,6 +387,11 @@ describe('published Worker feeds', () => {
       `generation-${initialGeneration + 1}`,
     ])
     expect(result.placeStateChangedDuringPublication).toBe(true)
+    expect(await readPlacePublicationGeneration(env.DB)).toEqual({
+      generation: initialGeneration + 1,
+      publishedGeneration: initialGeneration,
+      pending: true,
+    })
     expect(JSON.stringify(result)).not.toContain('opaque-place')
     expect(JSON.stringify(result)).not.toContain('google')
   })
@@ -429,6 +465,10 @@ describe('published Worker feeds', () => {
       ),
     ).toBe(true)
     expect(await claimRunFinalization(env.DB, run.id, T1)).toBe(true)
+    await env.DB.prepare(
+      'UPDATE office_place_state_generation SET generation = generation + 1 WHERE singleton_id = 1',
+    ).run()
+    const stableGeneration = await readPlaceStateGeneration(env.DB)
 
     const published = await publishFinalizedRun(env, run.id)
     const stored = await env.JOB_FEED.get(published.key, { type: 'arrayBuffer' })
@@ -440,6 +480,11 @@ describe('published Worker feeds', () => {
       key: published.key,
       totalCompanies: 1,
       totalJobs: 1,
+    })
+    expect(await readPlacePublicationGeneration(env.DB)).toEqual({
+      generation: stableGeneration,
+      publishedGeneration: stableGeneration,
+      pending: false,
     })
   })
 })
