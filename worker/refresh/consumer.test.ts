@@ -706,9 +706,9 @@ describe('refresh Queue producer', () => {
       ...old,
       board: { ...old.board, boardToken: 'alpha-current-board' },
     }
-    await replaceEmployerRegistry(env.DB, [old], 'test-stale-caller-old', '2026-08-07')
+    await replaceEmployerRegistry(env.DB, [old], 'test-stale-caller-version', '2026-08-07')
     const staleSnapshot = await readRegistrySnapshot(env.DB)
-    await replaceEmployerRegistry(env.DB, [current], 'test-stale-caller-current', '2026-08-08')
+    await replaceEmployerRegistry(env.DB, [current], 'test-stale-caller-version', '2026-08-08')
     const currentSnapshot = await readRegistrySnapshot(env.DB)
     await reserveRefreshRun(
       env.DB,

@@ -82,7 +82,7 @@ async function dispatchRefreshRun(
   runId: string,
   approvedRegistry: RegistrySnapshot,
   options: StartRefreshRunOptions,
-): Promise<number | null | 'registry-drift'> {
+): Promise<number | null | 'registry-drift' | 'snapshot-stale'> {
   const dispatchNow = options.now ?? new Date().toISOString()
   const leaseMilliseconds = options.dispatchLeaseMilliseconds ?? REFRESH_DISPATCH_LEASE_MS
   const runStatus = await readRefreshRunRegistryStatus(environment.DB, runId)
@@ -136,8 +136,12 @@ async function dispatchRefreshRun(
         return employer === undefined || !isCurrentApprovedBoard(row, employer)
       })
       if (hasRegistryDrift) {
-        await cancelRefreshRunForRegistryDrift(environment.DB, runId, dispatchNow)
-        return 'registry-drift'
+        if (await cancelIfRegistryDrift(environment.DB, runId, dispatchNow)) {
+          return 'registry-drift'
+        }
+        const released = await releaseRefreshRunDispatch(environment.DB, runId, claim.token)
+        if (!released) throw new Error(`Lost refresh dispatch claim for run ${runId}`)
+        return 'snapshot-stale'
       }
 
       const messages: MessageSendRequest<RefreshQueueMessage>[] = rows.map((row) => {
@@ -224,7 +228,7 @@ export async function startRefreshRun(
       continue
     }
     const queuedCount = await dispatchRefreshRun(environment, run.id, approvedRegistry, options)
-    if (queuedCount === 'registry-drift') {
+    if (queuedCount === 'registry-drift' || queuedCount === 'snapshot-stale') {
       if (replacements >= MAX_REGISTRY_DRIFT_REPLACEMENTS) {
         throw new Error('Approved employer registry changed repeatedly during refresh dispatch')
       }
