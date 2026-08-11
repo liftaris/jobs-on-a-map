@@ -16,7 +16,7 @@ export function JobDataNotice({ state }: { state: ReadyJobDataState }) {
   if (state.progress.retainedCompanyIds.length === 0 && messages.length === 0) return null
 
   return (
-    <div className="flex min-w-0 max-w-full basis-full items-center gap-2 lg:basis-auto">
+    <div className="flex min-w-0 max-w-sm shrink items-center gap-2">
       {state.progress.retainedCompanyIds.length > 0 ? (
         <span
           role="status"

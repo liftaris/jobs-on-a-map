@@ -134,12 +134,8 @@ function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
   }
 
   return (
-    <div className="grid h-svh min-h-0 grid-rows-[auto_auto_minmax(0,1fr)] overflow-hidden bg-background">
-      <AppHeader />
-      <section
-        aria-label="Search controls"
-        className="flex min-h-16 flex-wrap items-center gap-3 border-b border-border bg-background px-4 py-2 lg:flex-nowrap lg:px-6"
-      >
+    <div className="grid h-svh min-h-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-background">
+      <AppHeader>
         <SearchBar
           query={search.query}
           onQueryChange={search.setQuery}
@@ -152,7 +148,7 @@ function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
             ? `${search.jobs.length} jobs at ${search.groups.length} companies`
             : ''}
         </span>
-      </section>
+      </AppHeader>
       <main className="min-h-0 overflow-hidden">
         {isDesktop ? (
           <DesktopWorkspace {...workspaceProps} />
