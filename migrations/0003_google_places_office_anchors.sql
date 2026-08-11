@@ -1,5 +1,15 @@
 PRAGMA foreign_keys = ON;
 
+CREATE TABLE office_place_active_lease (
+  singleton_id INTEGER PRIMARY KEY NOT NULL CHECK (singleton_id = 1),
+  run_id TEXT NOT NULL CHECK (length(run_id) BETWEEN 1 AND 128),
+  started_at TEXT NOT NULL CHECK (started_at GLOB '????-??-??T??:??:??.???Z'),
+  expires_at TEXT NOT NULL CHECK (
+    expires_at GLOB '????-??-??T??:??:??.???Z' AND
+    expires_at > started_at
+  )
+);
+
 CREATE TABLE office_place_runs (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 128),
   company_id TEXT NOT NULL CHECK (length(company_id) BETWEEN 1 AND 128),
@@ -72,6 +82,46 @@ AFTER INSERT ON office_place_runs
 BEGIN
   INSERT INTO office_place_admissions (run_id, admitted_day, admitted_at)
   VALUES (NEW.id, substr(NEW.started_at, 1, 10), NEW.started_at);
+END;
+
+CREATE TRIGGER office_place_runs_acquire_active_lease
+BEFORE INSERT ON office_place_runs
+WHEN NEW.state = 'running'
+BEGIN
+  SELECT CASE
+    WHEN EXISTS (
+      SELECT 1
+      FROM office_place_active_lease
+      WHERE singleton_id = 1 AND expires_at > NEW.started_at
+    ) THEN RAISE(ABORT, 'office place operation already active')
+  END;
+
+  DELETE FROM office_place_runs
+  WHERE state = 'running'
+    AND id IN (
+      SELECT run_id
+      FROM office_place_active_lease
+      WHERE singleton_id = 1 AND expires_at <= NEW.started_at
+    );
+
+  DELETE FROM office_place_active_lease
+  WHERE singleton_id = 1 AND expires_at <= NEW.started_at;
+
+  INSERT INTO office_place_active_lease (singleton_id, run_id, started_at, expires_at)
+  VALUES (
+    1,
+    NEW.id,
+    NEW.started_at,
+    strftime('%Y-%m-%dT%H:%M:%fZ', NEW.started_at, '+60 seconds')
+  );
+END;
+
+CREATE TRIGGER office_place_runs_release_active_lease
+AFTER UPDATE OF state ON office_place_runs
+WHEN OLD.state = 'running' AND NEW.state <> 'running'
+BEGIN
+  DELETE FROM office_place_active_lease
+  WHERE singleton_id = 1 AND run_id = OLD.id;
 END;
 
 CREATE UNIQUE INDEX office_place_runs_one_active

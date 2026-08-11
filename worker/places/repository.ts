@@ -15,7 +15,8 @@ const NO_SELECTION_COOLDOWN_MILLISECONDS = 30 * DAY_MILLISECONDS
 const PROVIDER_COOLDOWN_MILLISECONDS = DAY_MILLISECONDS
 const RECHECK_MONTHS = 11
 const DAILY_RUN_LIMIT = 4
-const ELIGIBILITY_PAGE_SIZE = 250
+const ELIGIBILITY_PAGE_SIZE = 500
+const MAX_REGISTRY_SCAN_ATTEMPTS = 2
 const ISO_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
 const ERROR_CODE = /^[a-z0-9-]{1,128}$/
 
@@ -26,8 +27,9 @@ const REGISTRY_CANDIDATE_PREDICATE = `
 
 const RESERVATION_GUARDS_PREDICATE = `
   NOT EXISTS (
-    SELECT 1 FROM office_place_runs AS active_run
-    WHERE active_run.state = 'running'
+    SELECT 1 FROM office_place_active_lease AS active_lease
+    WHERE active_lease.singleton_id = 1
+      AND active_lease.expires_at > ?
   )
   AND NOT EXISTS (
     SELECT 1 FROM office_place_runs AS cooldown
@@ -80,11 +82,15 @@ type ReservationState = {
 type ReservationCandidate = {
   currentAnchor: AnchorSnapshot
   state: ReservationState | null
+  sequence: number
+  effectiveDue: string
 }
 
 type EligibleAnchor = {
   snapshot: AnchorSnapshot
   fingerprint: string
+  effectiveDue: string
+  sequence: number
 }
 
 export type PlaceRun = {
@@ -242,13 +248,19 @@ function mapActivePlaceCandidate(row: Record<string, unknown>): ActivePlaceCandi
 
 function mapReservationCandidate(row: Record<string, unknown>): ReservationCandidate {
   const currentAnchor = mapAnchorSnapshot(row)
+  const sequence = integerField(row, 'sequence')
+  const effectiveDue = stringField(row, 'effective_due')
   const selectedCompanyId = nullableStringField(row, 'selected_company_id')
-  if (selectedCompanyId === null) return { currentAnchor, state: null }
+  if (selectedCompanyId === null) {
+    return { currentAnchor, state: null, sequence, effectiveDue }
+  }
   if (selectedCompanyId !== currentAnchor.companyId) {
     throw new Error('Expected selected_company_id to match company_id')
   }
   return {
     currentAnchor,
+    sequence,
+    effectiveDue,
     state: {
       registryVersion: stringField(row, 'selected_registry_version'),
       baselineAnchorFingerprint: stringField(row, 'selected_anchor_fingerprint'),
@@ -342,31 +354,43 @@ async function readCurrentAnchor(db: D1Database, companyId: string): Promise<Anc
   return row === null ? null : mapAnchorSnapshot(row)
 }
 
-async function readEligibleAnchor(
+async function readRegistryGeneration(db: D1Database): Promise<string | null> {
+  const row = await db
+    .prepare('SELECT registry_version FROM registry_state WHERE singleton_id = 1')
+    .first()
+  return row === null ? null : stringField(row, 'registry_version')
+}
+
+function precedesEligibleAnchor(candidate: EligibleAnchor, current: EligibleAnchor): boolean {
+  if (candidate.effectiveDue !== current.effectiveDue) {
+    return candidate.effectiveDue < current.effectiveDue
+  }
+  if (candidate.sequence !== current.sequence) return candidate.sequence < current.sequence
+  return candidate.snapshot.companyId < current.snapshot.companyId
+}
+
+async function scanEligibleAnchorGeneration(
   db: D1Database,
+  registryGeneration: string,
   now: string,
   admittedDay: string,
 ): Promise<EligibleAnchor | null> {
-  let offset = 0
+  let cursorSequence = 0
+  let cursorCompanyId = ''
+  let best: EligibleAnchor | null = null
+
   while (true) {
     const result = await db
       .prepare(
         `SELECT
-           candidate.company_id, candidate.registry_version, candidate.anchor_kind,
-           candidate.anchor_confidence, candidate.anchor_label, candidate.anchor_address,
-           candidate.anchor_borough, candidate.anchor_latitude, candidate.anchor_longitude,
-           candidate.anchor_evidence_json, candidate.anchor_reviewed_at,
+           candidate.company_id, candidate.registry_version, candidate.sequence,
+           candidate.anchor_kind, candidate.anchor_confidence, candidate.anchor_label,
+           candidate.anchor_address, candidate.anchor_borough, candidate.anchor_latitude,
+           candidate.anchor_longitude, candidate.anchor_evidence_json, candidate.anchor_reviewed_at,
            place_state.company_id AS selected_company_id,
            place_state.registry_version AS selected_registry_version,
            place_state.baseline_anchor_fingerprint AS selected_anchor_fingerprint,
-           place_state.next_recheck_at AS selected_next_recheck_at
-         FROM registry_employers AS candidate
-         LEFT JOIN registry_place_state AS place_state
-           ON place_state.company_id = candidate.company_id
-         WHERE ${REGISTRY_CANDIDATE_PREDICATE}
-           AND (place_state.company_id IS NULL OR place_state.suppressed = 0)
-           AND ${RESERVATION_GUARDS_PREDICATE}
-         ORDER BY
+           place_state.next_recheck_at AS selected_next_recheck_at,
            CASE
              WHEN place_state.company_id IS NOT NULL THEN place_state.next_recheck_at
              ELSE COALESCE(
@@ -377,40 +401,91 @@ async function readEligibleAnchor(
                ),
                '0000-01-01T00:00:00.000Z'
              )
-           END,
-           candidate.sequence,
-           candidate.company_id
-         LIMIT ${ELIGIBILITY_PAGE_SIZE}
-         OFFSET ?`,
+           END AS effective_due
+         FROM registry_employers AS candidate
+         LEFT JOIN registry_place_state AS place_state
+           ON place_state.company_id = candidate.company_id
+         WHERE ${REGISTRY_CANDIDATE_PREDICATE}
+           AND candidate.registry_version = ?
+           AND (place_state.company_id IS NULL OR place_state.suppressed = 0)
+           AND ${RESERVATION_GUARDS_PREDICATE}
+           AND (
+             candidate.sequence > ? OR
+             (candidate.sequence = ? AND candidate.company_id > ?)
+           )
+         ORDER BY candidate.sequence, candidate.company_id
+         LIMIT ${ELIGIBILITY_PAGE_SIZE + 1}`,
       )
-      .bind(now, admittedDay, offset)
+      .bind(
+        registryGeneration,
+        now,
+        now,
+        admittedDay,
+        cursorSequence,
+        cursorSequence,
+        cursorCompanyId,
+      )
       .all()
 
-    for (const row of result.results) {
+    const page = result.results.slice(0, ELIGIBILITY_PAGE_SIZE)
+    let lastProcessed: ReservationCandidate | null = null
+    for (const row of page) {
       const candidate = mapReservationCandidate(row)
+      lastProcessed = candidate
       const fingerprint = await sha256(canonicalAnchor(candidate.currentAnchor))
       const state = candidate.state
       if (
-        state === null ||
-        state.nextRecheckAt <= now ||
-        state.registryVersion !== candidate.currentAnchor.registryVersion ||
-        state.baselineAnchorFingerprint !== fingerprint
+        state !== null &&
+        state.nextRecheckAt > now &&
+        state.registryVersion === candidate.currentAnchor.registryVersion &&
+        state.baselineAnchorFingerprint === fingerprint
       ) {
-        return { snapshot: candidate.currentAnchor, fingerprint }
+        continue
       }
+
+      const eligible: EligibleAnchor = {
+        snapshot: candidate.currentAnchor,
+        fingerprint,
+        effectiveDue: candidate.effectiveDue,
+        sequence: candidate.sequence,
+      }
+      if (best === null || precedesEligibleAnchor(eligible, best)) best = eligible
     }
 
-    if (result.results.length < ELIGIBILITY_PAGE_SIZE) return null
-    offset += result.results.length
+    if (result.results.length <= ELIGIBILITY_PAGE_SIZE) return best
+    if (lastProcessed === null) throw new Error('Expected a full candidate page before advancing')
+    cursorSequence = lastProcessed.sequence
+    cursorCompanyId = lastProcessed.currentAnchor.companyId
   }
+}
+
+async function readEligibleAnchor(
+  db: D1Database,
+  now: string,
+  admittedDay: string,
+): Promise<EligibleAnchor | null> {
+  for (let attempt = 0; attempt < MAX_REGISTRY_SCAN_ATTEMPTS; attempt += 1) {
+    const registryGeneration = await readRegistryGeneration(db)
+    if (registryGeneration === null) return null
+    const eligible = await scanEligibleAnchorGeneration(db, registryGeneration, now, admittedDay)
+    if ((await readRegistryGeneration(db)) === registryGeneration) return eligible
+  }
+  return null
 }
 
 async function noReservationReason(
   db: D1Database,
+  now: string,
   admittedDay: string,
 ): Promise<Exclude<ReservePlaceRunResult, { status: 'reserved' }>> {
   const active = await db
-    .prepare("SELECT 1 AS present FROM office_place_runs WHERE state = 'running' LIMIT 1")
+    .prepare(
+      `SELECT 1 AS present
+       FROM office_place_active_lease
+       WHERE singleton_id = 1 AND expires_at > ?
+       LIMIT 1`,
+    )
+    .bind(now)
     .first()
   if (active !== null) return { status: 'not-reserved', reason: 'active-run' }
 
@@ -433,6 +508,17 @@ function notCompleted(run: PlaceRun | null): CompletePlaceRunResult {
     : { status: 'not-completed', reason: 'not-running', run }
 }
 
+async function notCompletedWithMissingRunLeaseRelease(
+  db: D1Database,
+  runId: string,
+  run: PlaceRun | null,
+): Promise<CompletePlaceRunResult> {
+  if (run === null) {
+    await db.prepare('DELETE FROM office_place_active_lease WHERE run_id = ?').bind(runId).run()
+  }
+  return notCompleted(run)
+}
+
 export async function reserveNextPlaceRun(
   db: D1Database,
   trigger: PlaceRunTrigger,
@@ -443,7 +529,7 @@ export async function reserveNextPlaceRun(
   assertTimestamp(now, 'now')
   const admittedDay = now.slice(0, 10)
   const eligible = await readEligibleAnchor(db, now, admittedDay)
-  if (eligible === null) return noReservationReason(db, admittedDay)
+  if (eligible === null) return noReservationReason(db, now, admittedDay)
   const { snapshot: candidate, fingerprint } = eligible
 
   const runId = createId()
@@ -496,6 +582,7 @@ export async function reserveNextPlaceRun(
         now,
         fingerprint,
         now,
+        now,
         admittedDay,
         candidate.companyId,
         candidate.registryVersion,
@@ -511,10 +598,16 @@ export async function reserveNextPlaceRun(
       )
       .run()
 
-    if (inserted.meta.changes === 0) return noReservationReason(db, admittedDay)
+    if (inserted.meta.changes === 0) return noReservationReason(db, now, admittedDay)
   } catch (error) {
     const active = await db
-      .prepare("SELECT 1 AS present FROM office_place_runs WHERE state = 'running' LIMIT 1")
+      .prepare(
+        `SELECT 1 AS present
+         FROM office_place_active_lease
+         WHERE singleton_id = 1 AND expires_at > ?
+         LIMIT 1`,
+      )
+      .bind(now)
       .first()
     if (active !== null) return { status: 'not-reserved', reason: 'active-run' }
     throw error
@@ -568,7 +661,9 @@ export async function completePlaceRunWithSelection(
   assertTimestamp(now, 'now')
   const attempt = attemptMetadata(queryVariant, attemptCount)
   const existing = await readPlaceRun(db, runId)
-  if (existing === null || existing.state !== 'running') return notCompleted(existing)
+  if (existing === null || existing.state !== 'running') {
+    return notCompletedWithMissingRunLeaseRelease(db, runId, existing)
+  }
 
   const current = await readCurrentAnchor(db, existing.companyId)
   let transitionChanges = 0
@@ -671,7 +766,9 @@ export async function completePlaceRunWithSelection(
   }
 
   const completed = await readPlaceRun(db, runId)
-  if (transitionChanges !== 1 || completed === null) return notCompleted(completed)
+  if (transitionChanges === 0 || completed === null) {
+    return notCompletedWithMissingRunLeaseRelease(db, runId, completed)
+  }
   if (completed.state === 'selected' && completed.selectedPlaceId === placeId) {
     return { status: 'selected', run: completed }
   }
@@ -709,7 +806,9 @@ async function completePlaceRun(
     .run()
 
   const completed = await readPlaceRun(db, runId)
-  if (result.meta.changes !== 1 || completed === null) return notCompleted(completed)
+  if (result.meta.changes === 0 || completed === null) {
+    return notCompletedWithMissingRunLeaseRelease(db, runId, completed)
+  }
   return { status: 'completed', run: completed }
 }
 
@@ -765,7 +864,9 @@ export async function failPlaceRun(
     .run()
 
   const completed = await readPlaceRun(db, runId)
-  if (result.meta.changes !== 1 || completed === null) return notCompleted(completed)
+  if (result.meta.changes === 0 || completed === null) {
+    return notCompletedWithMissingRunLeaseRelease(db, runId, completed)
+  }
   return { status: 'failed', run: completed }
 }
 

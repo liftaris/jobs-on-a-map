@@ -15,12 +15,88 @@ import {
 } from './repository'
 
 const T0 = '2026-08-11T10:00:00.000Z'
+const T_HALF = '2026-08-11T10:00:30.000Z'
 const T1 = '2026-08-11T10:01:00.000Z'
 const NO_SELECTION_DUE = '2026-09-10T10:01:00.000Z'
 const PROVIDER_DUE = '2026-08-12T10:01:00.000Z'
 const RECHECK_DUE = '2027-07-11T10:01:00.000Z'
 const RECHECKED_AT = '2027-07-11T10:02:00.000Z'
 const SECOND_RECHECK_DUE = '2028-06-11T10:02:00.000Z'
+
+type DatabaseInstrumentation = {
+  onPrepare?: (query: string) => void
+  afterCandidatePage?: (pageNumber: number) => void | Promise<void>
+}
+
+class AfterAllStatement implements D1PreparedStatement {
+  private readonly statement: D1PreparedStatement
+  private readonly afterAll: () => void | Promise<void>
+
+  constructor(statement: D1PreparedStatement, afterAll: () => void | Promise<void>) {
+    this.statement = statement
+    this.afterAll = afterAll
+  }
+
+  bind(...values: unknown[]): D1PreparedStatement {
+    return new AfterAllStatement(this.statement.bind(...values), this.afterAll)
+  }
+
+  first<T = unknown>(colName: string): Promise<T | null>
+  first<T = Record<string, unknown>>(): Promise<T | null>
+  first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+    return colName === undefined ? this.statement.first<T>() : this.statement.first<T>(colName)
+  }
+
+  run<T = Record<string, unknown>>(): Promise<D1Result<T>> {
+    return this.statement.run<T>()
+  }
+
+  async all<T = Record<string, unknown>>(): Promise<D1Result<T>> {
+    const result = await this.statement.all<T>()
+    await this.afterAll()
+    return result
+  }
+
+  raw<T = unknown[]>(options: { columnNames: true }): Promise<[string[], ...T[]]>
+  raw<T = unknown[]>(options?: { columnNames?: false }): Promise<T[]>
+  raw<T = unknown[]>(options?: { columnNames?: boolean }): Promise<T[] | [string[], ...T[]]> {
+    return options?.columnNames === true
+      ? this.statement.raw<T>({ columnNames: true })
+      : this.statement.raw<T>({ columnNames: false })
+  }
+}
+
+function instrumentDatabase(db: D1Database, instrumentation: DatabaseInstrumentation): D1Database {
+  let candidatePage = 0
+  return {
+    prepare(query: string): D1PreparedStatement {
+      instrumentation.onPrepare?.(query)
+      const statement = db.prepare(query)
+      if (
+        instrumentation.afterCandidatePage === undefined ||
+        !query.includes('FROM registry_employers AS candidate')
+      ) {
+        return statement
+      }
+      return new AfterAllStatement(statement, async () => {
+        candidatePage += 1
+        await instrumentation.afterCandidatePage?.(candidatePage)
+      })
+    },
+    batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
+      return db.batch<T>(statements)
+    },
+    exec(query: string): Promise<D1ExecResult> {
+      return db.exec(query)
+    },
+    withSession(constraintOrBookmark?: D1SessionBookmark | D1SessionConstraint): D1DatabaseSession {
+      return db.withSession(constraintOrBookmark)
+    },
+    dump(): Promise<ArrayBuffer> {
+      return db.dump()
+    },
+  }
+}
 
 function employer(
   id: string,
@@ -139,34 +215,37 @@ async function seedMatchingFutureStates(registry: readonly ApprovedEmployer[]): 
       }
     }),
   )
-  const payload = JSON.stringify(seeded)
-
-  await env.DB.batch([
-    env.DB.prepare(
-      `INSERT INTO office_place_runs (
-         id, company_id, run_trigger, registry_version, baseline_anchor_fingerprint,
-         query_variant, state, outcome, selected_place_id, attempt_count, started_at,
-         completed_at, next_eligible_at, error_code
-       )
-       SELECT
-         json_extract(value, '$.runId'), json_extract(value, '$.companyId'), 'test',
-         'registry-v1', json_extract(value, '$.fingerprint'), 'office', 'selected',
-         'selected', json_extract(value, '$.placeId'), 1, ?, ?, NULL, NULL
-       FROM json_each(?)`,
-    ).bind(T0, T1, payload),
-    env.DB.prepare(
-      `INSERT INTO registry_place_state (
-         company_id, place_id, selected_run_id, selected_at, registry_version,
-         baseline_anchor_fingerprint, next_recheck_at, suppressed, updated_at
-       )
-       SELECT
-         json_extract(value, '$.companyId'), json_extract(value, '$.placeId'),
-         json_extract(value, '$.runId'), ?, 'registry-v1',
-         json_extract(value, '$.fingerprint'), ?, 0, ?
-       FROM json_each(?)`,
-    ).bind(T1, RECHECK_DUE, T1, payload),
-    env.DB.prepare('DELETE FROM office_place_admissions'),
-  ])
+  const statements: D1PreparedStatement[] = []
+  for (let offset = 0; offset < seeded.length; offset += 1_000) {
+    const payload = JSON.stringify(seeded.slice(offset, offset + 1_000))
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO office_place_runs (
+           id, company_id, run_trigger, registry_version, baseline_anchor_fingerprint,
+           query_variant, state, outcome, selected_place_id, attempt_count, started_at,
+           completed_at, next_eligible_at, error_code
+         )
+         SELECT
+           json_extract(value, '$.runId'), json_extract(value, '$.companyId'), 'test',
+           'registry-v1', json_extract(value, '$.fingerprint'), 'office', 'selected',
+           'selected', json_extract(value, '$.placeId'), 1, ?, ?, NULL, NULL
+         FROM json_each(?)`,
+      ).bind(T0, T1, payload),
+      env.DB.prepare(
+        `INSERT INTO registry_place_state (
+           company_id, place_id, selected_run_id, selected_at, registry_version,
+           baseline_anchor_fingerprint, next_recheck_at, suppressed, updated_at
+         )
+         SELECT
+           json_extract(value, '$.companyId'), json_extract(value, '$.placeId'),
+           json_extract(value, '$.runId'), ?, 'registry-v1',
+           json_extract(value, '$.fingerprint'), ?, 0, ?
+         FROM json_each(?)`,
+      ).bind(T1, RECHECK_DUE, T1, payload),
+    )
+  }
+  statements.push(env.DB.prepare('DELETE FROM office_place_admissions'))
+  await env.DB.batch(statements)
 }
 
 function reservedRun(result: ReservePlaceRunResult): PlaceRun {
@@ -192,9 +271,36 @@ async function insertRawRunningRun(
     .run()
 }
 
+const terminalCallers = [
+  [
+    'selection',
+    (runId: string, now = T_HALF) => completePlaceRunWithSelection(env.DB, runId, 'place-terminal', now),
+    'selected',
+  ],
+  [
+    'no-selection',
+    (runId: string, now = T_HALF) => completePlaceRunWithoutSelection(env.DB, runId, now),
+    'completed',
+  ],
+  [
+    'budget exhaustion',
+    (runId: string, now = T_HALF) => completePlaceRunForBudgetExhaustion(env.DB, runId, now),
+    'completed',
+  ],
+  [
+    'failure',
+    (runId: string, now = T_HALF) => failPlaceRun(env.DB, runId, 'terminal-failure', now),
+    'failed',
+  ],
+] as const
+
 describe('D1 Google Places office anchor repository', () => {
   beforeEach(async () => {
-    await env.DB.prepare('DELETE FROM office_place_admissions').run()
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM office_place_active_lease'),
+      env.DB.prepare("DELETE FROM office_place_runs WHERE state = 'running'"),
+      env.DB.prepare('DELETE FROM office_place_admissions'),
+    ])
   })
 
   it('selects the oldest eligible centroid in stable registry order', async () => {
@@ -363,6 +469,17 @@ describe('D1 Google Places office anchor repository', () => {
     ).toBe(1)
     expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM office_place_admissions').first('count')).toBe(1)
   })
+
+  it.each(terminalCallers)(
+    'releases the active lease through the %s terminal transition',
+    async (_name, settle, expectedStatus) => {
+      await installRegistry([employer('terminal-release', 1)])
+      const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-terminal-release'))
+
+      expect((await settle(run.id)).status).toBe(expectedStatus)
+      expect(await env.DB.prepare('SELECT run_id FROM office_place_active_lease').first('run_id')).toBeNull()
+    },
+  )
 
   it('allows only one concurrent completion to win the active Place ID pointer', async () => {
     await installRegistry([employer('completion-race', 1)])
@@ -611,6 +728,112 @@ describe('D1 Google Places office anchor repository', () => {
     })
   })
 
+  it('does not skip a drift candidate when an earlier row is deleted between pages', async () => {
+    const registry = Array.from({ length: 501 }, (_, index) =>
+      employer(`delete-page-${String(index + 1).padStart(3, '0')}`, index + 1),
+    )
+    await installRegistry(registry)
+    await seedMatchingFutureStates(registry)
+    const drifted = registry[250]!
+    const withDrift = registry.map((item) =>
+      item.id === drifted.id
+        ? { ...item, anchor: { ...item.anchor, label: 'Final drift candidate' } }
+        : item,
+    )
+    await installRegistry(withDrift)
+    const db = instrumentDatabase(env.DB, {
+      afterCandidatePage: async (pageNumber) => {
+        if (pageNumber === 1) {
+          await env.DB.prepare('DELETE FROM registry_employers WHERE company_id = ?')
+            .bind(withDrift[0]!.id)
+            .run()
+        }
+      },
+    })
+
+    expect(reservedRun(await reserveNextPlaceRun(db, 'test', T1, () => 'run-after-delete'))).toMatchObject({
+      id: 'run-after-delete',
+      companyId: drifted.id,
+    })
+  })
+
+  it('restarts a scan when the registry generation changes and reserves from the current generation', async () => {
+    const oldRegistry = Array.from({ length: 501 }, (_, index) =>
+      employer(`old-generation-${String(index + 1).padStart(3, '0')}`, index + 1),
+    )
+    await installRegistry(oldRegistry, 'registry-v1')
+    await seedMatchingFutureStates(oldRegistry)
+    const current = {
+      ...oldRegistry[0]!,
+      anchor: { ...oldRegistry[0]!.anchor, label: 'Current generation anchor' },
+    }
+    const db = instrumentDatabase(env.DB, {
+      afterCandidatePage: async (pageNumber) => {
+        if (pageNumber === 1) await installRegistry([current], 'registry-v2')
+      },
+    })
+
+    expect(reservedRun(await reserveNextPlaceRun(db, 'test', T1, () => 'run-current-generation'))).toMatchObject({
+      id: 'run-current-generation',
+      companyId: current.id,
+      registryVersion: 'registry-v2',
+    })
+  })
+
+  it('stays within the D1 statement budget for 12,000 noneligible employers without an empty page', async () => {
+    const registry = Array.from({ length: 12_000 }, (_, index) =>
+      employer(`budget-page-${String(index + 1).padStart(5, '0')}`, index + 1),
+    )
+    await installRegistry(registry)
+    await seedMatchingFutureStates(registry)
+    let preparedStatements = 0
+    let candidatePages = 0
+    const db = instrumentDatabase(env.DB, {
+      onPrepare: () => {
+        preparedStatements += 1
+      },
+      afterCandidatePage: () => {
+        candidatePages += 1
+      },
+    })
+
+    await expect(reserveNextPlaceRun(db, 'test', T1, () => 'run-query-budget')).resolves.toEqual({
+      status: 'not-reserved',
+      reason: 'no-eligible-employer',
+    })
+    expect(candidatePages).toBe(24)
+    expect(preparedStatements).toBeLessThanOrEqual(50)
+  })
+
+  it('selects the globally oldest due candidate when eligible rows span pages', async () => {
+    const registry = Array.from({ length: 501 }, (_, index) =>
+      employer(`due-page-${String(index + 1).padStart(3, '0')}`, index + 1),
+    )
+    await installRegistry(registry)
+    await seedMatchingFutureStates(registry)
+    await env.DB.prepare(
+      `UPDATE registry_place_state
+       SET next_recheck_at = CASE company_id
+         WHEN ? THEN '2027-07-10T10:00:00.000Z'
+         WHEN ? THEN '2027-07-09T10:00:00.000Z'
+         ELSE next_recheck_at
+       END`,
+    )
+      .bind(registry[0]!.id, registry[500]!.id)
+      .run()
+
+    expect(
+      reservedRun(
+        await reserveNextPlaceRun(
+          env.DB,
+          'test',
+          '2027-07-11T10:00:00.000Z',
+          () => 'run-global-oldest-due',
+        ),
+      ).companyId,
+    ).toBe(registry[500]!.id)
+  })
+
   it('returns no eligible employer after scanning a full page of matching future states', async () => {
     const registry = Array.from({ length: 250 }, (_, index) =>
       employer(`no-drift-${String(index + 1).padStart(3, '0')}`, index + 1),
@@ -687,6 +910,61 @@ describe('D1 Google Places office anchor repository', () => {
     expect(await readActivePlaceIds(env.DB)).toEqual([])
   })
 
+  it.each(terminalCallers)('releases a cascaded matching lease through %s settlement', async (_name, settle) => {
+    await installRegistry([employer('leased-a', 1)])
+    const runA = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-leased-a'))
+    await env.DB.prepare('DELETE FROM registry_employers WHERE company_id = ?').bind('leased-a').run()
+    await installRegistry([employer('leased-b', 1)], 'registry-v2')
+
+    expect(await reserveNextPlaceRun(env.DB, 'test', T_HALF, () => 'run-leased-b-blocked')).toEqual({
+      status: 'not-reserved',
+      reason: 'active-run',
+    })
+    expect(await settle(runA.id)).toEqual({
+      status: 'not-completed',
+      reason: 'not-found',
+    })
+    expect(await env.DB.prepare('SELECT run_id FROM office_place_active_lease').first('run_id')).toBeNull()
+    expect(
+      reservedRun(await reserveNextPlaceRun(env.DB, 'test', T_HALF, () => 'run-leased-b')).companyId,
+    ).toBe('leased-b')
+  })
+
+  it('recovers from an abandoned operation when its active lease expires', async () => {
+    await installRegistry([employer('lease-expiry', 1)])
+    const abandoned = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-abandoned'))
+
+    expect(await reserveNextPlaceRun(env.DB, 'test', T_HALF, () => 'run-before-expiry')).toEqual({
+      status: 'not-reserved',
+      reason: 'active-run',
+    })
+    expect(await env.DB.prepare('SELECT run_id FROM office_place_active_lease').first('run_id')).toBe(abandoned.id)
+
+    const recovered = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T1, () => 'run-recovered'))
+
+    expect(recovered.id).toBe('run-recovered')
+    expect(await env.DB.prepare('SELECT id FROM office_place_runs WHERE id = ?').bind(abandoned.id).first()).toBeNull()
+    expect(await env.DB.prepare('SELECT run_id FROM office_place_active_lease').first('run_id')).toBe(recovered.id)
+  })
+
+  it.each(terminalCallers)(
+    'does not let an expired %s caller release a newer active lease',
+    async (_name, settle) => {
+      await installRegistry([employer('lease-owner', 1)])
+      const oldRun = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-old-owner'))
+      const newRun = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T1, () => 'run-new-owner'))
+
+      expect(await settle(oldRun.id, T1)).toEqual({
+        status: 'not-completed',
+        reason: 'not-found',
+      })
+      expect(await env.DB.prepare('SELECT run_id FROM office_place_active_lease').first('run_id')).toBe(newRun.id)
+      expect(
+        await reserveNextPlaceRun(env.DB, 'test', '2026-08-11T10:01:30.000Z', () => 'run-overlap'),
+      ).toEqual({ status: 'not-reserved', reason: 'active-run' })
+    },
+  )
+
   it('cascades active state and append-only history when an employer is removed', async () => {
     await installRegistry([employer('removed', 1)])
     const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-removed'))
@@ -754,7 +1032,10 @@ describe('D1 Google Places office anchor repository', () => {
           .bind(runId)
           .first('attempt_count'),
       ).toBe(attemptCount)
-      await env.DB.prepare('DELETE FROM office_place_runs WHERE id = ?').bind(runId).run()
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM office_place_active_lease WHERE run_id = ?').bind(runId),
+        env.DB.prepare('DELETE FROM office_place_runs WHERE id = ?').bind(runId),
+      ])
     }
   })
 
@@ -764,6 +1045,9 @@ describe('D1 Google Places office anchor repository', () => {
       name: string
     }>()
     const admissionColumns = await env.DB.prepare("PRAGMA table_info('office_place_admissions')").all<{
+      name: string
+    }>()
+    const leaseColumns = await env.DB.prepare("PRAGMA table_info('office_place_active_lease')").all<{
       name: string
     }>()
 
@@ -799,6 +1083,15 @@ describe('D1 Google Places office anchor repository', () => {
       'admitted_day',
       'admitted_at',
     ])
+    expect(leaseColumns.results.map(({ name }) => name)).toEqual([
+      'singleton_id',
+      'run_id',
+      'started_at',
+      'expires_at',
+    ])
+    expect(await env.DB.prepare("PRAGMA foreign_key_list('office_place_active_lease')").all()).toMatchObject({
+      results: [],
+    })
 
     const runSchema = await env.DB.prepare(
       "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'office_place_runs'",
@@ -828,9 +1121,12 @@ describe('D1 Google Places office anchor repository', () => {
       'rejection_reason',
     ])
     expect(
-      [...runColumns.results, ...stateColumns.results, ...admissionColumns.results].filter(({ name }) =>
-        forbiddenColumns.has(name),
-      ),
+      [
+        ...runColumns.results,
+        ...stateColumns.results,
+        ...admissionColumns.results,
+        ...leaseColumns.results,
+      ].filter(({ name }) => forbiddenColumns.has(name)),
     ).toEqual([])
   })
 })
