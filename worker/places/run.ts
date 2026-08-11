@@ -134,8 +134,15 @@ function checkedCompanyDomain(value: unknown): string {
   if (labels.length < 2 || labels.some((label) => !COMPANY_DOMAIN_LABEL.test(label))) {
     throw new Error('Expected a canonical company domain')
   }
+  let normalizedHostname: string
+  try {
+    normalizedHostname = new URL(`http://${value}`).hostname
+  } catch {
+    throw new Error('Expected a canonical company domain')
+  }
   if (
     value === 'localhost' ||
+    IPV4_LITERAL.test(normalizedHostname) ||
     (IPV4_LITERAL.test(value) &&
       labels.every((label) => Number.parseInt(label, 10) <= 255))
   ) {
