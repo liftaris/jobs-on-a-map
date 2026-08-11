@@ -1,7 +1,7 @@
 # Google Places Office-Anchor Design
 
-**Status:** Approved for implementation  
-**Date:** 2026-08-11  
+**Status:** Approved for local implementation; production enablement gated
+**Date:** 2026-08-11
 **Scope:** Autonomous Google Place ID nomination for centroid employers, plus live map resolution
 
 ## Decision
@@ -13,6 +13,10 @@ The Worker searches at most one due centroid employer per scheduled tick. A resu
 The public feed carries the Place ID beside the existing centroid. When the Google map is loaded, the browser fetches current Place details and refines that company marker in memory. The checked-in centroid remains the honest fallback if the lookup is unavailable, stale, invalid, or ambiguous.
 
 This is deliberately narrower than the superseded autonomous research design. It does not use an LLM, Cloudflare Agent, browser automation, a general web search provider, Google Agent Search, Census geocoding, or an internal curation UI.
+
+This repository work ships disabled unless a Worker secret is supplied and does not authorize production use. Before production enablement, Kaio must confirm that the Google Maps billing account is non-EEA, publish the required Terms of Use and Privacy Policy notices, and obtain written Google confirmation that ancillary office anchors in an independently sourced jobs product do not violate the Core Services restriction on listings or directory services.[5][6]
+
+An EEA billing account must not enable this design without a separate compliant review because current EEA Places terms restrict third-party Places content used with maps.[10][11]
 
 ## Why this boundary
 
@@ -67,7 +71,7 @@ Existing scheduled Worker tick
             +-- reserve one due centroid in D1
             +-- Places Text Search (maximum two requests)
             +-- deterministic transient candidate validation
-            +-- persist selected Place ID or terminal no-change outcome
+            +-- persist selected Place ID or generic completed-without-selection state
             +-- start/reuse normal feed refresh after selection
 
 D1 registry_place_state
@@ -103,14 +107,14 @@ Append-only run rows:
 - trigger: `scheduled | manual | test`;
 - registry version and baseline anchor fingerprint;
 - query variant: `office | corporate-office`;
-- state: `running | selected | no-change | stale | failed`;
-- outcome: `selected | no-match | ambiguous | rejected | provider-unavailable | budget-exhausted | stale-registry`;
+- state: `running | selected | completed | stale | failed`;
+- operational outcome: `selected | no-selection | provider-unavailable | budget-exhausted | stale-registry`;
 - optional selected Place ID;
 - attempt count;
 - start, completion, and next-eligible timestamps;
 - bounded sanitized error code.
 
-No query result title, snippet, formatted address, coordinate, website URI, type list, or raw response is stored.
+No query result title, snippet, formatted address, coordinate, website URI, type list, raw response, candidate count/rank, match score, or Google-derived acceptance/rejection reason is stored. `no-selection` is deliberately generic: it records only that the JOAM workflow completed without selecting a Place ID and does not distinguish no result, rejection, or ambiguity.
 
 A partial unique index permits at most one `running` row. Run reservation and daily admission checks happen before an external request.
 
@@ -121,11 +125,15 @@ Mutable effective pointer with append-only history in `office_place_runs`:
 - `company_id` primary key;
 - `place_id`;
 - `selected_run_id`;
+- selected registry version and baseline anchor fingerprint;
 - `selected_at`;
+- `next_recheck_at`, no later than 12 months after selection;
 - `suppressed`;
 - `updated_at`.
 
 Deleting an employer cascades its place state. Replacing the generated registry does not copy Places content into `registry_employers`.
+
+Google recommends refreshing stored Place IDs that are more than 12 months old; the 11-month recheck keeps JOAM ahead of that boundary.[8]
 
 ### Feed contract
 
@@ -141,6 +149,8 @@ Rules:
 
 The existing `company.office` union remains unchanged. This prevents transient Google data from masquerading as durable feed data.
 
+The schema-version change also advances the KV feed key prefix. If `publication_state` points at an older feed schema, the route treats it as a cold miss and starts/streams a current refresh instead of surfacing a schema exception.
+
 ## Scheduled selection
 
 The existing cron invokes job refresh and Places lookup as separate promises passed together to `context.waitUntil()`.
@@ -149,7 +159,7 @@ Eligibility, oldest due first:
 
 1. current registry employer;
 2. baseline anchor is a centroid;
-3. no selected unsuppressed Place ID;
+3. no selected unsuppressed Place ID whose registry version/fingerprint still match and whose recheck date is still in the future;
 4. no active run;
 5. no unexpired cooldown;
 6. fewer than four admitted runs in the current UTC day;
@@ -168,8 +178,8 @@ Per-run budget:
 
 Cooldowns:
 
-- selected: no automatic retry while active and baseline remains a centroid;
-- no match, ambiguous, or rejected: 30 days;
+- selected: revalidate after 11 months while the baseline remains the same centroid;
+- completed without selection: 30 days;
 - provider unavailable: 24 hours;
 - stale registry: immediately eligible under current state;
 - suppressed: no automatic retry.
@@ -205,8 +215,8 @@ places.types
 Request:
 
 - `textQuery` from the fixed query template;
-- Manhattan-centered NYC location bias;
-- `maxResultCount: 5`;
+- NYC `locationRestriction` rectangle;
+- `pageSize: 5`;
 - English language and US region.
 
 The response reader streams with a hard byte cap rather than calling `response.text()` on an unbounded body, matching current Workers guidance.[4]
@@ -219,7 +229,7 @@ A candidate passes only when all checks pass:
 
 1. non-empty Place ID;
 2. `businessStatus` is `OPERATIONAL` or absent;
-3. website hostname matches the employer domain or an approved evidence domain;
+3. website hostname matches the employer's primary domain;
 4. normalized display name contains the meaningful normalized employer name tokens;
 5. formatted address is street-level and identifies New York City;
 6. coordinates are inside JOAM's NYC bounds;
@@ -237,6 +247,8 @@ Selection outcomes:
 
 The fallback query runs only after `no-match` or `rejected`, never after ambiguity.
 
+Those detailed outcomes exist only in memory while deciding whether to make the fallback request. Any terminal run without a selected Place ID persists the single generic `no-selection` outcome. Google terms prohibit creating durable content based on Google Maps Content, so JOAM does not persist scores, candidate counts/ranks, or reason codes that encode Google-returned facts.[5]
+
 ## Concurrency and stale-state safety
 
 1. Reserve a run with the current registry version and a hash of the baseline anchor fields.
@@ -253,8 +265,8 @@ Add a focused map-layer resolver inside `GoogleMapsProvider`:
 
 1. collect visible groups with `officePlaceId` and centroid offices;
 2. use the loaded Places library to construct `Place` objects by ID;
-3. call `fetchFields()` for display name, formatted address, address components, location, business status, website URI, primary type, and types;
-4. repeat the server identity, domain, status, type, street-address, and NYC checks;
+3. call `fetchFields()` for display name, formatted address, address components, location, business status, website URI, primary type, types, and attributions;
+4. repeat the server identity, primary-domain, status, type, street-address, and NYC checks;
 5. derive borough from address components;
 6. construct an in-memory `exact / likely` `CompanyOffice`;
 7. pass refined groups only to `JobMap`.
@@ -263,15 +275,17 @@ Resolution is bounded to four concurrent requests and deduplicated per Place ID 
 
 The map keeps rendering while details resolve. Centroid markers are replaced independently as each valid result arrives. A rejected or failed result remains a centroid and emits no user-facing error because the durable data is still valid.
 
-Google-derived address text is used only inside the Google map surface. Job cards, list/detail rail, static exports, Aerial View requests, and the feed continue to use durable registry anchors.
+Google-derived address text is used only inside the Google map surface. Job cards, list/detail rail, static exports, Aerial View requests, and the feed continue to use durable registry anchors. The resolver requests `attributions` and renders every returned third-party provider name/link in the map-associated surface while leaving Google's built-in attribution unobscured.[7]
 
 ## Secret and configuration contract
 
 - `GOOGLE_PLACES_API_KEY` is a Worker secret, never a Wrangler plaintext variable.
-- `.env.example` documents the name without a value.
+- `.dev.vars.example` documents the Worker secret name without a value and is used as the generated-type manifest;
 - the existing browser `VITE_GOOGLE_MAPS_API_KEY` remains separate;
 - production keys should use separate server and browser restrictions;
 - generated Wrangler types include the secret name but never its value.
+
+Cloudflare Workers do not provide a stable ordinary egress IP suitable for Google's server-key IP allowlist. The server key must therefore be separate, restricted to Places API (New), protected by strict Google quota/billing alerts, and treated as a residual production risk unless a stronger Google-supported credential path is adopted.[9]
 
 No deployment or secret write is part of repository implementation.
 
@@ -350,10 +364,12 @@ All standard tests use deterministic synthetic fixtures and no live Google calls
 - Exact anchors are never eligible.
 - A candidate is selected only after deterministic name, domain, status, type, street-address, and NYC checks leave one result.
 - D1 and KV contain Place IDs and JOAM-owned state only, never other Places response content.
+- Durable run state never records Google-derived match scores, candidate counts/ranks, or detailed acceptance/rejection reasons.
 - The feed remains fully usable without a Place ID or Google availability.
 - The lazy map resolves Place IDs live and refines only its in-memory marker groups.
 - Failed, ambiguous, invalid, stale, or missing-key cases retain the centroid without breaking refresh.
 - Standard tests are deterministic and make zero live provider calls.
+- Production remains disabled until the billing account/terms gate, public Google notices, key restrictions, quotas, and attribution behavior are verified.
 - The implementation adds no LLM, Cloudflare Agent, browser automation, general search API, or new deployed resource class.
 - Nothing is deployed, pushed, or configured externally by repository implementation.
 
@@ -363,3 +379,10 @@ All standard tests use deterministic synthetic fixtures and no live Google calls
 [2] https://developers.google.com/maps/documentation/places/web-service/text-search
 [3] https://developers.google.com/maps/documentation/javascript/place
 [4] https://developers.cloudflare.com/workers/best-practices/workers-best-practices/
+[5] https://cloud.google.com/maps-platform/terms
+[6] https://cloud.google.com/maps-platform/terms/maps-service-terms
+[7] https://developers.google.com/maps/documentation/javascript/policies
+[8] https://developers.google.com/maps/documentation/places/web-service/place-id
+[9] https://developers.google.com/maps/api-security-best-practices
+[10] https://cloud.google.com/terms/maps-platform/eea/maps-service-terms
+[11] https://cloud.google.com/terms/maps-platform/eea-places-api-permitted-uses

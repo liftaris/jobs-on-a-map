@@ -12,6 +12,19 @@
 
 **Execution boundary:** Work only in `/home/kaio/Dev/job-on-a-map/.worktrees/google-places-office-anchors` on `feat/google-places-office-anchors`. Commit coherent tested units locally. Do not push, merge, deploy, enable APIs, change remote secrets, provision resources, or persist live Google response content.
 
+## Policy execution amendment
+
+This amendment overrides conflicting detail in later task text:
+
+1. The feature is a disabled local capability. Production enablement requires a confirmed non-EEA billing account, public Google Terms/Privacy notices, written Google confirmation for ancillary use in a jobs-listing product, key/quota controls, and verified attribution behavior.
+2. Persist only Place IDs and independent JOAM workflow metadata. Detailed `no-match`, `rejected`, and `ambiguous` values may exist transiently inside the classifier/client but every completed run without a selected Place ID persists only generic `no-selection`. Do not persist scores, reason codes, candidate counts/ranks, or summaries derived from Google results.
+3. `registry_place_state` must persist the selected registry version, baseline fingerprint, and an 11-month recheck date so an old ID cannot reactivate after anchor drift.
+4. Use only the employer primary domain for both server and browser validation.
+5. Text Search uses `pageSize: 5` and an NYC `locationRestriction` rectangle, not deprecated `maxResultCount` or a Manhattan bias.
+6. Use `.dev.vars.example` as the Worker secret-name/type manifest. Update `package.json` Worker type scripts to pass that file; never place the secret in Wrangler config.
+7. Browser detail requests include `attributions`; render every returned third-party attribution inside the map-associated surface.
+8. The feed schema change advances the KV key prefix. A publication pointer to an older schema is a cold miss that starts/streams a current refresh, not a terminal client error.
+
 ---
 
 ## Task 1: Add Place-run and active-state persistence
