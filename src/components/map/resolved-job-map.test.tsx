@@ -156,6 +156,7 @@ const callbacks = {
   onSelectCompany: vi.fn(),
   onClearCompany: vi.fn(),
   onHighlightCompany: vi.fn(),
+  onResolveOffice: vi.fn(),
 }
 
 function resolvedMap(
@@ -222,6 +223,14 @@ describe('ResolvedJobMap', () => {
       '123 Broadway, New York, NY 10006, USA',
     )
     expect(screen.getByTestId('office-acme')).toHaveAttribute('data-place-id', 'place-acme')
+    expect(callbacks.onResolveOffice).toHaveBeenCalledWith(
+      'acme',
+      expect.objectContaining({
+        kind: 'exact',
+        address: '123 Broadway, New York, NY 10006, USA',
+      }),
+      'place-acme',
+    )
     expect(screen.getByRole('complementary', { name: 'Place data attributions' })).toBeVisible()
     expect(screen.getByRole('link', { name: 'Open Data Partner' })).toHaveAttribute(
       'href',

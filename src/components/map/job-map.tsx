@@ -22,7 +22,7 @@ import MinusIcon from 'lucide-react/dist/esm/icons/minus.mjs'
 import PlusIcon from 'lucide-react/dist/esm/icons/plus.mjs'
 
 import { Button } from '@/components/ui/button'
-import type { CompanyWithJobs } from '@/data/types'
+import type { CompanyOffice, CompanyWithJobs } from '@/data/types'
 import {
   buildIdentityMapNodes,
   type IdentityMapNode,
@@ -71,6 +71,7 @@ type JobMapProps = {
   onSelectCompany: (companyId: string) => void
   onClearCompany: () => void
   onHighlightCompany: (companyId?: string) => void
+  onResolveOffice?: (companyId: string, office: CompanyOffice, placeId: string) => void
   showViewModeControl?: boolean
   className?: string
 }

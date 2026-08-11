@@ -1,5 +1,5 @@
 import { Activity, memo } from 'react'
-import type { Company, CompanyWithJobs, Job } from '@/data/types'
+import type { Company, CompanyOffice, CompanyWithJobs, Job } from '@/data/types'
 import { DesktopJobDetailPanel } from '@/components/jobs/desktop-job-detail-panel'
 import { JobList } from '@/components/jobs/job-list'
 import { JobMapFeatureBoundary } from '@/components/map/lazy-job-map-feature'
@@ -20,6 +20,7 @@ export type DesktopWorkspaceProps = {
   onSelectJob: (job: Job) => void
   onSelectRelatedJob: (job: Job) => void
   onHighlightCompany: (companyId?: string) => void
+  onResolveOffice: (companyId: string, office: CompanyOffice, placeId: string) => void
 }
 
 export const DesktopWorkspace = memo(function DesktopWorkspace(props: DesktopWorkspaceProps) {
@@ -69,6 +70,7 @@ export const DesktopWorkspace = memo(function DesktopWorkspace(props: DesktopWor
           onSelectCompany={props.onSelectCompany}
           onClearCompany={props.onClearCompany}
           onHighlightCompany={props.onHighlightCompany}
+          onResolveOffice={props.onResolveOffice}
           className="h-full"
         />
       </section>

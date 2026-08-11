@@ -213,6 +213,7 @@ function PlaceDataAttributions({
 
 function ProductionResolvedJobMap(props: JobMapProps) {
   const places = useMapsLibrary('places')
+  const onResolveOffice = props.onResolveOffice
   const requestIdentity = placeRequestIdentity(props.groups)
   const targets = useMemo(() => targetsByPlaceId(props.groups), [props.groups])
   const evidenceDateRef = useRef(new Date().toISOString().slice(0, 10))
@@ -278,7 +279,10 @@ function ProductionResolvedJobMap(props: JobMapProps) {
                 companyDomain: target.companyDomain,
                 evidenceDate: evidenceDateRef.current,
               })
-              if (office) resolvedOffices.set(target.companyId, office)
+              if (office) {
+                resolvedOffices.set(target.companyId, office)
+                onResolveOffice?.(target.companyId, office, placeId)
+              }
             }
             if (resolvedOffices.size === 0 && incomingAttributions.length === 0) return
 
@@ -308,7 +312,7 @@ function ProductionResolvedJobMap(props: JobMapProps) {
     })
 
     return () => generation.abort()
-  }, [places, requestIdentity, targets])
+  }, [onResolveOffice, places, requestIdentity, targets])
 
   const currentState =
     resolverState.requestIdentity === requestIdentity

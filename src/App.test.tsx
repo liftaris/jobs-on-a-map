@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FeedError, JobDataSource, JobDataState } from '@/data/job-boards/data-source'
+import type { CompanyOffice } from '@/data/types'
 import {
   OfficeViewProvider,
   useOfficeViewState,
@@ -33,6 +34,28 @@ vi.mock('@/components/map/job-map', async (importOriginal) => {
         ))}
       </div>
     ),
+  }
+})
+
+const jobMapFeatureBoundaryState = vi.hoisted(() => ({
+  props: null as ComponentProps<
+    typeof import('@/components/map/lazy-job-map-feature').JobMapFeatureBoundary
+  > | null,
+}))
+
+vi.mock('@/components/map/lazy-job-map-feature', async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import('@/components/map/lazy-job-map-feature')
+  >()
+  const ActualJobMapFeatureBoundary = actual.JobMapFeatureBoundary
+  return {
+    ...actual,
+    JobMapFeatureBoundary: (
+      props: ComponentProps<typeof ActualJobMapFeatureBoundary>,
+    ) => {
+      jobMapFeatureBoundaryState.props = props
+      return <ActualJobMapFeatureBoundary {...props} />
+    },
   }
 })
 
@@ -183,6 +206,7 @@ function setDesktop(matches: boolean) {
 describe('App', () => {
   beforeEach(() => {
     googleMapsProviderSpy.mockClear()
+    jobMapFeatureBoundaryState.props = null
     jobListScrollTo.mockReset()
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
       configurable: true,
@@ -212,6 +236,52 @@ describe('App', () => {
     await user.type(search, 'Algolia')
     expect(window.location.search).toContain('q=Algolia')
     expect(screen.getAllByText('Algolia').length).toBeGreaterThan(0)
+  })
+
+  it('replaces a centroid label in the result list after the map resolves its Place office', async () => {
+    setDesktop(true)
+    window.history.replaceState(null, '', '/?q=Mixpanel')
+    const state = readyState()
+    state.dataset = {
+      ...state.dataset,
+      companies: state.dataset.companies.map((company) =>
+        company.id === 'mixpanel'
+          ? { ...company, officePlaceId: 'place-mixpanel' }
+          : company,
+      ),
+    }
+    const source: JobDataSource = {
+      load(signal, emit) {
+        if (!signal.aborted) emit(state)
+        return Promise.resolve()
+      },
+    }
+    const resolvedOffice: CompanyOffice = {
+      kind: 'exact',
+      confidence: 'likely',
+      label: 'Mixpanel New York',
+      address: '114 Crosby St, New York, NY 10012, USA',
+      borough: 'manhattan',
+      latitude: 40.7243,
+      longitude: -73.9966,
+      evidenceDate: '2026-08-11',
+    }
+
+    renderApp(source)
+    const header = await findCompanyHeader('Mixpanel')
+    expect(header).toHaveTextContent('Fixture outer-borough office')
+    await waitFor(() => expect(jobMapFeatureBoundaryState.props).not.toBeNull())
+
+    act(() => {
+      jobMapFeatureBoundaryState.props?.onResolveOffice?.(
+        'mixpanel',
+        resolvedOffice,
+        'place-mixpanel',
+      )
+    })
+
+    expect(header).toHaveTextContent('114 Crosby St, New York, NY 10012, USA')
+    expect(header).not.toHaveTextContent('Fixture outer-borough office')
   })
 
   it('switches to the mobile map view', async () => {

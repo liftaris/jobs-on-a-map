@@ -18,7 +18,7 @@ import {
   prepareJobMapFeature,
 } from '@/components/map/job-map-feature-loader'
 import { JobMapFeatureBoundary } from '@/components/map/lazy-job-map-feature'
-import type { CompanyWithJobs, Job } from '@/data/types'
+import type { CompanyOffice, CompanyWithJobs, Job } from '@/data/types'
 import { companyAnchorText } from '@/data/company-anchor'
 import type { MobileView } from '@/lib/url-state'
 
@@ -38,6 +38,7 @@ export type MobileWorkspaceProps = {
   onReset: () => void
   onSelectJob: (job: Job) => void
   onHighlightCompany: (companyId?: string) => void
+  onResolveOffice: (companyId: string, office: CompanyOffice, placeId: string) => void
 }
 
 export const MobileWorkspace = memo(function MobileWorkspace(props: MobileWorkspaceProps) {
@@ -102,6 +103,7 @@ export const MobileWorkspace = memo(function MobileWorkspace(props: MobileWorksp
                 onSelectCompany={props.onSelectCompany}
                 onClearCompany={props.onClearCompany}
                 onHighlightCompany={props.onHighlightCompany}
+                onResolveOffice={props.onResolveOffice}
                 className="h-full"
               />
             </section>
