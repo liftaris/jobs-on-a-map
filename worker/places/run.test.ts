@@ -431,6 +431,74 @@ describe('runNextPlaceLookup', () => {
     },
   )
 
+  it.each([
+    [
+      'no-change',
+      {
+        status: 'no-change',
+        outcome: 'no-match',
+        queryVariant: 'corporate-office',
+        attempts: 2,
+      },
+      'completeWithoutSelection',
+    ],
+    [
+      'selection',
+      {
+        status: 'selected',
+        placeId: 'place-id-after-second-attempt',
+        queryVariant: 'corporate-office',
+        attempts: 2,
+      },
+      'completeWithSelection',
+    ],
+  ] as const)(
+    'best-effort fails a second-attempt %s completion throw with corporate-office metadata',
+    async (_label, lookupResult, throwingOperation) => {
+      const rawError = 'private completion failure after provider response'
+      const completeWithSelection = vi.fn<PlaceRunOperations['completeWithSelection']>(async () => {
+        if (throwingOperation === 'completeWithSelection') throw new Error(rawError)
+        return SELECTED
+      })
+      const completeWithoutSelection = vi.fn<PlaceRunOperations['completeWithoutSelection']>(async () => {
+        if (throwingOperation === 'completeWithoutSelection') throw new Error(rawError)
+        return COMPLETED
+      })
+      const repository = operations({ completeWithSelection, completeWithoutSelection })
+      const logger = { info: vi.fn(), error: vi.fn() }
+
+      await expect(
+        runNextPlaceLookup(environment(), {
+          repository,
+          lookup: vi.fn(async (): Promise<PlacesLookupResult> => lookupResult),
+          logger,
+          now: () => NOW,
+          createId: () => 'place-run-1',
+        }),
+      ).resolves.toEqual({
+        status: 'failed',
+        runId: 'place-run-1',
+        companyId: 'synthetic-labs',
+        code: 'places-run-error',
+      })
+
+      expect(completeWithSelection).toHaveBeenCalledTimes(
+        throwingOperation === 'completeWithSelection' ? 1 : 0,
+      )
+      expect(completeWithoutSelection).toHaveBeenCalledTimes(
+        throwingOperation === 'completeWithoutSelection' ? 1 : 0,
+      )
+      expectDatabaseCall(repository.fail, [
+        'place-run-1',
+        'places-run-error',
+        NOW,
+        'corporate-office',
+        2,
+      ])
+      expect(JSON.stringify([logger.error.mock.calls])).not.toContain(rawError)
+    },
+  )
+
   it('settles a run whose registry target disappeared without using the network', async () => {
     const repository = operations({ readTarget: vi.fn(async () => null) })
     const lookup = vi.fn()
@@ -457,6 +525,42 @@ describe('runNextPlaceLookup', () => {
       'office',
       1,
     ])
+  })
+
+  it('catches a rejected unavailable-target settlement and performs a second sanitized fail', async () => {
+    const rawError = 'private first D1 settlement rejection'
+    let failCalls = 0
+    const repository = operations({
+      readTarget: vi.fn(async () => null),
+      fail: vi.fn<PlaceRunOperations['fail']>(async () => {
+        failCalls += 1
+        if (failCalls === 1) throw new Error(rawError)
+        return FAILED
+      }),
+    })
+    const logger = { info: vi.fn(), error: vi.fn() }
+
+    await expect(
+      runNextPlaceLookup(environment(), {
+        repository,
+        lookup: vi.fn(),
+        logger,
+        now: () => NOW,
+        createId: () => 'place-run-1',
+      }),
+    ).resolves.toEqual({
+      status: 'failed',
+      runId: 'place-run-1',
+      companyId: 'synthetic-labs',
+      code: 'places-run-error',
+    })
+
+    expect(repository.fail).toHaveBeenCalledTimes(2)
+    expect(repository.fail.mock.calls.map((call) => call.slice(1))).toEqual([
+      ['place-run-1', 'places-target-unavailable', NOW, 'office', 1],
+      ['place-run-1', 'places-run-error', NOW, 'office', 1],
+    ])
+    expect(JSON.stringify([logger.error.mock.calls])).not.toContain(rawError)
   })
 
   it('runtime-checks target strings and settles invalid registry data before lookup', async () => {

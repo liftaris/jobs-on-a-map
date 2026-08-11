@@ -21,7 +21,7 @@ test-results
 .curation/
 
 # Local Worker secrets
-.dev.vars
+.dev.vars*
 !.dev.vars.example
 
 # Editor directories and files

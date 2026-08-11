@@ -9,6 +9,7 @@ import {
   completePlaceRunWithoutSelection,
   failPlaceRun,
   readActivePlaceIds,
+  readPlaceStateGeneration,
   reserveNextPlaceRun,
   type PlaceRun,
   type ReservePlaceRunResult,
@@ -565,6 +566,46 @@ describe('D1 Google Places office anchor repository', () => {
       baseline_anchor_fingerprint: run.baselineAnchorFingerprint,
       next_recheck_at: RECHECK_DUE,
     })
+  })
+
+  it('increments a content-free singleton generation for Place-state insert, update, and delete', async () => {
+    const company = employer('generation-fenced', 1)
+    await installRegistry([company])
+    const baseline = await readPlaceStateGeneration(env.DB)
+    const run = reservedRun(
+      await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-generation-fenced'),
+    )
+
+    await expect(
+      completePlaceRunWithSelection(env.DB, run.id, 'opaque-generation-place-id', T1),
+    ).resolves.toMatchObject({ status: 'selected' })
+    expect(await readPlaceStateGeneration(env.DB)).toBe(baseline + 1)
+
+    await env.DB.prepare('UPDATE registry_place_state SET suppressed = 1 WHERE company_id = ?')
+      .bind(company.id)
+      .run()
+    expect(await readPlaceStateGeneration(env.DB)).toBe(baseline + 2)
+
+    await env.DB.prepare('DELETE FROM registry_place_state WHERE company_id = ?').bind(company.id).run()
+    expect(await readPlaceStateGeneration(env.DB)).toBe(baseline + 3)
+
+    const columns = await env.DB.prepare("PRAGMA table_info('office_place_state_generation')").all<{
+      name: string
+    }>()
+    const generationRow = await env.DB.prepare('SELECT * FROM office_place_state_generation').first()
+    expect(columns.results.map(({ name }) => name)).toEqual(['singleton_id', 'generation'])
+    expect(generationRow).toEqual({ singleton_id: 1, generation: baseline + 3 })
+    expect(JSON.stringify(generationRow)).not.toContain('opaque-generation-place-id')
+    await expect(
+      env.DB.prepare(
+        'UPDATE office_place_state_generation SET generation = -1 WHERE singleton_id = 1',
+      ).run(),
+    ).rejects.toThrow(/CHECK constraint failed/i)
+    await expect(
+      env.DB.prepare(
+        'INSERT INTO office_place_state_generation (singleton_id, generation) VALUES (2, 0)',
+      ).run(),
+    ).rejects.toThrow(/CHECK constraint failed/i)
   })
 
   it('revalidates only when due, replaces the active pointer, and preserves selected history', async () => {

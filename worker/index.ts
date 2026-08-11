@@ -1,4 +1,4 @@
-import { publishFinalizedRun } from './feed/publish'
+import { publishFinalizedRunAndSchedulePlaceRefresh } from './feed/finalize'
 import {
   handleFeedRequest,
   handleHealthRequest,
@@ -33,7 +33,7 @@ export default {
 
   async queue(batch, env) {
     await consumeRefreshBatch(batch, env, {
-      publishFinalizedRun: (runId) => publishFinalizedRun(env, runId).then(() => undefined),
+      publishFinalizedRun: (runId) => publishFinalizedRunAndSchedulePlaceRefresh(env, runId),
     })
   },
 

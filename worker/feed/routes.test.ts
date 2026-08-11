@@ -17,6 +17,11 @@ import {
 import type { ColdProgress, PublishedCompanyData, RefreshRun } from '../db/types'
 import { replaceEmployerRegistry } from '../db/registry-repository'
 import {
+  completePlaceRunWithSelection,
+  readPlaceStateGeneration,
+  reserveNextPlaceRun,
+} from '../places/repository'
+import {
   buildColdFeedSegment,
   ColdFeedInterrupted,
   streamColdFeedSegment,
@@ -243,6 +248,10 @@ describe('published Worker feeds', () => {
 
   it('writes validated deterministic bytes before committing the D1 publication pointer', async () => {
     const events: string[] = []
+    const readPlaceGeneration = vi.fn(async () => {
+      events.push('generation')
+      return 7
+    })
     const putFeed = vi.fn(async () => {
       events.push('put')
     })
@@ -260,16 +269,95 @@ describe('published Worker feeds', () => {
         readFailures: vi.fn(async () => []),
         putFeed,
         commit,
+        readPlaceGeneration,
       },
     )
 
-    expect(events).toEqual(['put', 'commit'])
+    expect(events).toEqual(['generation', 'put', 'commit', 'generation'])
+    expect(readPlaceGeneration).toHaveBeenCalledTimes(2)
     expect(result).toMatchObject({
       key: 'feeds/v2/run-1.ndjson',
       companyCount: 1,
       jobCount: 1,
       errorCount: 0,
+      placeStateChangedDuringPublication: false,
     })
+  })
+
+  it('reports a Place-state mutation only after KV and D1 publication complete', async () => {
+    const baseCompany = approvedEmployer()
+    const company: ApprovedEmployer = {
+      ...baseCompany,
+      anchor: {
+        kind: 'borough-centroid',
+        confidence: 'borough',
+        label: 'Alpha reviewed Manhattan centroid',
+        address: null,
+        borough: 'manhattan',
+        latitude: baseCompany.anchor.latitude,
+        longitude: baseCompany.anchor.longitude,
+        evidence: baseCompany.anchor.evidence,
+        reviewedAt: baseCompany.anchor.reviewedAt,
+      },
+    }
+    await replaceEmployerRegistry(env.DB, [company], 'place-publication-race', '2026-08-07')
+    const reservation = await reserveNextPlaceRun(
+      env.DB,
+      'test',
+      T0,
+      () => 'place-run-publication-race',
+    )
+    if (reservation.status !== 'reserved') throw new Error('Expected a Place reservation')
+    await expect(
+      completePlaceRunWithSelection(
+        env.DB,
+        reservation.run.id,
+        'opaque-place-publication-race',
+        T1,
+      ),
+    ).resolves.toMatchObject({ status: 'selected' })
+    const initialGeneration = await readPlaceStateGeneration(env.DB)
+    const events: string[] = []
+    const readPlaceGeneration = vi.fn(async (db: D1Database) => {
+      const generation = await readPlaceStateGeneration(db)
+      events.push(`generation-${generation}`)
+      return generation
+    })
+    const putFeed = vi.fn(async () => {
+      events.push('put')
+      await env.DB.prepare('UPDATE registry_place_state SET suppressed = 1 WHERE company_id = ?')
+        .bind(company.id)
+        .run()
+    })
+    const commit = vi.fn(async () => {
+      events.push('commit')
+      return true
+    })
+
+    const result = await publishFinalizedRun(
+      { DB: env.DB, JOB_FEED: { put: vi.fn(async () => undefined) } },
+      'run-place-state-race',
+      {
+        readRunState: vi.fn(async () =>
+          runState({ runId: 'run-place-state-race', expectedCount: 1 }),
+        ),
+        listCompanies: vi.fn(async () => [publishedCompany('alpha', 1)]),
+        readFailures: vi.fn(async () => []),
+        putFeed,
+        commit,
+        readPlaceGeneration,
+      },
+    )
+
+    expect(events).toEqual([
+      `generation-${initialGeneration}`,
+      'put',
+      'commit',
+      `generation-${initialGeneration + 1}`,
+    ])
+    expect(result.placeStateChangedDuringPublication).toBe(true)
+    expect(JSON.stringify(result)).not.toContain('opaque-place')
+    expect(JSON.stringify(result)).not.toContain('google')
   })
 
   it('publishes retained last-good data instead of a duplicate error identity', () => {

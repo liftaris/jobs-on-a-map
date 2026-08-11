@@ -870,6 +870,18 @@ export async function failPlaceRun(
   return { status: 'failed', run: completed }
 }
 
+export async function readPlaceStateGeneration(db: D1Database): Promise<number> {
+  const generation = await db
+    .prepare(
+      'SELECT generation FROM office_place_state_generation WHERE singleton_id = 1',
+    )
+    .first('generation')
+  if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0) {
+    throw new Error('Expected a non-negative Place-state generation')
+  }
+  return generation
+}
+
 export async function readActivePlaceIds(db: D1Database): Promise<ActivePlaceId[]> {
   const result = await db
     .prepare(

@@ -81,6 +81,11 @@ type SettledResult = {
   attempts?: number
 }
 
+type SettlementMetadata = {
+  queryVariant: PlacesQueryVariant
+  attempts: number
+}
+
 export type RunNextPlaceLookupResult =
   | { status: 'disabled' }
   | { status: 'idle' }
@@ -195,6 +200,12 @@ function queryVariantForFailedAttempt(attempts: number): PlacesQueryVariant {
   throw new Error('Unexpected Places attempt count')
 }
 
+function settlementMetadata(result: PlacesLookupResult): SettlementMetadata {
+  return result.status === 'failed'
+    ? { queryVariant: queryVariantForFailedAttempt(result.attempts), attempts: result.attempts }
+    : { queryVariant: result.queryVariant, attempts: result.attempts }
+}
+
 function settledResult(
   completion: CompletePlaceRunResult,
   run: PlaceRun,
@@ -221,9 +232,17 @@ async function bestEffortFail(
   environment: RunNextPlaceLookupEnvironment,
   runId: string,
   now: string,
+  metadata: SettlementMetadata,
 ): Promise<void> {
   try {
-    await repository.fail(environment.DB, runId, APP_ERROR_CODE, now, 'office', 1)
+    await repository.fail(
+      environment.DB,
+      runId,
+      APP_ERROR_CODE,
+      now,
+      metadata.queryVariant,
+      metadata.attempts,
+    )
   } catch {
     // Preserve the sanitized result even when D1 itself is unavailable.
   }
@@ -340,6 +359,7 @@ export async function runNextPlaceLookup(
   let run: PlaceRun | undefined
   let pendingRunId: string | undefined
   let now: string | undefined
+  let latestSettlementMetadata: SettlementMetadata = { queryVariant: 'office', attempts: 1 }
 
   try {
     now = nowProvider()
@@ -356,10 +376,11 @@ export async function runNextPlaceLookup(
 
     const currentTarget = await repository.readTarget(environment.DB, run.companyId)
     if (currentTarget === null) {
-      return settleUnavailableTarget(repository, environment, run, now)
+      return await settleUnavailableTarget(repository, environment, run, now)
     }
     const target = checkedTarget(currentTarget)
     const result = await lookup({ apiKey, ...target })
+    latestSettlementMetadata = settlementMetadata(result)
     return await settleLookupResult(
       result,
       repository,
@@ -371,7 +392,7 @@ export async function runNextPlaceLookup(
   } catch {
     const failedRunId = run?.id ?? pendingRunId
     if (failedRunId !== undefined && now !== undefined) {
-      await bestEffortFail(repository, environment, failedRunId, now)
+      await bestEffortFail(repository, environment, failedRunId, now, latestSettlementMetadata)
     }
     const event: RunLogEvent = {
       event: 'places-run-error',
