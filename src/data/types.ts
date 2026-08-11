@@ -58,6 +58,7 @@ export type Company = {
   name: string
   domain: string
   logoPath?: string
+  officePlaceId?: string
   office: CompanyOffice
 }
 

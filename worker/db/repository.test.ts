@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
 
+import { FEED_SCHEMA_VERSION } from '../../src/data/feed/protocol'
 import type { BoardSnapshot } from '../../src/data/job-boards/types'
 import type { ApprovedEmployer } from '../../src/data/registry/types'
 import { ROLE_RULE_VERSION } from '../../src/data/roles/classifier'
@@ -20,6 +21,10 @@ import {
 } from './repository'
 import type { ClassifiedJob, PublicationMetadata, RefreshRun } from './types'
 import { replaceEmployerRegistry } from './registry-repository'
+import {
+  completePlaceRunWithSelection,
+  reserveNextPlaceRun,
+} from '../places/repository'
 
 const T0 = '2026-08-06T10:00:00.000Z'
 const T1 = '2026-08-06T10:01:00.000Z'
@@ -83,6 +88,24 @@ function employer(id: string, sequence: number): ApprovedEmployer {
       roleFamily: 'engineering',
       ruleId: 'include.engineering',
       ruleVersion: '2026-08-07.1',
+    },
+  }
+}
+
+function centroidEmployer(id: string, sequence: number): ApprovedEmployer {
+  const company = employer(id, sequence)
+  return {
+    ...company,
+    anchor: {
+      kind: 'borough-centroid',
+      confidence: 'borough',
+      label: `${id} reviewed Manhattan centroid`,
+      address: null,
+      borough: 'manhattan',
+      latitude: 40.7831 + sequence / 100_000,
+      longitude: -73.9712 - sequence / 100_000,
+      evidence: company.anchor.evidence,
+      reviewedAt: company.anchor.reviewedAt,
     },
   }
 }
@@ -168,7 +191,7 @@ function publication(runId: string, key = `jobs/${runId}.ndjson`): PublicationMe
   return {
     runId,
     key,
-    schemaVersion: 2,
+    schemaVersion: FEED_SCHEMA_VERSION,
     generatedAt: T3,
     totalCompanies: 1,
     totalJobs: 1,
@@ -476,6 +499,128 @@ describe('D1 refresh repository', () => {
       last_good_run_id: run2.id,
       last_good_fetched_at: T5,
     })
+  })
+
+  it('projects only currently active centroid Place IDs without changing checked-in anchors', async () => {
+    const current = centroidEmployer('current-place', 1)
+    const suppressed = centroidEmployer('suppressed-place', 2)
+    const versionDrift = centroidEmployer('version-drift-place', 3)
+    const fingerprintDrift = centroidEmployer('fingerprint-drift-place', 4)
+    const becameExact = centroidEmployer('became-exact', 5)
+    const removed = centroidEmployer('removed-place', 6)
+    const absent = centroidEmployer('absent-place', 7)
+    const registry = [
+      current,
+      suppressed,
+      versionDrift,
+      fingerprintDrift,
+      becameExact,
+      removed,
+      absent,
+    ]
+    const run = await createRun(registry, 'run-place-id-projection')
+
+    for (const company of registry) {
+      const token = await claimToken(company, run.id, T1)
+      expect(
+        await applySuccessfulBoard(
+          env.DB,
+          run.id,
+          company,
+          snapshot(company, [], T2),
+          [],
+          token,
+          T2,
+        ),
+      ).toBe(true)
+    }
+
+    const selectedCompanies = [
+      current,
+      suppressed,
+      versionDrift,
+      fingerprintDrift,
+      becameExact,
+      removed,
+    ]
+    for (const [index, company] of selectedCompanies.entries()) {
+      const day = index < 4 ? '06' : '07'
+      const minute = String(index % 4).padStart(2, '0')
+      const startedAt = `2026-08-${day}T11:${minute}:00.000Z`
+      const selectedAt = `2026-08-${day}T11:${minute}:30.000Z`
+      const reserved = await reserveNextPlaceRun(
+        env.DB,
+        'test',
+        startedAt,
+        () => `place-run-${company.id}`,
+      )
+      expect(reserved).toMatchObject({ status: 'reserved', run: { companyId: company.id } })
+      if (reserved.status !== 'reserved') throw new Error(`Could not reserve ${company.id}`)
+      await expect(
+        completePlaceRunWithSelection(
+          env.DB,
+          reserved.run.id,
+          `opaque-place-${company.id}`,
+          selectedAt,
+        ),
+      ).resolves.toMatchObject({ status: 'selected' })
+    }
+
+    await env.DB.prepare('UPDATE registry_place_state SET suppressed = 1 WHERE company_id = ?')
+      .bind(suppressed.id)
+      .run()
+    await env.DB.prepare(
+      'UPDATE registry_place_state SET registry_version = ? WHERE company_id = ?',
+    )
+      .bind('stale-registry-version', versionDrift.id)
+      .run()
+    await env.DB.prepare(
+      'UPDATE registry_place_state SET baseline_anchor_fingerprint = ? WHERE company_id = ?',
+    )
+      .bind('0'.repeat(64), fingerprintDrift.id)
+      .run()
+
+    const exactAfterReview: ApprovedEmployer = {
+      ...becameExact,
+      anchor: employer(becameExact.id, becameExact.sequence).anchor,
+    }
+    await replaceEmployerRegistry(
+      env.DB,
+      [current, suppressed, versionDrift, fingerprintDrift, exactAfterReview, absent],
+      `test-${run.id}`,
+      '2026-08-07',
+    )
+    await env.DB.prepare('DELETE FROM registry_employers WHERE company_id = ?')
+      .bind(removed.id)
+      .run()
+
+    const published = await listPublishedCompanies(env.DB, run.id)
+    const companiesById = new Map(published.map((value) => [value.company.id, value.company]))
+    expect(companiesById.get(current.id)).toMatchObject({
+      officePlaceId: `opaque-place-${current.id}`,
+      office: {
+        kind: 'borough-centroid',
+        latitude: current.anchor.latitude,
+        longitude: current.anchor.longitude,
+        address: null,
+      },
+    })
+    for (const company of [suppressed, versionDrift, fingerprintDrift, exactAfterReview, absent]) {
+      expect(companiesById.get(company.id)).not.toHaveProperty('officePlaceId')
+    }
+    expect(companiesById.has(removed.id)).toBe(false)
+
+    const encoded = JSON.stringify(published)
+    for (const forbidden of [
+      'googleAddress',
+      'googleLatitude',
+      'googleLongitude',
+      'googleName',
+      'googlePrimaryType',
+      'googleWebsite',
+    ]) {
+      expect(encoded).not.toContain(forbidden)
+    }
   })
 
   it('persists a board larger than one fixed JSON chunk within the D1 query budget', async () => {
@@ -870,7 +1015,7 @@ describe('D1 refresh repository', () => {
     expect(await commitPublication(env.DB, publication(run.id, 'jobs/second.ndjson'))).toBe(false)
     expect(await readPublicationState(env.DB)).toEqual({
       key: 'jobs/first.ndjson',
-      schemaVersion: 2,
+      schemaVersion: FEED_SCHEMA_VERSION,
       runId: run.id,
       generatedAt: T3,
       totalCompanies: 1,
@@ -893,7 +1038,7 @@ describe('D1 refresh repository', () => {
       completed_at: T3,
       published_at: T3,
       publication_key: 'jobs/first.ndjson',
-      publication_version: 2,
+      publication_version: FEED_SCHEMA_VERSION,
     })
   })
 })

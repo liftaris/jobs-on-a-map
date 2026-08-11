@@ -162,6 +162,10 @@ function approvedEmployer(): ApprovedEmployer {
 }
 
 describe('published Worker feeds', () => {
+  it('publishes schema version 3', () => {
+    expect(FEED_SCHEMA_VERSION).toBe(3)
+  })
+
   it('encodes deterministic bytes for shuffled company rows', () => {
     const alpha = publishedCompany('alpha', 1)
     const beta = publishedCompany('beta', 2)
@@ -171,6 +175,47 @@ describe('published Worker feeds', () => {
 
     expect(first).toBe(second)
     expect(first.indexOf('alpha Incorporated')).toBeLessThan(first.indexOf('beta Incorporated'))
+  })
+
+  it('encodes only a Place ID alongside unchanged checked-in centroid fields', () => {
+    const centroid = publishedCompany('alpha', 1)
+    Object.assign(centroid.company.office, {
+      kind: 'borough-centroid',
+      confidence: 'borough',
+      address: null,
+    })
+    Object.assign(centroid.company, { officePlaceId: 'opaque-place-alpha' })
+
+    const body = encodeFeedRecords(
+      buildFeedRecords(runState({ expectedCount: 1 }), [centroid], []),
+    )
+    const companyLine = body
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as unknown)
+      .find(
+        (record): record is { type: 'company'; company: Record<string, unknown> } =>
+          typeof record === 'object' && record !== null && 'type' in record && record.type === 'company',
+      )
+
+    expect(companyLine?.company).toMatchObject({
+      officePlaceId: 'opaque-place-alpha',
+      office: {
+        latitude: centroid.company.office.latitude,
+        longitude: centroid.company.office.longitude,
+        address: null,
+      },
+    })
+    for (const forbidden of [
+      'googleAddress',
+      'googleLatitude',
+      'googleLongitude',
+      'googleName',
+      'googlePrimaryType',
+      'googleWebsite',
+    ]) {
+      expect(body).not.toContain(forbidden)
+    }
   })
 
   it('validates generated envelopes before KV mutation', async () => {
@@ -220,7 +265,7 @@ describe('published Worker feeds', () => {
 
     expect(events).toEqual(['put', 'commit'])
     expect(result).toMatchObject({
-      key: 'feeds/v1/run-1.ndjson',
+      key: 'feeds/v2/run-1.ndjson',
       companyCount: 1,
       jobCount: 1,
       errorCount: 0,
@@ -328,7 +373,7 @@ describe('feed routes', () => {
       {
         startRun,
         readPublication: vi.fn(async () => ({
-          key: 'feeds/v1/run-warm.ndjson',
+          key: 'feeds/v2/run-warm.ndjson',
           schemaVersion: FEED_SCHEMA_VERSION,
           runId: 'run-warm',
           generatedAt: T1,
@@ -338,10 +383,124 @@ describe('feed routes', () => {
       },
     )
 
-    expect(get).toHaveBeenCalledWith('feeds/v1/run-warm.ndjson', { type: 'stream' })
+    expect(get).toHaveBeenCalledWith('feeds/v2/run-warm.ndjson', { type: 'stream' })
     expect(startRun).not.toHaveBeenCalled()
     expect(response.headers.get('Content-Type')).toBe(FEED_MEDIA_TYPE)
     expect(new TextDecoder().decode(await response.arrayBuffer())).toBe('{"type":"feed"}\n')
+  })
+
+  it('treats a v2 publication pointer and body as a cold miss and starts schema v3', async () => {
+    const legacyBody = new Response(
+      '{"type":"feed","schemaVersion":2,"runId":"run-v2"}\n',
+    ).body!
+    const get = vi.fn(async () => legacyBody)
+    const startRun = vi.fn(async () => ({
+      status: 'queued' as const,
+      runId: 'run-v3',
+      queuedCount: 1,
+    }))
+    const records = [
+      {
+        type: 'feed' as const,
+        schemaVersion: FEED_SCHEMA_VERSION,
+        runId: 'run-v3',
+        generatedAt: T0,
+        status: 'partial' as const,
+      },
+      {
+        type: 'continuation' as const,
+        schemaVersion: FEED_SCHEMA_VERSION,
+        runId: 'run-v3',
+        afterSequence: 0,
+      },
+    ]
+    const streamCold = vi.fn(async () => ({
+      stream: new Response(encodeFeedRecords(records)).body!,
+      runId: 'run-v3',
+      generatedAt: T0,
+      initiallyComplete: false,
+      retryAfterSeconds: 1,
+    }))
+
+    const response = await handleFeedRequest(
+      new Request('https://joam.test/api/jobs/feed', {
+        headers: { 'If-None-Match': '"feed-2-run-v2"' },
+      }),
+      { DB: env.DB, JOB_REFRESH_QUEUE: queueBinding(), JOB_FEED: { get } },
+      {
+        startRun,
+        streamCold,
+        readPublication: vi.fn(async () => ({
+          key: 'feeds/v1/run-v2.ndjson',
+          schemaVersion: 2,
+          runId: 'run-v2',
+          generatedAt: T0,
+          totalCompanies: 1,
+          totalJobs: 1,
+        })),
+      },
+    )
+
+    expect(response.status).toBe(202)
+    expect(response.headers.get('X-Job-Feed-Schema')).toBe('3')
+    expect(get).not.toHaveBeenCalled()
+    expect(startRun).toHaveBeenCalledOnce()
+    expect(streamCold).toHaveBeenCalledOnce()
+    expect(new TextDecoder().decode(await response.arrayBuffer())).toContain(
+      '"schemaVersion":3',
+    )
+  })
+
+  it('preserves 304 for a matching current-schema publication ETag', async () => {
+    const startRun = vi.fn()
+    const get = vi.fn()
+    const response = await handleFeedRequest(
+      new Request('https://joam.test/api/jobs/feed', {
+        headers: { 'If-None-Match': '"feed-3-run-v3"' },
+      }),
+      { DB: env.DB, JOB_REFRESH_QUEUE: queueBinding(), JOB_FEED: { get } },
+      {
+        startRun,
+        readPublication: vi.fn(async () => ({
+          key: 'feeds/v2/run-v3.ndjson',
+          schemaVersion: FEED_SCHEMA_VERSION,
+          runId: 'run-v3',
+          generatedAt: T0,
+          totalCompanies: 1,
+          totalJobs: 1,
+        })),
+      },
+    )
+
+    expect(response.status).toBe(304)
+    expect(response.headers.get('ETag')).toBe('"feed-3-run-v3"')
+    expect(get).not.toHaveBeenCalled()
+    expect(startRun).not.toHaveBeenCalled()
+  })
+
+  it('preserves the raw missing-object failure for a current-schema publication', async () => {
+    const startRun = vi.fn()
+    const get = vi.fn(async () => null)
+
+    await expect(
+      handleFeedRequest(
+        new Request('https://joam.test/api/jobs/feed'),
+        { DB: env.DB, JOB_REFRESH_QUEUE: queueBinding(), JOB_FEED: { get } },
+        {
+          startRun,
+          readPublication: vi.fn(async () => ({
+            key: 'feeds/v2/missing.ndjson',
+            schemaVersion: FEED_SCHEMA_VERSION,
+            runId: 'run-missing',
+            generatedAt: T0,
+            totalCompanies: 1,
+            totalJobs: 1,
+          })),
+        },
+      ),
+    ).rejects.toThrow(/published feed object is missing/i)
+    expect(get).toHaveBeenCalledWith('feeds/v2/missing.ndjson', { type: 'stream' })
+    expect(startRun).not.toHaveBeenCalled()
   })
 
   it('POST refresh delegates to the idempotent run starter', async () => {

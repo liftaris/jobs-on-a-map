@@ -100,6 +100,7 @@ async function warmFeed(
   ) {
     return null
   }
+  if (publication.schemaVersion < FEED_SCHEMA_VERSION) return null
   if (publication.schemaVersion !== FEED_SCHEMA_VERSION) {
     throw new Error(`Unsupported published feed schema: ${publication.schemaVersion}`)
   }

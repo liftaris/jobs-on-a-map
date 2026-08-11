@@ -23,6 +23,7 @@ import type {
   RefreshSource,
   SanitizedBoardError,
 } from './types'
+import { readActivePlaceIds } from '../places/repository'
 
 const REFRESH_SOURCES = ['request', 'scheduled', 'bootstrap', 'test'] as const
 const REFRESH_STATES = [
@@ -1023,7 +1024,7 @@ export async function listPublishedCompanies(
   runId: string,
 ): Promise<PublishedCompanyData[]> {
   assertText(runId, 'runId')
-  const [boardResult, jobs] = await Promise.all([
+  const [boardResult, jobs, activePlaceIds] = await Promise.all([
     db
       .prepare(
         `SELECT
@@ -1045,15 +1046,21 @@ export async function listPublishedCompanies(
       .bind(runId)
       .all(),
     listPublishableJobs(db),
+    readActivePlaceIds(db),
   ])
   const jobsByCompany = new Map<string, PublishableJobRow[]>()
   for (const job of jobs) {
     jobsByCompany.set(job.companyId, [...(jobsByCompany.get(job.companyId) ?? []), job])
   }
+  const placeIdsByCompany = new Map(
+    activePlaceIds.map(({ companyId, placeId }) => [companyId, placeId]),
+  )
 
   return boardResult.results.map((row): PublishedCompanyData => {
     const companyId = stringField(row, 'company_id')
     const lastGoodRunId = stringField(row, 'last_good_run_id')
+    const office = mapCompanyOffice(row)
+    const officePlaceId = office.kind === 'exact' ? undefined : placeIdsByCompany.get(companyId)
     return {
       sequence: integerField(row, 'sequence'),
       company: {
@@ -1063,7 +1070,8 @@ export async function listPublishedCompanies(
         ...(nullableStringField(row, 'logo_path') === null
           ? {}
           : { logoPath: stringField(row, 'logo_path') }),
-        office: mapCompanyOffice(row),
+        ...(officePlaceId === undefined ? {} : { officePlaceId }),
+        office,
       },
       source: {
         provider: enumValue(row, 'last_good_provider', BOARD_PROVIDERS),

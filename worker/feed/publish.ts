@@ -20,7 +20,7 @@ import type {
   PublishableJobRow,
 } from '../db/types'
 
-export const PUBLISHED_FEED_KEY_PREFIX = 'feeds/v1'
+export const PUBLISHED_FEED_KEY_PREFIX = 'feeds/v2'
 export const MAX_PUBLISHED_FEED_BYTES = 24_000_000
 
 type FeedKv = {

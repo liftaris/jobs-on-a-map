@@ -139,6 +139,12 @@ function expectLogoPath(value: unknown, path: string): string {
   return logoPath
 }
 
+function expectOfficePlaceId(value: unknown, path: string): string {
+  const officePlaceId = expectString(value, path)
+  if (officePlaceId.length > 255) fail(path, 'must be at most 255 characters')
+  return officePlaceId
+}
+
 function expectCoordinate(
   value: unknown,
   path: string,
@@ -153,11 +159,14 @@ function expectCoordinate(
 
 function validateCompany(value: unknown, path: string): string {
   const company = expectRecord(value, path)
-  expectOnlyKeys(company, ['id', 'name', 'domain', 'logoPath', 'office'], path)
+  expectOnlyKeys(company, ['id', 'name', 'domain', 'logoPath', 'officePlaceId', 'office'], path)
   const companyId = expectString(company.id, `${path}.id`)
   expectString(company.name, `${path}.name`)
   expectDomain(company.domain, `${path}.domain`)
   if ('logoPath' in company) expectLogoPath(company.logoPath, `${path}.logoPath`)
+  if ('officePlaceId' in company) {
+    expectOfficePlaceId(company.officePlaceId, `${path}.officePlaceId`)
+  }
 
   const officePath = `${path}.office`
   const office = expectRecord(company.office, officePath)
@@ -174,6 +183,9 @@ function validateCompany(value: unknown, path: string): string {
   }
   expectString(office.label, `${officePath}.label`)
   if (office.kind === 'exact') {
+    if ('officePlaceId' in company) {
+      fail(`${path}.officePlaceId`, 'must be omitted for an exact office')
+    }
     expectString(office.address, `${officePath}.address`)
     if (!['verified', 'corroborated', 'likely'].includes(String(office.confidence))) {
       fail(`${officePath}.confidence`, 'is incompatible with an exact anchor')

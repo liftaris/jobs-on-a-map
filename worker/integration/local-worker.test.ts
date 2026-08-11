@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers'
 import { describe, expect, it, vi } from 'vitest'
 
+import { FEED_SCHEMA_VERSION } from '../../src/data/feed/protocol'
 import type { BoardSnapshot } from '../../src/data/job-boards/types'
 import type { ApprovedEmployer } from '../../src/data/registry/types'
 import type { Job } from '../../src/data/types'
@@ -11,6 +12,10 @@ import { handleFeedRequest } from '../feed/routes'
 import { consumeRefreshMessage, type RefreshMessageHandle } from '../refresh/consumer'
 import type { RefreshQueueMessage } from '../refresh/message'
 import { startRefreshRun } from '../refresh/run'
+import {
+  completePlaceRunWithSelection,
+  reserveNextPlaceRun,
+} from '../places/repository'
 
 const T0 = '2026-08-07T02:00:00.000Z'
 const T1 = '2026-08-07T02:01:00.000Z'
@@ -61,6 +66,24 @@ function employer(id: string, sequence: number): ApprovedEmployer {
   }
 }
 
+function centroidEmployer(id: string, sequence: number): ApprovedEmployer {
+  const company = employer(id, sequence)
+  return {
+    ...company,
+    anchor: {
+      kind: 'borough-centroid',
+      confidence: 'borough',
+      label: `${id} checked-in Manhattan centroid`,
+      address: null,
+      borough: 'manhattan',
+      latitude: 40.7831,
+      longitude: -73.9712,
+      evidence: company.anchor.evidence,
+      reviewedAt: company.anchor.reviewedAt,
+    },
+  }
+}
+
 function snapshot(company: ApprovedEmployer): BoardSnapshot {
   const job: Job = {
     id: `greenhouse:${company.id}-board:job-1`,
@@ -90,7 +113,7 @@ function message(body: RefreshQueueMessage): RefreshMessageHandle {
 
 describe('local Worker pipeline integration', () => {
   it('moves controlled Queue work through D1, cold continuation, KV publication, and warm streaming', async () => {
-    const registry = [employer('alpha', 10), employer('beta', 20)]
+    const registry = [centroidEmployer('alpha', 10), employer('beta', 20)]
     const queued: RefreshQueueMessage[] = []
     const queue = {
       sendBatch: vi.fn(async (messages: Iterable<MessageSendRequest<RefreshQueueMessage>>) => {
@@ -98,6 +121,17 @@ describe('local Worker pipeline integration', () => {
       }),
     }
     await replaceEmployerRegistry(env.DB, registry, 'integration-registry', '2026-08-07')
+    const placeRun = await reserveNextPlaceRun(
+      env.DB,
+      'test',
+      T0,
+      () => 'run-local-place-alpha',
+    )
+    expect(placeRun).toMatchObject({ status: 'reserved', run: { companyId: 'alpha' } })
+    if (placeRun.status !== 'reserved') throw new Error('Expected alpha Place reservation')
+    await expect(
+      completePlaceRunWithSelection(env.DB, placeRun.run.id, 'opaque-place-alpha', T1),
+    ).resolves.toMatchObject({ status: 'selected' })
     const started = await startRefreshRun(
       { DB: env.DB, JOB_REFRESH_QUEUE: queue },
       'test',
@@ -153,9 +187,46 @@ describe('local Worker pipeline integration', () => {
       { startRun: vi.fn() },
     )
     const warmText = new TextDecoder().decode(await warm.arrayBuffer())
+    const warmRecords = warmText
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as unknown)
+    const alphaRecord = warmRecords.find(
+      (record): record is { type: 'company'; company: Record<string, unknown> } =>
+        typeof record === 'object' &&
+        record !== null &&
+        'type' in record &&
+        record.type === 'company' &&
+        'company' in record &&
+        typeof record.company === 'object' &&
+        record.company !== null &&
+        'id' in record.company &&
+        record.company.id === 'alpha',
+    )
     expect(warm.status).toBe(200)
+    expect(warm.headers.get('X-Job-Feed-Schema')).toBe('3')
+    expect(warmRecords.at(0)).toMatchObject({ type: 'feed', schemaVersion: FEED_SCHEMA_VERSION })
+    expect(alphaRecord?.company).toMatchObject({
+      officePlaceId: 'opaque-place-alpha',
+      office: {
+        kind: 'borough-centroid',
+        latitude: 40.7831,
+        longitude: -73.9712,
+        address: null,
+      },
+    })
     expect(warmText).toContain('"companyId":"alpha"')
     expect(warmText).toContain('"companyId":"beta"')
+    for (const forbidden of [
+      'googleAddress',
+      'googleLatitude',
+      'googleLongitude',
+      'googleName',
+      'googlePrimaryType',
+      'googleWebsite',
+    ]) {
+      expect(warmText).not.toContain(forbidden)
+    }
     expect(fetchBoard).toHaveBeenCalledTimes(2)
   })
 })

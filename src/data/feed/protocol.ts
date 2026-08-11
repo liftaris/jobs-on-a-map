@@ -1,6 +1,6 @@
 import type { BoardConfig, Company, PublishedJob } from '../types'
 
-export const FEED_SCHEMA_VERSION = 2 as const
+export const FEED_SCHEMA_VERSION = 3 as const
 export const FEED_MEDIA_TYPE = 'application/x-ndjson; charset=utf-8' as const
 
 export type FeedSchemaVersion = typeof FEED_SCHEMA_VERSION

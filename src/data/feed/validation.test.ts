@@ -90,6 +90,10 @@ function errorRecord(sequence = 2) {
 }
 
 describe('NDJSON feed validation', () => {
+  it('uses feed schema version 3', () => {
+    expect(FEED_SCHEMA_VERSION).toBe(3)
+  })
+
   it('accepts a complete self-contained stream and each standalone record', () => {
     const records = [header(), companyRecord(), completion()]
 
@@ -108,7 +112,7 @@ describe('NDJSON feed validation', () => {
     expect(() => assertFeedStream(records)).not.toThrow()
   })
 
-  it('accepts a centroid company and rejects a centroid with a street address', () => {
+  it('accepts centroid companies with an omitted or bounded opaque Place ID', () => {
     const centroid = companyRecord()
     Object.assign(centroid.company.office, {
       kind: 'borough-centroid',
@@ -117,8 +121,73 @@ describe('NDJSON feed validation', () => {
     })
     expect(() => assertFeedStream([header(), centroid, completion()])).not.toThrow()
 
-    Object.assign(centroid.company.office, { address: '10 Test Street, Brooklyn, NY 11201' })
+    for (const officePlaceId of ['x', 'p'.repeat(255)]) {
+      const withPlaceId = structuredClone(centroid)
+      Object.assign(withPlaceId.company, { officePlaceId })
+      expect(() => assertFeedStream([header(), withPlaceId, completion()])).not.toThrow()
+    }
+
+    expect(company()).not.toHaveProperty('officePlaceId')
+  })
+
+  it('rejects a centroid with a street address', () => {
+    const centroid = companyRecord()
+    Object.assign(centroid.company.office, {
+      kind: 'borough-centroid',
+      confidence: 'borough',
+      address: '10 Test Street, Brooklyn, NY 11201',
+    })
+
     expect(() => assertFeedRecord(centroid)).toThrow(/address.*null/i)
+  })
+
+  it.each([
+    ['an exact office', 'place-exact'],
+    ['a blank value', ''],
+    ['a whitespace-only value', '   '],
+    ['a padded value', ' place-padded '],
+    ['an oversized value', 'p'.repeat(256)],
+    ['a non-string value', 42],
+  ])('rejects officePlaceId on %s', (_label, officePlaceId) => {
+    const record = companyRecord()
+    if (_label !== 'an exact office') {
+      Object.assign(record.company.office, {
+        kind: 'city-centroid',
+        confidence: 'city',
+        address: null,
+        borough: null,
+      })
+    }
+    Object.assign(record.company, { officePlaceId })
+
+    expect(() => assertFeedRecord(record)).toThrow(/officePlaceId/i)
+  })
+
+  it.each([
+    ['placeId', 'provider-place-id'],
+    ['googlePlaceId', 'provider-place-id'],
+    ['googleAddress', 'Provider-derived address'],
+    ['googleLatitude', 40.7],
+    ['googleLongitude', -74],
+    ['googleName', 'Provider-derived name'],
+    ['googlePrimaryType', 'corporate_office'],
+  ])('rejects undeclared provider field %s at the Company root', (key, value) => {
+    const record = companyRecord()
+    Object.assign(record.company, { [key]: value })
+
+    expect(() => assertFeedRecord(record)).toThrow(/undeclared key/i)
+  })
+
+  it('rejects provider detail fields nested inside CompanyOffice', () => {
+    const record = companyRecord()
+    Object.assign(record.company.office, {
+      googleDisplayName: 'Provider-derived office',
+      googleFormattedAddress: 'Provider-derived address',
+      googleLocation: { latitude: 40.7, longitude: -74 },
+      googleTypes: ['corporate_office'],
+    })
+
+    expect(() => assertFeedRecord(record)).toThrow(/undeclared key/i)
   })
 
   it.each([
