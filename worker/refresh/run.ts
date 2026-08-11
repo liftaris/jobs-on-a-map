@@ -41,6 +41,7 @@ type StartRefreshRunOptions = {
   createId?: () => string
   createDispatchToken?: () => string
   dispatchLeaseMilliseconds?: number
+  readRegistrySnapshot?: typeof readRegistrySnapshot
 }
 
 function isCurrentApprovedBoard(
@@ -181,7 +182,8 @@ export async function startRefreshRun(
   options: StartRefreshRunOptions = {},
 ): Promise<StartRefreshRunResult> {
   const durableSource: RefreshSource = source === 'places-selection' ? 'scheduled' : source
-  let approvedRegistry = await readRegistrySnapshot(environment.DB)
+  const loadRegistry = options.readRegistrySnapshot ?? readRegistrySnapshot
+  let approvedRegistry = await loadRegistry(environment.DB)
   for (let replacements = 0; ; replacements += 1) {
     assertApprovedEmployerCount(approvedRegistry.employers.length)
     if (approvedRegistry.employers.length === 0) {
@@ -203,18 +205,30 @@ export async function startRefreshRun(
         error instanceof RegistrySnapshotChangedError &&
         replacements < MAX_REGISTRY_DRIFT_REPLACEMENTS
       ) {
-        approvedRegistry = await readRegistrySnapshot(environment.DB)
+        approvedRegistry = await loadRegistry(environment.DB)
         continue
       }
       throw error
     }
     const run = reservation.run
+    if (run.registryVersion !== approvedRegistry.version) {
+      await cancelIfRegistryDrift(
+        environment.DB,
+        run.id,
+        options.now ?? new Date().toISOString(),
+      )
+      if (replacements >= MAX_REGISTRY_DRIFT_REPLACEMENTS) {
+        throw new Error('Approved employer registry changed repeatedly during refresh dispatch')
+      }
+      approvedRegistry = await loadRegistry(environment.DB)
+      continue
+    }
     const queuedCount = await dispatchRefreshRun(environment, run.id, approvedRegistry, options)
     if (queuedCount === 'registry-drift') {
       if (replacements >= MAX_REGISTRY_DRIFT_REPLACEMENTS) {
         throw new Error('Approved employer registry changed repeatedly during refresh dispatch')
       }
-      approvedRegistry = await readRegistrySnapshot(environment.DB)
+      approvedRegistry = await loadRegistry(environment.DB)
       continue
     }
     if (queuedCount === null || queuedCount === 0) {

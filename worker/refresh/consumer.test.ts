@@ -15,7 +15,7 @@ import {
   createOrReuseRefreshRun,
   reserveRefreshRun,
 } from '../db/repository'
-import { replaceEmployerRegistry } from '../db/registry-repository'
+import { readRegistrySnapshot, replaceEmployerRegistry } from '../db/registry-repository'
 import type { ClassifiedJob } from '../db/types'
 import {
   publishFinalizedRunAndSchedulePlaceRefresh,
@@ -697,6 +697,51 @@ describe('refresh Queue producer', () => {
     ).resolves.toEqual({ status: 'empty-registry', queuedCount: 0 })
     expect(queue.sendBatch).not.toHaveBeenCalled()
     expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM refresh_runs').first<number>('count')).toBe(0)
+  })
+
+  it('reloads a stale caller snapshot instead of cancelling a newer active run', async () => {
+    const old = employer('alpha', 1)
+    if (old.board.provider !== 'greenhouse') throw new Error('Expected Greenhouse fixture')
+    const current: ApprovedEmployer = {
+      ...old,
+      board: { ...old.board, boardToken: 'alpha-current-board' },
+    }
+    await replaceEmployerRegistry(env.DB, [old], 'test-stale-caller-old', '2026-08-07')
+    const staleSnapshot = await readRegistrySnapshot(env.DB)
+    await replaceEmployerRegistry(env.DB, [current], 'test-stale-caller-current', '2026-08-08')
+    const currentSnapshot = await readRegistrySnapshot(env.DB)
+    await reserveRefreshRun(
+      env.DB,
+      'test',
+      currentSnapshot.employers,
+      T0,
+      () => 'run-stale-caller-current',
+      currentSnapshot.version,
+    )
+    const queue = recordingQueue()
+    const loadRegistry = vi
+      .fn<typeof readRegistrySnapshot>()
+      .mockResolvedValueOnce(staleSnapshot)
+      .mockResolvedValueOnce(currentSnapshot)
+
+    await expect(
+      startRefreshRun(
+        { DB: env.DB, JOB_REFRESH_QUEUE: queue.binding },
+        'scheduled',
+        { now: T1, readRegistrySnapshot: loadRegistry },
+      ),
+    ).resolves.toEqual({
+      status: 'queued',
+      runId: 'run-stale-caller-current',
+      queuedCount: 1,
+    })
+    expect(loadRegistry).toHaveBeenCalledTimes(2)
+    expect(queue.sent).toEqual([{ runId: 'run-stale-caller-current', companyId: current.id }])
+    expect(
+      await env.DB.prepare('SELECT state, registry_version FROM refresh_runs WHERE id = ?')
+        .bind('run-stale-caller-current')
+        .first(),
+    ).toEqual({ state: 'running', registry_version: currentSnapshot.version })
   })
 
   it('reuses a sequential start without sending the active run board messages again', async () => {

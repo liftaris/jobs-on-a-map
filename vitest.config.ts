@@ -16,6 +16,7 @@ export default defineConfig({
       'e2e/**',
       'e2e-live/**',
       'worker/**',
+      'scripts/migrations/**',
       '.worktrees/**',
       'node_modules/**',
       'dist/**',
