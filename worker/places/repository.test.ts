@@ -319,16 +319,24 @@ describe('D1 Google Places office anchor repository', () => {
 
     expect(results.filter(({ status }) => status === 'selected')).toHaveLength(1)
     expect(results.filter(({ status }) => status === 'not-completed')).toHaveLength(1)
+    const selected = results.find((result) => result.status === 'selected')
+    if (selected === undefined || selected.status !== 'selected') {
+      throw new Error('Expected one selected completion result')
+    }
     const active = await readActivePlaceIds(env.DB)
     expect(active).toHaveLength(1)
-    expect(['place-left', 'place-right']).toContain(active[0]?.placeId)
+    expect(active[0]).toMatchObject({
+      placeId: selected.run.selectedPlaceId,
+      selectedRunId: selected.run.id,
+    })
     expect(
-      await env.DB.prepare(
-        "SELECT COUNT(*) AS count FROM office_place_runs WHERE id = ? AND state = 'selected'",
-      )
+      await env.DB.prepare('SELECT state, selected_place_id FROM office_place_runs WHERE id = ?')
         .bind(run.id)
-        .first('count'),
-    ).toBe(1)
+        .first(),
+    ).toEqual({
+      state: 'selected',
+      selected_place_id: selected.run.selectedPlaceId,
+    })
   })
 
   it('commits one selected Place ID when registry version and anchor fingerprint still match', async () => {
@@ -375,6 +383,7 @@ describe('D1 Google Places office anchor repository', () => {
     )
     await completePlaceRunWithSelection(env.DB, initialRun.id, 'place-initial', T1)
 
+    expect(await readActivePlaceIds(env.DB)).toHaveLength(1)
     expect(
       await reserveNextPlaceRun(env.DB, 'test', '2027-07-11T10:00:59.999Z', () => 'run-too-early'),
     ).toEqual({ status: 'not-reserved', reason: 'no-eligible-employer' })
@@ -441,7 +450,7 @@ describe('D1 Google Places office anchor repository', () => {
     })
   })
 
-  it('never automatically revalidates a suppressed state even when it is due', async () => {
+  it('never automatically revalidates a suppressed state when it drifts or becomes due', async () => {
     await installRegistry([employer('suppressed-due', 1)])
     const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-suppressed'))
     await completePlaceRunWithSelection(env.DB, run.id, 'place-suppressed', T1)
@@ -451,7 +460,13 @@ describe('D1 Google Places office anchor repository', () => {
       .bind(RECHECK_DUE, 'suppressed-due')
       .run()
 
+    await installRegistry([employer('suppressed-due', 1)], 'registry-v2')
+
     expect(await readActivePlaceIds(env.DB)).toEqual([])
+    expect(await reserveNextPlaceRun(env.DB, 'test', T1, () => 'run-suppressed-drift')).toEqual({
+      status: 'not-reserved',
+      reason: 'no-eligible-employer',
+    })
     expect(await reserveNextPlaceRun(env.DB, 'test', RECHECK_DUE, () => 'run-suppressed-recheck')).toEqual({
       status: 'not-reserved',
       reason: 'no-eligible-employer',
@@ -480,7 +495,7 @@ describe('D1 Google Places office anchor repository', () => {
     ).toBe('older-due')
   })
 
-  it('fences active Place IDs when the registry version drifts', async () => {
+  it('fences active Place IDs and immediately reserves when the registry version drifts', async () => {
     const company = employer('version-fenced', 1)
     await installRegistry([company], 'registry-v1')
     const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-version-fenced'))
@@ -489,9 +504,14 @@ describe('D1 Google Places office anchor repository', () => {
     await installRegistry([company], 'registry-v2')
 
     expect(await readActivePlaceIds(env.DB)).toEqual([])
+    expect(reservedRun(await reserveNextPlaceRun(env.DB, 'test', T1, () => 'run-version-drift'))).toMatchObject({
+      id: 'run-version-drift',
+      companyId: company.id,
+      registryVersion: 'registry-v2',
+    })
   })
 
-  it('fences active Place IDs when the baseline anchor fingerprint drifts', async () => {
+  it('fences active Place IDs and immediately reserves when the same-version fingerprint drifts', async () => {
     const company = employer('fingerprint-fenced', 1)
     await installRegistry([company], 'registry-v1')
     const run = reservedRun(
@@ -505,6 +525,13 @@ describe('D1 Google Places office anchor repository', () => {
     )
 
     expect(await readActivePlaceIds(env.DB)).toEqual([])
+    expect(
+      reservedRun(await reserveNextPlaceRun(env.DB, 'test', T1, () => 'run-fingerprint-drift')),
+    ).toMatchObject({
+      id: 'run-fingerprint-drift',
+      companyId: company.id,
+      registryVersion: 'registry-v1',
+    })
   })
 
   it('records stale-registry without selecting when the registry version or fingerprint changes', async () => {
@@ -582,11 +609,31 @@ describe('D1 Google Places office anchor repository', () => {
     expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM registry_place_state').first('count')).toBe(0)
   })
 
-  it('enforces attempt and company ID bounds at the database boundary', async () => {
+  it('skips an oversized oldest company ID and reserves the next valid centroid', async () => {
+    const oversizedCompanyId = 'x'.repeat(129)
+    await installRegistry([employer(oversizedCompanyId, 1), employer('bounded-company', 2)])
+
+    expect(reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-bounded-company'))).toMatchObject({
+      id: 'run-bounded-company',
+      companyId: 'bounded-company',
+    })
+  })
+
+  it('returns no eligible employer for an oversized registry version instead of throwing', async () => {
+    await installRegistry([employer('oversized-version', 1)], 'v'.repeat(129))
+
+    await expect(reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-oversized-version')).resolves.toEqual({
+      status: 'not-reserved',
+      reason: 'no-eligible-employer',
+    })
+  })
+
+  it('enforces strict integer attempts and company ID bounds at the database boundary', async () => {
     const oversizedCompanyId = 'x'.repeat(129)
     await installRegistry([employer('bounded-company', 1), employer(oversizedCompanyId, 2)])
 
     await expect(insertRawRunningRun('run-invalid-attempt', 'bounded-company', 3)).rejects.toThrow()
+    await expect(insertRawRunningRun('run-fractional-attempt', 'bounded-company', 1.5)).rejects.toThrow()
     await expect(insertRawRunningRun('run-oversized-company', oversizedCompanyId, 0)).rejects.toThrow()
     await expect(
       env.DB.prepare(
@@ -605,9 +652,20 @@ describe('D1 Google Places office anchor repository', () => {
     const stateSchema = await env.DB.prepare(
       "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'registry_place_state'",
     ).first<string>('sql')
-    expect(runSchema).toContain('attempt_count BETWEEN 0 AND 2')
+    expect(runSchema).toContain('attempt_count IN (0, 1, 2)')
     expect(runSchema).toContain('length(company_id) BETWEEN 1 AND 128')
     expect(stateSchema).toContain('length(company_id) BETWEEN 1 AND 128')
+
+    for (const attemptCount of [0, 1, 2]) {
+      const runId = `run-valid-attempt-${attemptCount}`
+      await expect(insertRawRunningRun(runId, 'bounded-company', attemptCount)).resolves.toBeUndefined()
+      expect(
+        await env.DB.prepare('SELECT attempt_count FROM office_place_runs WHERE id = ?')
+          .bind(runId)
+          .first('attempt_count'),
+      ).toBe(attemptCount)
+      await env.DB.prepare('DELETE FROM office_place_runs WHERE id = ?').bind(runId).run()
+    }
   })
 
   it('has no schema field capable of retaining Google response content beyond a Place ID', async () => {

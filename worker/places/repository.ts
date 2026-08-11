@@ -15,16 +15,17 @@ const NO_SELECTION_COOLDOWN_MILLISECONDS = 30 * DAY_MILLISECONDS
 const PROVIDER_COOLDOWN_MILLISECONDS = DAY_MILLISECONDS
 const RECHECK_MONTHS = 11
 const DAILY_RUN_LIMIT = 4
+const MAX_ELIGIBILITY_CANDIDATES = 250
 const ISO_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
 const ERROR_CODE = /^[a-z0-9-]{1,128}$/
 
-const ELIGIBLE_CANDIDATE_PREDICATE = `
+const REGISTRY_CANDIDATE_PREDICATE = `
   candidate.anchor_kind IN ('borough-centroid', 'city-centroid')
-  AND (
-    place_state.company_id IS NULL OR
-    (place_state.suppressed = 0 AND place_state.next_recheck_at <= ?)
-  )
-  AND NOT EXISTS (
+  AND length(candidate.company_id) BETWEEN 1 AND 128
+  AND length(candidate.registry_version) BETWEEN 1 AND 128`
+
+const RESERVATION_GUARDS_PREDICATE = `
+  NOT EXISTS (
     SELECT 1 FROM office_place_runs AS active_run
     WHERE active_run.state = 'running'
   )
@@ -68,6 +69,22 @@ type AttemptMetadata = {
 
 type ActivePlaceCandidate = ActivePlaceId & {
   currentAnchor: AnchorSnapshot
+}
+
+type ReservationState = {
+  registryVersion: string
+  baselineAnchorFingerprint: string
+  nextRecheckAt: string
+}
+
+type ReservationCandidate = {
+  currentAnchor: AnchorSnapshot
+  state: ReservationState | null
+}
+
+type EligibleAnchor = {
+  snapshot: AnchorSnapshot
+  fingerprint: string
 }
 
 export type PlaceRun = {
@@ -223,6 +240,23 @@ function mapActivePlaceCandidate(row: Record<string, unknown>): ActivePlaceCandi
   }
 }
 
+function mapReservationCandidate(row: Record<string, unknown>): ReservationCandidate {
+  const currentAnchor = mapAnchorSnapshot(row)
+  const selectedCompanyId = nullableStringField(row, 'selected_company_id')
+  if (selectedCompanyId === null) return { currentAnchor, state: null }
+  if (selectedCompanyId !== currentAnchor.companyId) {
+    throw new Error('Expected selected_company_id to match company_id')
+  }
+  return {
+    currentAnchor,
+    state: {
+      registryVersion: stringField(row, 'selected_registry_version'),
+      baselineAnchorFingerprint: stringField(row, 'selected_anchor_fingerprint'),
+      nextRecheckAt: stringField(row, 'selected_next_recheck_at'),
+    },
+  }
+}
+
 function assertText(value: string, name: string, maximum: number): void {
   if (value.length === 0 || value.length > maximum) {
     throw new Error(`${name} must contain between 1 and ${maximum} characters`)
@@ -312,18 +346,24 @@ async function readEligibleAnchor(
   db: D1Database,
   now: string,
   admittedDay: string,
-): Promise<AnchorSnapshot | null> {
-  const row = await db
+): Promise<EligibleAnchor | null> {
+  const result = await db
     .prepare(
       `SELECT
          candidate.company_id, candidate.registry_version, candidate.anchor_kind,
          candidate.anchor_confidence, candidate.anchor_label, candidate.anchor_address,
          candidate.anchor_borough, candidate.anchor_latitude, candidate.anchor_longitude,
-         candidate.anchor_evidence_json, candidate.anchor_reviewed_at
+         candidate.anchor_evidence_json, candidate.anchor_reviewed_at,
+         place_state.company_id AS selected_company_id,
+         place_state.registry_version AS selected_registry_version,
+         place_state.baseline_anchor_fingerprint AS selected_anchor_fingerprint,
+         place_state.next_recheck_at AS selected_next_recheck_at
        FROM registry_employers AS candidate
        LEFT JOIN registry_place_state AS place_state
          ON place_state.company_id = candidate.company_id
-       WHERE ${ELIGIBLE_CANDIDATE_PREDICATE}
+       WHERE ${REGISTRY_CANDIDATE_PREDICATE}
+         AND (place_state.company_id IS NULL OR place_state.suppressed = 0)
+         AND ${RESERVATION_GUARDS_PREDICATE}
        ORDER BY
          CASE
            WHEN place_state.company_id IS NOT NULL THEN place_state.next_recheck_at
@@ -338,11 +378,25 @@ async function readEligibleAnchor(
          END,
          candidate.sequence,
          candidate.company_id
-       LIMIT 1`,
+       LIMIT ${MAX_ELIGIBILITY_CANDIDATES}`,
     )
-    .bind(now, now, admittedDay)
-    .first()
-  return row === null ? null : mapAnchorSnapshot(row)
+    .bind(now, admittedDay)
+    .all()
+
+  for (const row of result.results) {
+    const candidate = mapReservationCandidate(row)
+    const fingerprint = await sha256(canonicalAnchor(candidate.currentAnchor))
+    const state = candidate.state
+    if (
+      state === null ||
+      state.nextRecheckAt <= now ||
+      state.registryVersion !== candidate.currentAnchor.registryVersion ||
+      state.baselineAnchorFingerprint !== fingerprint
+    ) {
+      return { snapshot: candidate.currentAnchor, fingerprint }
+    }
+  }
+  return null
 }
 
 async function noReservationReason(
@@ -382,12 +436,12 @@ export async function reserveNextPlaceRun(
   assertEnum(trigger, 'trigger', PLACE_RUN_TRIGGERS)
   assertTimestamp(now, 'now')
   const admittedDay = now.slice(0, 10)
-  const candidate = await readEligibleAnchor(db, now, admittedDay)
-  if (candidate === null) return noReservationReason(db, admittedDay)
+  const eligible = await readEligibleAnchor(db, now, admittedDay)
+  if (eligible === null) return noReservationReason(db, admittedDay)
+  const { snapshot: candidate, fingerprint } = eligible
 
   const runId = createId()
   assertText(runId, 'run id', 128)
-  const fingerprint = await sha256(canonicalAnchor(candidate))
 
   try {
     const inserted = await db
@@ -403,7 +457,19 @@ export async function reserveNextPlaceRun(
          FROM registry_employers AS candidate
          LEFT JOIN registry_place_state AS place_state
            ON place_state.company_id = candidate.company_id
-         WHERE ${ELIGIBLE_CANDIDATE_PREDICATE}
+         WHERE ${REGISTRY_CANDIDATE_PREDICATE}
+           AND (
+             place_state.company_id IS NULL OR
+             (
+               place_state.suppressed = 0 AND
+               (
+                 place_state.next_recheck_at <= ? OR
+                 place_state.registry_version <> candidate.registry_version OR
+                 place_state.baseline_anchor_fingerprint <> ?
+               )
+             )
+           )
+           AND ${RESERVATION_GUARDS_PREDICATE}
            AND candidate.company_id = ?
            AND candidate.registry_version = ?
            AND candidate.anchor_kind = ?
@@ -422,6 +488,7 @@ export async function reserveNextPlaceRun(
         fingerprint,
         now,
         now,
+        fingerprint,
         now,
         admittedDay,
         candidate.companyId,

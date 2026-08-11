@@ -15,7 +15,7 @@ CREATE TABLE office_place_runs (
   selected_place_id TEXT CHECK (
     selected_place_id IS NULL OR length(selected_place_id) BETWEEN 1 AND 255
   ),
-  attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count BETWEEN 0 AND 2),
+  attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count IN (0, 1, 2)),
   started_at TEXT NOT NULL CHECK (started_at GLOB '????-??-??T??:??:??.???Z'),
   completed_at TEXT CHECK (completed_at IS NULL OR completed_at GLOB '????-??-??T??:??:??.???Z'),
   next_eligible_at TEXT CHECK (
