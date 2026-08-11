@@ -15,7 +15,7 @@ const NO_SELECTION_COOLDOWN_MILLISECONDS = 30 * DAY_MILLISECONDS
 const PROVIDER_COOLDOWN_MILLISECONDS = DAY_MILLISECONDS
 const RECHECK_MONTHS = 11
 const DAILY_RUN_LIMIT = 4
-const MAX_ELIGIBILITY_CANDIDATES = 250
+const ELIGIBILITY_PAGE_SIZE = 250
 const ISO_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
 const ERROR_CODE = /^[a-z0-9-]{1,128}$/
 
@@ -347,56 +347,62 @@ async function readEligibleAnchor(
   now: string,
   admittedDay: string,
 ): Promise<EligibleAnchor | null> {
-  const result = await db
-    .prepare(
-      `SELECT
-         candidate.company_id, candidate.registry_version, candidate.anchor_kind,
-         candidate.anchor_confidence, candidate.anchor_label, candidate.anchor_address,
-         candidate.anchor_borough, candidate.anchor_latitude, candidate.anchor_longitude,
-         candidate.anchor_evidence_json, candidate.anchor_reviewed_at,
-         place_state.company_id AS selected_company_id,
-         place_state.registry_version AS selected_registry_version,
-         place_state.baseline_anchor_fingerprint AS selected_anchor_fingerprint,
-         place_state.next_recheck_at AS selected_next_recheck_at
-       FROM registry_employers AS candidate
-       LEFT JOIN registry_place_state AS place_state
-         ON place_state.company_id = candidate.company_id
-       WHERE ${REGISTRY_CANDIDATE_PREDICATE}
-         AND (place_state.company_id IS NULL OR place_state.suppressed = 0)
-         AND ${RESERVATION_GUARDS_PREDICATE}
-       ORDER BY
-         CASE
-           WHEN place_state.company_id IS NOT NULL THEN place_state.next_recheck_at
-           ELSE COALESCE(
-             (
-               SELECT MAX(history.next_eligible_at)
-               FROM office_place_runs AS history
-               WHERE history.company_id = candidate.company_id
-             ),
-             '0000-01-01T00:00:00.000Z'
-           )
-         END,
-         candidate.sequence,
-         candidate.company_id
-       LIMIT ${MAX_ELIGIBILITY_CANDIDATES}`,
-    )
-    .bind(now, admittedDay)
-    .all()
+  let offset = 0
+  while (true) {
+    const result = await db
+      .prepare(
+        `SELECT
+           candidate.company_id, candidate.registry_version, candidate.anchor_kind,
+           candidate.anchor_confidence, candidate.anchor_label, candidate.anchor_address,
+           candidate.anchor_borough, candidate.anchor_latitude, candidate.anchor_longitude,
+           candidate.anchor_evidence_json, candidate.anchor_reviewed_at,
+           place_state.company_id AS selected_company_id,
+           place_state.registry_version AS selected_registry_version,
+           place_state.baseline_anchor_fingerprint AS selected_anchor_fingerprint,
+           place_state.next_recheck_at AS selected_next_recheck_at
+         FROM registry_employers AS candidate
+         LEFT JOIN registry_place_state AS place_state
+           ON place_state.company_id = candidate.company_id
+         WHERE ${REGISTRY_CANDIDATE_PREDICATE}
+           AND (place_state.company_id IS NULL OR place_state.suppressed = 0)
+           AND ${RESERVATION_GUARDS_PREDICATE}
+         ORDER BY
+           CASE
+             WHEN place_state.company_id IS NOT NULL THEN place_state.next_recheck_at
+             ELSE COALESCE(
+               (
+                 SELECT MAX(history.next_eligible_at)
+                 FROM office_place_runs AS history
+                 WHERE history.company_id = candidate.company_id
+               ),
+               '0000-01-01T00:00:00.000Z'
+             )
+           END,
+           candidate.sequence,
+           candidate.company_id
+         LIMIT ${ELIGIBILITY_PAGE_SIZE}
+         OFFSET ?`,
+      )
+      .bind(now, admittedDay, offset)
+      .all()
 
-  for (const row of result.results) {
-    const candidate = mapReservationCandidate(row)
-    const fingerprint = await sha256(canonicalAnchor(candidate.currentAnchor))
-    const state = candidate.state
-    if (
-      state === null ||
-      state.nextRecheckAt <= now ||
-      state.registryVersion !== candidate.currentAnchor.registryVersion ||
-      state.baselineAnchorFingerprint !== fingerprint
-    ) {
-      return { snapshot: candidate.currentAnchor, fingerprint }
+    for (const row of result.results) {
+      const candidate = mapReservationCandidate(row)
+      const fingerprint = await sha256(canonicalAnchor(candidate.currentAnchor))
+      const state = candidate.state
+      if (
+        state === null ||
+        state.nextRecheckAt <= now ||
+        state.registryVersion !== candidate.currentAnchor.registryVersion ||
+        state.baselineAnchorFingerprint !== fingerprint
+      ) {
+        return { snapshot: candidate.currentAnchor, fingerprint }
+      }
     }
+
+    if (result.results.length < ELIGIBILITY_PAGE_SIZE) return null
+    offset += result.results.length
   }
-  return null
 }
 
 async function noReservationReason(

@@ -113,6 +113,62 @@ async function installRegistry(
   await replaceEmployerRegistry(env.DB, registry, version, '2026-08-11')
 }
 
+async function seedMatchingFutureStates(registry: readonly ApprovedEmployer[]): Promise<void> {
+  const seeded = await Promise.all(
+    registry.map(async ({ id, anchor }) => {
+      const canonicalAnchor = JSON.stringify([
+        anchor.kind,
+        anchor.confidence,
+        anchor.label,
+        anchor.address,
+        anchor.borough,
+        anchor.latitude,
+        anchor.longitude,
+        anchor.evidence,
+        anchor.reviewedAt,
+      ])
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonicalAnchor))
+      const fingerprint = Array.from(new Uint8Array(digest), (byte) =>
+        byte.toString(16).padStart(2, '0'),
+      ).join('')
+      return {
+        companyId: id,
+        runId: `seed-run-${id}`,
+        placeId: `seed-place-${id}`,
+        fingerprint,
+      }
+    }),
+  )
+  const payload = JSON.stringify(seeded)
+
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO office_place_runs (
+         id, company_id, run_trigger, registry_version, baseline_anchor_fingerprint,
+         query_variant, state, outcome, selected_place_id, attempt_count, started_at,
+         completed_at, next_eligible_at, error_code
+       )
+       SELECT
+         json_extract(value, '$.runId'), json_extract(value, '$.companyId'), 'test',
+         'registry-v1', json_extract(value, '$.fingerprint'), 'office', 'selected',
+         'selected', json_extract(value, '$.placeId'), 1, ?, ?, NULL, NULL
+       FROM json_each(?)`,
+    ).bind(T0, T1, payload),
+    env.DB.prepare(
+      `INSERT INTO registry_place_state (
+         company_id, place_id, selected_run_id, selected_at, registry_version,
+         baseline_anchor_fingerprint, next_recheck_at, suppressed, updated_at
+       )
+       SELECT
+         json_extract(value, '$.companyId'), json_extract(value, '$.placeId'),
+         json_extract(value, '$.runId'), ?, 'registry-v1',
+         json_extract(value, '$.fingerprint'), ?, 0, ?
+       FROM json_each(?)`,
+    ).bind(T1, RECHECK_DUE, T1, payload),
+    env.DB.prepare('DELETE FROM office_place_admissions'),
+  ])
+}
+
 function reservedRun(result: ReservePlaceRunResult): PlaceRun {
   if (result.status !== 'reserved') {
     throw new Error(`Expected a reservation, received ${result.reason}`)
@@ -531,6 +587,40 @@ describe('D1 Google Places office anchor repository', () => {
       id: 'run-fingerprint-drift',
       companyId: company.id,
       registryVersion: 'registry-v1',
+    })
+  })
+
+  it('reserves same-version fingerprint drift after 250 matching future states', async () => {
+    const registry = Array.from({ length: 251 }, (_, index) =>
+      employer(`page-candidate-${String(index + 1).padStart(3, '0')}`, index + 1),
+    )
+    await installRegistry(registry)
+    await seedMatchingFutureStates(registry)
+    const drifted = registry[250]!
+    await installRegistry([
+      ...registry.slice(0, 250),
+      { ...drifted, anchor: { ...drifted.anchor, label: 'Drifted candidate on row 251' } },
+    ])
+
+    expect(
+      reservedRun(await reserveNextPlaceRun(env.DB, 'test', T1, () => 'run-row-251-drift')),
+    ).toMatchObject({
+      id: 'run-row-251-drift',
+      companyId: drifted.id,
+      registryVersion: 'registry-v1',
+    })
+  })
+
+  it('returns no eligible employer after scanning a full page of matching future states', async () => {
+    const registry = Array.from({ length: 250 }, (_, index) =>
+      employer(`no-drift-${String(index + 1).padStart(3, '0')}`, index + 1),
+    )
+    await installRegistry(registry)
+    await seedMatchingFutureStates(registry)
+
+    await expect(reserveNextPlaceRun(env.DB, 'test', T1, () => 'run-no-drift')).resolves.toEqual({
+      status: 'not-reserved',
+      reason: 'no-eligible-employer',
     })
   })
 
