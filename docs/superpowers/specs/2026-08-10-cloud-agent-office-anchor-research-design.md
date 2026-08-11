@@ -1,8 +1,8 @@
 # Autonomous Cloud Agent Office-Anchor Design
 
-**Status:** Proposed for Kaio's review
+**Status:** Superseded by `2026-08-11-google-places-office-anchor-design.md`
 **Date:** 2026-08-10
-**Scope:** Autonomous office-anchor research, publication, and correction
+**Scope:** Historical autonomous office-anchor research, publication, and correction design
 
 ## Decision summary
 
