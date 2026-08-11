@@ -481,6 +481,24 @@ describe('D1 Google Places office anchor repository', () => {
     },
   )
 
+  it('releases the active lease through a stale transition before expiry', async () => {
+    await installRegistry([employer('stale-release', 1), employer('stale-next', 2)])
+    const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-stale-release'))
+    await installRegistry(
+      [employer('stale-release', 1, 'exact'), employer('stale-next', 2)],
+      'registry-v2',
+    )
+
+    expect(await completePlaceRunWithSelection(env.DB, run.id, 'place-stale-release', T_HALF)).toMatchObject({
+      status: 'stale',
+      run: { state: 'stale', outcome: 'stale-registry' },
+    })
+    expect(await env.DB.prepare('SELECT run_id FROM office_place_active_lease').first('run_id')).toBeNull()
+    expect(
+      reservedRun(await reserveNextPlaceRun(env.DB, 'test', T_HALF, () => 'run-after-stale')).companyId,
+    ).toBe('stale-next')
+  })
+
   it('allows only one concurrent completion to win the active Place ID pointer', async () => {
     await installRegistry([employer('completion-race', 1)])
     const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-completion-race'))
@@ -729,20 +747,22 @@ describe('D1 Google Places office anchor repository', () => {
   })
 
   it('does not skip a drift candidate when an earlier row is deleted between pages', async () => {
-    const registry = Array.from({ length: 501 }, (_, index) =>
+    const registry = Array.from({ length: 601 }, (_, index) =>
       employer(`delete-page-${String(index + 1).padStart(3, '0')}`, index + 1),
     )
     await installRegistry(registry)
     await seedMatchingFutureStates(registry)
-    const drifted = registry[250]!
+    const drifted = registry[600]!
     const withDrift = registry.map((item) =>
       item.id === drifted.id
         ? { ...item, anchor: { ...item.anchor, label: 'Final drift candidate' } }
         : item,
     )
     await installRegistry(withDrift)
+    let candidatePages = 0
     const db = instrumentDatabase(env.DB, {
       afterCandidatePage: async (pageNumber) => {
+        candidatePages += 1
         if (pageNumber === 1) {
           await env.DB.prepare('DELETE FROM registry_employers WHERE company_id = ?')
             .bind(withDrift[0]!.id)
@@ -755,6 +775,7 @@ describe('D1 Google Places office anchor repository', () => {
       id: 'run-after-delete',
       companyId: drifted.id,
     })
+    expect(candidatePages).toBeGreaterThanOrEqual(2)
   })
 
   it('restarts a scan when the registry generation changes and reserves from the current generation', async () => {
@@ -801,12 +822,42 @@ describe('D1 Google Places office anchor repository', () => {
       status: 'not-reserved',
       reason: 'no-eligible-employer',
     })
-    expect(candidatePages).toBe(24)
+    expect(candidatePages).toBe(20)
+    expect(preparedStatements).toBeLessThanOrEqual(50)
+  })
+
+  it('stays within the D1 statement budget when two full 12,000-employer generations are scanned', async () => {
+    const registry = Array.from({ length: 12_000 }, (_, index) =>
+      employer(`restart-budget-old-${String(index + 1).padStart(5, '0')}`, index + 1),
+    )
+    const currentRegistry = registry
+    await installRegistry(registry, 'registry-v1')
+    await seedMatchingFutureStates(registry)
+    let preparedStatements = 0
+    let candidatePages = 0
+    const db = instrumentDatabase(env.DB, {
+      onPrepare: () => {
+        preparedStatements += 1
+      },
+      afterCandidatePage: async (pageNumber) => {
+        candidatePages += 1
+        if (pageNumber === 20) await installRegistry(currentRegistry, 'registry-v2')
+      },
+    })
+
+    expect(
+      reservedRun(await reserveNextPlaceRun(db, 'test', T1, () => 'run-restart-query-budget')),
+    ).toMatchObject({
+      id: 'run-restart-query-budget',
+      companyId: currentRegistry[0]!.id,
+      registryVersion: 'registry-v2',
+    })
+    expect(candidatePages).toBe(40)
     expect(preparedStatements).toBeLessThanOrEqual(50)
   })
 
   it('selects the globally oldest due candidate when eligible rows span pages', async () => {
-    const registry = Array.from({ length: 501 }, (_, index) =>
+    const registry = Array.from({ length: 601 }, (_, index) =>
       employer(`due-page-${String(index + 1).padStart(3, '0')}`, index + 1),
     )
     await installRegistry(registry)
@@ -819,19 +870,26 @@ describe('D1 Google Places office anchor repository', () => {
          ELSE next_recheck_at
        END`,
     )
-      .bind(registry[0]!.id, registry[500]!.id)
+      .bind(registry[0]!.id, registry[600]!.id)
       .run()
+    let candidatePages = 0
+    const db = instrumentDatabase(env.DB, {
+      afterCandidatePage: () => {
+        candidatePages += 1
+      },
+    })
 
     expect(
       reservedRun(
         await reserveNextPlaceRun(
-          env.DB,
+          db,
           'test',
           '2027-07-11T10:00:00.000Z',
           () => 'run-global-oldest-due',
         ),
       ).companyId,
-    ).toBe(registry[500]!.id)
+    ).toBe(registry[600]!.id)
+    expect(candidatePages).toBeGreaterThanOrEqual(2)
   })
 
   it('returns no eligible employer after scanning a full page of matching future states', async () => {
