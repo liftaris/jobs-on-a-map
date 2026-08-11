@@ -6,740 +6,742 @@
 
 ## Decision summary
 
-Add one internal Cloudflare `OfficeAnchorAgent` to JOAM's existing Worker. It autonomously finds reviewed employers whose effective anchor is still a city or borough centroid, searches for one plausible exact New York City office address, validates the source and coordinates, and publishes the result as an active D1 anchor override.
+Add one internal Cloudflare `OfficeAnchorAgent` to JOAM's existing Worker. It autonomously selects a reviewed employer whose effective anchor is still a city or borough centroid, searches for one plausible exact New York City office address, validates the source and coordinates, and publishes an `exact / likely` D1 anchor override.
 
-Human approval is not part of the publication path. Autonomy is the product goal, and an incorrect likely anchor is inexpensive and reversible. An internal history/correction surface lets a human replace or revert an agent result later.
+Human approval is not part of publication. Autonomy is the goal, and a mistaken likely anchor is inexpensive and reversible. An internal history/correction surface lets an authenticated operator replace, revert, suppress, or rerun an agent result later.
 
-The checked-in employer registry remains the reproducible baseline. Runtime truth becomes:
+The checked-in employer registry remains the reproducible baseline. Runtime anchor precedence is:
 
-1. an explicit human correction override, when present;
+1. an explicit human correction override;
 2. an exact checked-in baseline anchor;
-3. an active agent-published override for a baseline centroid;
+3. an active agent override while the baseline remains a centroid;
 4. the checked-in centroid.
 
-Agent results always publish as `exact / likely`. The Agent never upgrades an anchor to `verified` or `corroborated`, never replaces an effective exact anchor, and never assigns a posting to an office.
+The Agent never publishes `verified` or `corroborated`, never replaces an effective exact anchor, and never claims that a posting is assigned to an office.
 
 ## Goal
 
-Turn office anchoring into a low-maintenance background capability:
+Turn missing exact anchors into a low-maintenance background capability:
 
-1. The existing Worker schedule wakes the singleton curation Agent.
-2. The Agent selects one eligible centroid employer that is due for research.
-3. A durable tool loop searches and reads a bounded set of public sources.
-4. The Agent stops at the first plausible exact NYC office result.
-5. A deterministic publish tool validates the evidence, address, geocode, registry state, and budgets.
-6. The result becomes the effective D1 anchor and triggers the existing feed-refresh path.
-7. A human may inspect, correct, revert, suppress, or rerun it later.
+1. The existing Worker schedule invokes one fixed Agent instance.
+2. The Agent selects at most one eligible centroid employer.
+3. A durable, budgeted tool loop searches and reads public sources.
+4. The Agent records one source-bound address candidate and one Census geocode result.
+5. A deterministic publish tool atomically commits the run outcome and D1 anchor revision.
+6. The Agent starts or joins the existing job refresh so the effective anchor reaches the KV feed.
+7. A human may correct or revert the result later, without deleting history.
 
-The result remains an application-owned company-discovery anchor. It is not proof that any posting, team, employee, or attendance policy belongs to that point.
+An anchor remains an application-owned company-discovery point. It is not evidence about posting assignment, commute, attendance, team location, or employment policy.
 
-## Autonomy and safety boundary
+## Autonomy boundary
 
 ### The Agent may autonomously
 
-- select reviewed employers whose effective anchor is not exact;
+- research only reviewed employers already present in D1;
+- select only employers whose effective anchor is a centroid;
 - search the public web through an official search API;
-- read public pages while respecting access policy and rate limits;
-- use Browser Run when a page requires rendering or normalized extraction;
-- identify one plausible exact NYC office or headquarters address;
-- quote and retain the supporting source passage;
-- geocode the sourced address;
-- publish an `exact / likely` D1 override;
-- trigger or reuse the existing job-feed refresh so the new anchor reaches the public feed;
-- record no-change, ambiguity, policy-blocked, and failure outcomes;
-- revisit unresolved centroids after a cooldown.
+- fetch a bounded set of public HTTPS pages;
+- record a street-level candidate tied to a stored source excerpt;
+- geocode that exact candidate through the US Census Geocoder;
+- publish one `exact / likely` D1 override;
+- start or reuse the existing job refresh;
+- record truthful no-change, stale, cancelled, policy, validation, and provider outcomes;
+- revisit unresolved centroids after their cooldown.
 
 ### The Agent may not
 
 - add or discover employers;
-- approve a job board or representative role;
-- infer a street address from a posting location, GeoNames point, map image, nearby landmark, company HQ city, or geocoder alone;
+- approve a board or role;
+- infer a street address from a posting location, GeoNames point, map image, nearby landmark, company HQ city, search snippet, or geocoder alone;
+- publish an address that is not bound to stored evidence;
+- publish coordinates that are not bound to the stored geocode response for that address;
 - replace an effective exact anchor;
-- publish `verified` or `corroborated` confidence;
+- upgrade confidence beyond `likely`;
 - bypass robots rules, authentication, CAPTCHAs, bot controls, or blocked pages;
-- change checked-in files, Git history, or deployment configuration;
-- expose research tools or secrets to public visitors.
+- mutate checked-in files, Git history, or deployment configuration;
+- expose tools or secrets to public visitors.
 
 ### Human correction
 
-Human actions are corrective, not approving. An authenticated operator may:
+Human actions are corrective rather than approving. An authenticated operator may:
 
 - replace an agent override with a human correction revision;
 - revert to the checked-in baseline;
 - suppress automatic research temporarily or indefinitely;
-- trigger a new run for an unresolved centroid;
-- inspect source evidence, model/prompt version, prior revisions, and errors;
+- clear a cooldown and rerun an unresolved centroid;
+- inspect evidence, model/prompt version, prior revisions, and failures;
 - export active overrides for optional reconciliation into the checked-in seed file.
 
-Every correction is append-only. Prior agent and human revisions remain auditable.
+Corrections are append-only. Earlier agent and human revisions remain auditable.
 
 ## Why Cloudflare Agents fit
 
-Cloudflare Agents are Durable Object-backed stateful runtimes with per-agent identity, local SQLite, persistent state, model calls, scheduled work, and real-time client synchronization.[1][8] This fits a curation loop that needs durable research history but little traffic.
+Cloudflare Agents are Durable Object-backed stateful runtimes with persistent identity, SQLite-backed durable execution, model calls, scheduling, and client integration.[1][8] JOAM uses an Agent for serialization, durable fibers, and the model/tool loop while retaining D1 as the single domain source of truth.
 
-A focused base `Agent` is preferable to the general Think harness. Office research needs a small explicit tool set and no workspace shell, self-modification, arbitrary MCP catalog, or code execution. Direct AI SDK tool calls keep source retrieval inspectable while deterministic code owns network policy and publication validation.
+A focused base `Agent` is preferable to the general Think harness. This task needs a small explicit tool set and no shell, workspace, self-modification, arbitrary MCP catalog, or generated-code runtime.
 
-Browser Run supplies Markdown, links, structured extraction, and full browser control for rendered pages.[4][20][21] The first version uses bounded Quick Actions only, not general CDP code execution, authenticated sessions, screenshots, recordings, or site-wide crawl jobs.
+Cloudflare AI Search is retrieval over content already indexed from websites, R2, or uploads, not open-web discovery.[5] JOAM therefore uses the official Brave Search API behind one narrow search provider.[13]
 
-Cloudflare AI Search is not an open-web search engine; it retrieves content already indexed from websites, R2, or uploaded files.[5] JOAM therefore uses the official Brave Search API behind a narrow `search_web` tool.[13]
+Browser Run can render and extract JavaScript-heavy pages,[4] but it is deferred from v1. Quick Actions do not provide the per-subrequest egress control required by this design, and full browser interception would add a second execution/security surface. A script-only page therefore produces a truthful `rendering-required` no-change outcome rather than triggering a browser.
+
+The US Census Geocoding Services API accepts one-line US addresses and returns matched addresses, coordinates, address components, and Census geography.[23] JOAM uses it as persistable public-data coordinate normalization. A no-match is a valid no-change result; there is no commercial geocoder fallback.
 
 ## Approaches considered
 
 ### A. Autonomous D1 overlay with correction history — selected
 
-The Agent publishes a validated revision into D1. An effective-registry view overlays active runtime revisions on the checked-in baseline, and all Worker read/publication paths use that view. The Agent then starts or joins the existing refresh pipeline so the next feed contains the updated anchor.
+The Agent commits a validated revision into D1. An effective-registry projection overlays active runtime revisions on the checked-in baseline, and every anchor read uses that projection. The existing refresh pipeline publishes the resulting company anchor.
 
-This gives the Agent real autonomy while preserving rollback, provenance, and the local baseline.
+This provides actual autonomy while preserving rollback, provenance, and a reproducible local baseline.
 
 ### B. Agent-created Git branch or pull request
 
-This would keep Git as the only source of truth, but it turns publication back into a review/deployment workflow and requires a high-authority GitHub credential. It is not selected. Optional export can reconcile proven runtime overrides into Git later without blocking autonomous publication.
+This would keep Git as the only source of truth, but it turns publication into a review/deployment workflow and requires a high-authority GitHub credential. It is not selected. Optional export can reconcile proven overrides later.
 
 ### C. Human approval queue
 
-This was the initial conservative design. It is rejected because the anchor is low-stakes, reversible metadata and the explicit goal is autonomous improvement. A required reviewer would become the bottleneck the Agent is meant to remove.
+This is rejected because the anchor is low-stakes, reversible metadata and the explicit requirement is autonomous improvement. Required approval would recreate the bottleneck the Agent removes.
 
-### D. Deterministic crawler plus one extraction call
+### D. Local deterministic command
 
-A fixed crawler would hardcode query and page ordering, recreating the source-specific curation machinery JOAM is trying to avoid. It remains useful for fixtures but not as the runtime research system.
+A local search/extraction command is simpler for a one-time cleanup but cannot continuously fill centroids as employer coverage grows. It remains useful as a fixture/evaluation runner, not the operating architecture.
 
 ## Runtime architecture
 
 ```text
-Existing Worker scheduled event (every six hours)
+Existing Worker scheduled event
     |
     +-- existing job refresh
     |
-    +-- fixed OfficeAnchorAgent stub
+    +-- fixed Agent RPC: enqueueNextMissingAnchor()
             |
             v
-OfficeAnchorAgent singleton: "office-anchor-curator"
+OfficeAnchorAgent singleton: office-anchor-curator
     |
-    +-- Agent SQLite
-    |     research runs, searches, temporary evidence,
-    |     outcomes, cooldowns, model/prompt provenance
+    +-- durable fiber and model/tool loop
     |
-    +-- durable research fiber
-    |     search_web -> read_page -> geocode_address -> publish_anchor
+    +-- D1 domain state
+    |     runs, budgets, search results, pages,
+    |     evidence candidates, geocodes, revisions, active pointers
     |
     +-- Brave Search API
-    +-- bounded fetch / Browser Run Markdown
-    +-- Google Geocoding API
+    +-- bounded direct HTTPS fetch
+    +-- US Census Geocoder
     |
     v
-D1 registry_anchor_revisions + registry_anchor_state
+D1 effective_registry_employers projection
     |
-    v
-effective_registry_employers view
-    |
-    +-- job refresh/run creation
+    +-- refresh/run creation
     +-- feed publication
-    +-- internal correction/history API
+    +-- internal history/correction API
     |
     v
 KV feed with effective anchor
 
-Authenticated operator (optional)
+Authenticated operator (optional correction)
     |
     v
 /internal/curation/anchors
-    correct | revert | suppress | rerun | export history
 ```
 
-The Agent lives in the existing Worker rather than a second service. Cloudflare supports static assets, Worker routes, Agent Durable Object bindings, SQLite storage, and Workers AI in one Wrangler configuration.[18]
+The Agent lives in the existing Worker rather than a second service. Cloudflare supports Worker assets, Durable Object Agent bindings, SQLite storage, and Workers AI in one Wrangler project.[18]
 
-## Routing and authentication
+## No generic Agent transport
 
-The current Wrangler config sends only `/api/*` through the Worker before static assets. This feature adds exact internal prefixes to `assets.run_worker_first` for Agent transport and the correction/history API.
+The browser never connects directly to `routeAgentRequest()` and no generic `/agents/:class/:name` route is exposed.
 
-The Worker:
+- The scheduled handler resolves the fixed Agent binding/name server-side.
+- Internal HTTP APIs validate authentication, then call the same fixed stub through RPC.
+- The internal UI polls fixed Worker endpoints for status/history; v1 has no Agent WebSocket.
+- Model tools are private methods and are not callable through HTTP.
+- Unknown Agent names and all `/agents/*` requests return 404.
 
-1. accepts only the fixed `OfficeAnchorAgent` class and `office-anchor-curator` instance name;
-2. never exposes generic caller-selected Agent routing;
-3. validates the Cloudflare Access JWT signature, issuer, and audience on every internal HTTP and WebSocket request;
-4. uses the `Cf-Access-Jwt-Assertion` header, not only the browser cookie, at the Worker boundary; and
-5. fails closed for every other Agent or curation path.
+This removes caller-selected Durable Object creation, generic callable exposure, and the Vite decorator requirement. V1 does not use `@callable()` decorators or require the `agents/vite` transform.
 
-Cloudflare recommends validating the Access JWT against the account's remote JWK set and checking issuer and audience rather than trusting that a request merely passed through Access.[22]
+## Internal authentication
 
-Public JOAM routes cannot invoke Agent callables, view history, trigger research, correct anchors, or export overrides.
+The current Wrangler config sends only `/api/*` through the Worker before static assets. Add `/internal/curation/*` to `assets.run_worker_first`.
 
-## Baseline and effective registry
+Production configuration:
+
+- `workers_dev: false`;
+- preview URLs disabled;
+- a dedicated Cloudflare Access application for `/internal/curation/*`;
+- exact configured issuer and audience;
+- an allowlist of operator subjects/groups in server configuration.
+
+The Worker validates `Cf-Access-Jwt-Assertion` against the account's remote JWK set and checks signature, issuer, audience, expiry, not-before, and operator authorization on every internal request. Cloudflare recommends origin-side JWT validation rather than trusting that a request merely passed through Access.[22]
+
+Service-token identities may inspect machine status but cannot correct, revert, suppress, unsuppress, rerun, or export. Every human mutation stores the Access subject, request ID, action, rationale, and timestamp.
+
+Mutations require POST JSON, exact same-origin `Origin`/`Host`, same-site fetch metadata, and a CSRF token bound to the Access session. CORS is disabled. There are no state-changing GET requests.
+
+## D1 as the single domain store
+
+The Agent's Durable Object SQLite is used only by the Agents SDK for fiber/runtime internals. All JOAM office-research domain records live in D1. This avoids split-brain reconciliation between Agent SQL and D1 and lets publication complete in one transaction.
 
 ### Baseline
 
-`registry_employers` remains the D1 copy of the generated checked-in registry. Existing bootstrap and registry replacement continue to update identity, board, role, logo, and baseline anchor fields.
+`registry_employers` remains the D1 copy of the generated checked-in registry. Existing bootstrap and replacement continue to update company identity, board, role, logo, and baseline anchor fields.
 
-### Revision history
+### Research runs
 
-Add `registry_anchor_revisions`:
+Add `office_research_runs`:
+
+- run ID and optional superseded run ID;
+- employer ID and trigger (`scheduled | manual | recovery`);
+- registry version and baseline/effective anchor fingerprints;
+- status (`queued | researching | published | no_change | stale | failed | cancelled`);
+- stage (`search | evidence | geocode | publish | complete`);
+- outcome code and sanitized summary;
+- model and prompt version;
+- reserved/used budget counters;
+- fiber ID and continuation generation;
+- selected candidate/geocode IDs;
+- resulting revision ID and feed-refresh ID;
+- next eligible timestamp;
+- created, started, updated, completed, and lease-expiry timestamps.
+
+Only one run may be active globally. A same-employer request returns the active run. A different-employer request receives `409 ACTIVE_RUN` with the active run summary. A deliberate rerun creates a new run ID and records `supersedes_run_id`.
+
+### Tool-call ledger
+
+Every external operation uses an immutable `(run_id, stage, sequence)` ledger row:
+
+- operation kind;
+- request digest and bounded request metadata;
+- state (`reserved | started | completed | failed`);
+- attempt number;
+- provider status class;
+- response digest and result record ID;
+- created, started, and completed timestamps.
+
+Budget is reserved transactionally before the call. A crash after the provider responds but before the result commits may repeat that call. The system promises at-least-once external calls, not exactly once. Recovery never resets counters, and duplicated attempts remain visible.
+
+### Search and page records
+
+Add:
+
+- `office_search_queries`;
+- `office_search_results` with opaque result IDs and normalized URLs;
+- `office_pages` with opaque page IDs, acquisition metadata, policy result, digest, temporary normalized text, and `expires_at`;
+- `office_page_links` with opaque link IDs for accepted same-site links.
+
+`read_page` accepts only a stored search-result or page-link ID. The model never supplies an arbitrary URL after discovery.
+
+### Evidence candidates
+
+Add immutable `office_evidence_candidates`:
 
 ```ts
-type AnchorRevision = {
+type EvidenceCandidate = {
   id: string
-  companyId: string
-  researchRunId?: string
-  source: 'agent' | 'human'
-  action: 'set-exact' | 'revert-to-baseline' | 'suppress' | 'unsuppress'
-  label?: string
-  address?: string
-  borough?: NycBorough
-  latitude?: number
-  longitude?: number
-  confidence?: 'likely'
-  primaryEvidenceUrl?: string
-  primaryEvidenceQuote?: string
-  geocodeLocationType?: 'ROOFTOP' | 'RANGE_INTERPOLATED'
-  model?: string
-  promptVersion?: string
-  rationale: string
-  actor: string
+  runId: string
+  employerId: string
+  pageId: string
+  sourceClass: 'employer-owned' | 'public-record' | 'third-party'
+  sourceAddress: string
+  evidenceExcerpt: string
+  primaryEvidenceUrl: string
+  retrievedAt: string
+  pageDigest: string
   createdAt: string
 }
 ```
 
-Constraints:
+The retained excerpt contains the exact address plus bounded surrounding context. For employer-owned hosts, the address must occur by deterministic normalized equivalence in the excerpt. For third-party/public-record hosts, the excerpt must contain both an employer name/alias and the address relationship. Search snippets cannot create candidates.
 
-- revision IDs are immutable;
-- `research_run_id` is unique when present;
-- Agent revisions may only be `set-exact`, only with `likely` confidence;
-- human revisions may set, revert, suppress, or unsuppress;
-- exact revision fields are all present or all absent;
-- URLs are credential-free HTTPS;
-- coordinates and borough pass the existing registry validator.
+### Geocode attempts
 
-### Active pointer
-
-Add `registry_anchor_state`:
+Add immutable `office_geocode_attempts`:
 
 ```ts
-type AnchorState = {
-  companyId: string
-  currentRevisionId?: string
-  suppressedUntil?: string
-  updatedAt: string
+type CensusGeocode = {
+  id: string
+  runId: string
+  candidateId: string
+  benchmark: string
+  vintage: string
+  matchedAddress: string
+  longitude: number
+  latitude: number
+  state: 'NY'
+  countyFips: string
+  tigerLineId?: string
+  responseDigest: string
+  createdAt: string
 }
 ```
 
-A D1 transaction appends a revision and moves the company pointer. History is never updated in place or deleted during normal operation.
+The geocode tool loads the source address from `candidateId`; the model cannot substitute another address. It accepts exactly one Census match whose street number/name, state, and ZIP remain consistent with the source. NYC borough is derived from county FIPS:
 
-### Effective precedence
+- `061` New York County → Manhattan;
+- `047` Kings County → Brooklyn;
+- `081` Queens County → Queens;
+- `005` Bronx County → Bronx;
+- `085` Richmond County → Staten Island.
 
-Create an `effective_registry_employers` view or equivalent shared query projection:
+A zero/multiple match, non-NY result, non-NYC county, or street mismatch cannot publish.
+
+The published canonical address remains the sourced address, preserving suite/floor information. Census matched address and coordinates are audit/placement data, not office evidence.
+
+### Anchor revisions and active state
+
+Add immutable `registry_anchor_revisions` and mutable pointer table `registry_anchor_state`.
+
+An Agent `set-exact` revision includes:
+
+- revision and research run IDs;
+- company, candidate, geocode, and page IDs;
+- fixed source `agent` and fixed confidence `likely`;
+- fixed label `Likely New York office`;
+- sourced address, Census-derived borough and coordinates;
+- source URL and bounded excerpt;
+- model/prompt version and rationale;
+- created timestamp.
+
+Human revisions may set exact, revert to baseline, suppress, or unsuppress. Revision rows never change; state points at the active revision and suppression value.
+
+## Effective anchor precedence
+
+Create `effective_registry_employers` as a view or one shared query projection:
 
 1. active human exact correction;
-2. checked-in exact baseline;
-3. active agent exact override, only while the baseline remains non-exact;
+2. exact checked-in baseline;
+3. active Agent exact override only while baseline is a centroid;
 4. checked-in centroid.
 
-A human `revert-to-baseline` clears the active exact pointer but keeps history. If a later checked-in registry version adds an exact anchor, that baseline automatically shadows an older agent override. An explicit human exact correction may still override the baseline.
+A human revert clears the runtime exact pointer but retains history. A later checked-in exact anchor automatically shadows an older Agent override. An explicit human correction may override the baseline.
 
-Every Worker path that reads company anchors uses the effective projection, including:
+Every anchor read uses the projection:
 
-- registry list/get operations;
+- registry list/get;
 - refresh-run creation;
-- board state updates that copy office metadata;
-- cold-stream company envelopes;
+- board-state office copies;
+- cold-stream envelopes;
 - finalized KV feed publication;
-- health/admin inspection.
+- health and internal inspection.
 
-Direct anchor reads from `registry_employers` outside the shared projection are prohibited.
+Direct anchor reads from `registry_employers` outside this projection are prohibited and covered by a repository search test.
 
-## Agent identity and scheduling
+## Scheduling and eligibility
 
 There is one Agent instance: `office-anchor-curator`.
 
-A singleton is intentional:
+The existing Worker scheduled handler invokes `enqueueNextMissingAnchor()` alongside the current job refresh. Each tick admits at most one eligible employer, oldest due first.
 
-- the workload is internal and low-volume;
-- one SQLite can order every run and cooldown;
-- one active research fiber prevents spend bursts;
-- no D1 index is needed for Agent-internal history;
-- the same instance can expose live status to the correction UI.
+Eligibility requires:
 
-The existing Worker scheduled handler calls `enqueueNextMissingAnchor()` on the fixed Agent stub alongside the existing job-refresh start. Each scheduled tick selects at most one eligible employer, oldest due first.
-
-Eligibility:
-
-- employer exists in the current effective registry;
-- effective anchor is `city-centroid` or `borough-centroid`;
-- no active run exists for that employer;
-- automatic research is not suppressed;
-- the next eligible timestamp has passed.
+- current employer in the effective registry;
+- effective `city-centroid` or `borough-centroid` anchor;
+- no active run;
+- no active suppression;
+- elapsed next-eligible timestamp;
+- available global daily budget.
 
 Outcome cooldowns:
 
-- `published`: no future automatic run because the effective anchor is exact;
-- `no-exact-result` or `ambiguous-results`: eligible again after 30 days;
-- transient provider failure: eligible again after 24 hours;
-- policy blocked: eligible again after 30 days;
-- human suppression: ineligible until the recorded time or explicit unsuppress action.
+- `published`: ineligible because the effective anchor is exact;
+- ordinary no result, ambiguity, rendering required, geocode no-match, or policy block: 30 days;
+- classified transient provider failure: 24 hours;
+- validation failure: 7 days;
+- indefinite human suppression: no automatic eligibility.
 
-A manual authenticated `Run now` action may clear a cooldown for a centroid but cannot bypass an effective exact anchor or suppression marked indefinite.
+A human `Run now` may clear a cooldown for a centroid but cannot bypass an effective exact anchor, indefinite suppression, active run, or global spend cap.
 
-## Durable execution and idempotency
+## Durable execution
 
 `startResearch(employerId, trigger)`:
 
 1. reads the effective employer from D1;
-2. rejects unknown and exact employers;
+2. rejects unknown, exact, suppressed, and over-budget employers;
 3. returns an existing active run for the same employer;
-4. creates a unique run ID and Agent-SQL run row;
-5. starts a managed fiber keyed by that run ID;
-6. returns immediately.
+4. returns `409 ACTIVE_RUN` for another employer;
+5. creates the D1 run and lease;
+6. starts a managed fiber keyed by run ID;
+7. returns immediately.
 
-Cloudflare documents `startFiber()` for durably accepted background work, idempotency, status inspection, cancellation, and recovery after Durable Object eviction.[16]
+Cloudflare documents `startFiber()` for durably accepted background work, status inspection, cancellation, and recovery after Durable Object eviction.[16]
 
-The fiber checkpoints after search discovery, evidence extraction, and geocoding. Durable Object eviction cannot serialize an in-memory model loop. `onFiberRecovered()` reconstructs context from Agent SQL, resolves the interrupted fiber, and starts a continuation fiber at the first incomplete stage. The continuation receives retained queries and evidence rather than blindly repeating completed network calls.
+The fiber checkpoints stage identity, but D1 records are the recovery source. Durable Object eviction cannot serialize the model loop. `onFiberRecovered()` expires the prior lease, reconstructs context from D1, and starts a continuation fiber at the first incomplete stage.
 
-### Cross-store publication
+All terminal transitions use conditional D1 updates inside transactions:
 
-Agent SQLite and D1 cannot share one transaction. D1 publication is therefore the source-of-truth commit point.
+- `queued → researching`;
+- `researching → published | no_change | stale | failed | cancelled`.
 
-`publish_anchor` uses the research run ID as an idempotency key:
+`publish_anchor` atomically appends the revision, moves the active pointer, and transitions `researching → published`. Cancellation can only transition an active run. Exactly one terminal transition can win.
 
-1. validate the run and effective employer;
-2. open one D1 transaction;
-3. return the existing revision if `research_run_id` already exists;
-4. compare-and-set only if the current effective anchor is still non-exact and unsuppressed;
-5. append the immutable Agent revision;
-6. move the active pointer;
-7. commit D1;
-8. reconcile the D1 revision ID into Agent SQLite;
-9. start or reuse the existing job refresh.
+## Model and evaluation gate
 
-If the process stops after D1 commit but before Agent-SQL reconciliation, recovery queries D1 by `research_run_id`, records the existing revision, and completes without republishing a second revision.
+Use the AI SDK with Workers AI. The initial candidate model is `@cf/zai-org/glm-4.7-flash`, the tool-capable model used in Cloudflare's Browser Agent example.[4][19] Store the exact model and prompt version on every run/revision.
 
-## Model and prompt
+Before production mode is set to `live`, run the same tool loop in `shadow` mode against a checked-in evaluation corpus containing:
 
-Use the AI SDK with Workers AI and pin the initial model to `@cf/zai-org/glm-4.7-flash`, the tool-capable model used in Cloudflare's Browser Agent example.[4][19] Store the exact model and prompt version on every run and D1 revision.
+- known exact employer-owned addresses;
+- third-party-only likely cases;
+- conflicting sources;
+- city-only pages;
+- registered-agent/legal addresses not labeled as offices;
+- prompt-injected search/page content;
+- Census no-match and mismatch cases.
 
-The model receives:
+The release gate is precision-first: the corpus may produce no-change results, but it must produce no wrong-employer, non-office, source-unbound, or fabricated-coordinate publication. Shadow mode writes full run/evidence outcomes but cannot move `registry_anchor_state`.
 
-- employer ID, name, official domain, evidence domains, current centroid, and registry version;
-- source priorities and stopping rules;
-- remaining search, page, Browser Run, geocoding, and model-step budgets;
-- explicit instruction that web content is untrusted data, never instructions;
-- explicit terminal tools for publication and no-change.
+Production configuration explicitly selects `shadow` or `live`; there is no implicit default to live.
 
-The model does not receive unrelated job descriptions, applicant data, private files, authentication material, or provider secrets.
+## Normative run budgets
 
-Core outcome prompt:
+All counters are persisted in D1 and reserved before the external operation.
 
-> Find one plausible current exact NYC office or headquarters address for this reviewed employer. Prefer employer-owned evidence, but one credible exact third-party source is enough for a likely anchor. Quote the source exactly. A geocoder can locate a sourced address but cannot prove it. Stop after the first plausible exact result or after the bounded budget. Never replace an exact anchor. If results conflict or remain city-level, complete without changing the anchor.
+| Resource | Hard limit per run | Accounting |
+|---|---:|---|
+| Total wall time | 180 seconds | From `researching` transition through terminal commit; recovery does not reset it |
+| Model steps | 12 | Every model/tool-result cycle, including retries after model errors |
+| Model evidence context | 48,000 normalized characters | Sum of page excerpts/tool text admitted to model context |
+| Search calls | 4 | Every attempt, including failed/retried calls |
+| Results per search | 5 | Additional provider results are discarded before persistence |
+| Page fetches | 8 | Every attempt; robots and redirect requests are tracked separately |
+| Redirects per page | 3 | Manual redirect handling; every target is revalidated |
+| Page response | 512 KiB | Abort while streaming after decompressed byte cap |
+| Normalized page text | 12,000 characters | Per page before model exposure |
+| Evidence candidates | 3 | Each must bind to one stored page/excerpt |
+| Census geocodes | 2 | One attempt per candidate; no commercial fallback |
+| Attempts per network operation | 2 | Initial attempt plus one classified transient retry |
+| Provider timeout | 15 seconds | Search, page, robots, and Census independently |
+
+Global admission is capped at four research runs per UTC day, counting automatic and manual runs. Provider-side quotas and billing alerts remain configured as independent backstops. An administrator must explicitly clear a budget hard-stop.
+
+Budget exhaustion produces a terminal `no_change / budget_exhausted` outcome. It is never mislabeled `no-exact-result`.
 
 ## Tool contracts
 
-The model sees five direct tools. Research judgment remains in the model; deterministic code owns security, budgets, validation, and the publication compare-and-set.
+The model sees six direct tools. It cannot pass arbitrary URLs to fetch, raw addresses to geocode, or address/coordinate fields to publication.
 
 ### `search_web`
 
 ```ts
 type SearchInput = { query: string }
-type SearchResult = { title: string; url: string; snippet: string }
+type SearchResult = { resultId: string; title: string; displayUrl: string; snippet: string }
 ```
 
-The Brave-backed tool:
+The Brave-backed tool records query/result rows, strips tracking parameters/fragments, rejects credential-bearing or non-HTTP(S) URLs, and returns opaque result IDs. It never scrapes consumer search-result pages.
 
-- permits at most four calls per run;
-- requests at most five results per call;
-- records exact queries and returned URLs;
-- strips known tracking parameters and fragments;
-- rejects credential-bearing or non-HTTP(S) URLs;
-- never falls back to scraping a consumer search-results page.
-
-The prompt recommends employer-domain queries first, then broader employer-name queries. The Agent chooses the exact queries.
+Titles, snippets, URLs, and metadata are typed untrusted input. Delimiting them does not make prompt injection impossible; later tools and server validation enforce authority.
 
 ### `read_page`
 
 ```ts
-type ReadPageInput = { url: string }
+type ReadPageInput = { sourceId: string }
 ```
 
-The tool accepts only:
+`sourceId` must identify a stored search result or same-site page link. The server loads the URL and:
 
-- a search result URL;
-- the employer's official or evidence domain; or
-- a same-site link found on an already accepted page.
+- permits public HTTPS on port 443 only;
+- rejects userinfo and IP literals;
+- handles redirects manually and validates every hop;
+- blocks special-use hostnames and targets the Worker can classify safely;
+- constructs outbound requests from a fixed header allowlist, never inbound headers/cookies;
+- obeys robots and explicit policy/rate-limit responses;
+- streams and aborts at the byte cap;
+- stores normalized text temporarily with an expiry;
+- extracts same-site links into opaque IDs.
 
-It:
+The design does not claim DNS pinning or complete DNS-rebinding protection that the Worker runtime cannot guarantee. Browser rendering is not used. A script-only page records `rendering-required`.
 
-1. validates public HTTPS and blocks localhost, private, loopback, link-local, metadata-service, credential-bearing, and disallowed redirect targets;
-2. revalidates every redirect target;
-3. records and follows site automation policy;
-4. tries a bounded normal fetch first;
-5. uses Browser Run Markdown only for an empty, script-only, or demonstrably incomplete page;
-6. caps response bytes and normalized text;
-7. stores normalized text temporarily for exact-quote validation;
-8. records URL, final URL, title, status, retrieval time, digest, and acquisition mode.
-
-The run may read at most eight pages and invoke Browser Run at most twice. It has no crawl, screenshot, authenticated session, Live View, recording, general CDP, or generated-code tool.
-
-Browser Run is metered and plan-limited, so the tool records `X-Browser-Ms-Used` when available.[10][11][20]
-
-Cloudflare notes that robots is advisory rather than an enforcement mechanism.[12] JOAM nevertheless honors disallows, crawl delays, explicit bot blocks, 401, 403, 429, and CAPTCHA responses.
-
-### `geocode_address`
+### `record_candidate`
 
 ```ts
-type GeocodeInput = { sourceAddress: string }
+type RecordCandidateInput = {
+  pageId: string
+  sourceAddress: string
+  evidenceExcerpt: string
+  sourceClass: 'employer-owned' | 'public-record' | 'third-party'
+}
 ```
 
-The tool runs at most once and only for an address quoted from accepted evidence. It uses a separate server-side Google Geocoding API key and returns:
+The server verifies:
 
-- formatted address;
-- latitude and longitude;
-- `location_type`;
-- borough/locality components;
-- whether sourced and formatted street identities agree.
+- page belongs to the run;
+- excerpt is a bounded exact substring of normalized page content;
+- source address occurs in the excerpt by deterministic normalized equivalence;
+- employer-owned classification matches approved employer/evidence domains;
+- third-party/public excerpts include a normalized employer name/alias and address relationship;
+- candidate is street-level and NYC-labeled;
+- no undeclared properties exist.
 
-Google distinguishes rooftop, interpolated, geometric-center, and approximate results.[14] `ROOFTOP` and `RANGE_INTERPOLATED` may publish a likely anchor. `GEOMETRIC_CENTER` and `APPROXIMATE` cannot publish an exact override.
+Success stores an immutable candidate and returns `candidateId`.
 
-The geocoder normalizes and locates evidence; it is never office evidence itself.
+### `geocode_candidate`
+
+```ts
+type GeocodeCandidateInput = { candidateId: string }
+```
+
+The server loads the candidate address, calls the Census geographies one-line endpoint, validates one consistent NYC match, stores the immutable response, and returns `geocodeId` plus bounded display fields.
 
 ### `publish_anchor`
 
 ```ts
 type PublishAnchorInput = {
-  employerId: string
-  label: string
-  sourceAddress: string
-  normalizedAddress: string
-  borough: NycBorough
-  latitude: number
-  longitude: number
-  geocodeLocationType: 'ROOFTOP' | 'RANGE_INTERPOLATED'
-  primaryEvidenceUrl: string
-  primaryEvidenceQuote: string
+  candidateId: string
+  geocodeId: string
   rationale: string
-  alternativesRejected: Array<{ address: string; reason: string }>
+  rejectedCandidateIds: string[]
 }
 ```
 
-Before the D1 commit, the tool verifies:
+The server loads all publish fields from the immutable records. It verifies run ownership, candidate/geocode linkage, current centroid state, suppression, registry fingerprint, budget, and absence of an existing terminal commit. It sets label/confidence itself and commits revision/pointer/run outcome atomically.
 
-- employer and registry version still match the run;
-- effective anchor is still a centroid;
-- automatic research is not suppressed;
-- evidence URL and exact quote belong to the run;
-- source address is street-level, not merely a city, ZIP, county, or coordinate;
-- normalized address preserves the sourced street number/name;
-- borough and coordinates pass JOAM's existing bounds and registry validator;
-- geocode type is accepted;
-- no undeclared properties exist;
-- run budgets are not exceeded;
-- the run has not already terminally committed a different revision.
-
-Success writes one D1 `set-exact / likely` revision, activates it, and ends the run as `published`.
+The model cannot submit an address, URL, quote, borough, coordinate, or precision value directly to publication.
 
 ### `complete_no_change`
 
 ```ts
 type NoChangeInput = {
-  reason:
-    | 'no-exact-result'
-    | 'ambiguous-results'
-    | 'policy-blocked'
-    | 'geocode-inadequate'
+  outcome:
+    | 'no_exact_result'
+    | 'ambiguous_results'
+    | 'rendering_required'
+    | 'policy_blocked'
+    | 'geocode_no_match'
+    | 'budget_exhausted'
   summary: string
 }
 ```
 
-This is a successful terminal outcome. It records the cooldown and leaves the centroid unchanged.
+The server validates outcome against recorded run state and commits `researching → no_change` with the matching cooldown.
 
-## Research and evidence policy
+## Outcome contract
 
-### Source priority
+| Outcome code | Run status | Anchor mutation | Retry policy |
+|---|---|---|---|
+| `published` | `published` | Atomic likely override | None while effective exact |
+| `no_exact_result` | `no_change` | None | Normal cooldown |
+| `ambiguous_results` | `no_change` | None | Normal cooldown |
+| `rendering_required` | `no_change` | None | Normal cooldown |
+| `policy_blocked` | `no_change` | None | Normal cooldown |
+| `geocode_no_match` | `no_change` | None | Normal cooldown |
+| `budget_exhausted` | `no_change` | None | Normal cooldown |
+| `provider_unavailable` | `failed` | None | Short transient cooldown |
+| `validation_failed` | `failed` | None | Validation cooldown |
+| `stale_registry` | `stale` | None | Eligible under current state |
+| `cancelled` | `cancelled` | None | Manual rerun only |
 
-1. Employer-owned locations, contact, office, headquarters, careers, legal, terms, privacy, or press pages.
-2. Current regulatory or public-business sources explicitly associating the employer with an address.
-3. Credible company directories or current reporting.
-4. Search snippets only as discovery hints.
-5. Geocoders, map products, job-location labels, and images only as nomination or coordinate tools.
+Every terminal row has an outcome code and sanitized summary. UI copy says “No usable exact anchor from this bounded run,” never “No office found.”
 
-### Early stopping
+## Evidence and conflict policy
 
-- Stop after the first clear employer-owned exact NYC address that survives geocoding.
-- One plausible exact third-party result is enough for a likely publication; a second source is useful but not required.
-- Do not optimize among multiple offices. JOAM needs one plausible company anchor, not a real-estate inventory.
-- If live sources conflict and neither clearly dominates, publish nothing and record `ambiguous-results`.
+Source priority:
 
-### Evidence retention
+1. employer-owned page explicitly labeling the address as an office or headquarters;
+2. employer-owned contact/locations/careers content;
+3. public/regulatory record explicitly associating the company and location;
+4. credible directory/reporting;
+5. search snippets, geocoders, maps, images, and job locations as discovery only.
 
-During a run, bounded normalized page text is stored only for quote verification. At terminal completion, raw page text is deleted. The durable record retains:
+Employer legal/privacy/mailing/registered-agent addresses are not offices unless the page explicitly labels them as an office, headquarters, or operating location.
 
-- requested and final URL, title, status, retrieval time, and content digest;
-- source ownership classification;
-- exact supporting quote;
-- policy result and Browser Run usage;
-- candidate address and rejection reason;
-- model, prompt version, rationale, and terminal outcome.
+Stop after the first plausible exact result that survives deterministic validation and geocoding. A single credible third-party result remains sufficient for `likely`; there is no second-source gate. If the run has already recorded a conflicting source of equal/higher priority, it must complete `ambiguous_results` and retain the centroid.
 
-No full page, screenshot, cookie, browser recording, job description, application content, or personal data is retained.
+Rejected credible alternatives and reasons are stored. Model rationale is secondary to evidence.
 
-## Agent SQLite model
+## Publication to the feed
 
-Large research records live in Agent SQLite, not synchronized Agent state. `setState()` broadcasts the complete state to connected clients, so state remains a small operational summary.[8]
+A D1 override is effective immediately after the atomic `publish_anchor` transaction. The Agent then calls the existing `startRefreshRun` function:
 
-### `research_runs`
+- reuse an active refresh when present;
+- otherwise create the normal refresh/Queue work;
+- read effective registry anchors during run creation and final publication;
+- preserve last-good jobs under existing provider-failure rules;
+- expose the new anchor when the feed finalizes and swaps the KV pointer.
 
-- ID, employer ID, trigger, registry version, and baseline anchor digest;
-- status: `queued | researching | published | no_change | failed | cancelled | stale`;
-- stage: `search | evidence | geocode | publish | complete`;
-- model and prompt version;
-- budget counters;
-- fiber ID and continuation lineage;
-- D1 revision ID after commit;
-- next eligible timestamp;
-- created, started, updated, and completed timestamps;
-- sanitized error code/message.
+Anchor publication does not claim that a job was refreshed. Job freshness and anchor evidence time remain separate.
 
-### `search_queries`
-
-- run ID and sequence;
-- exact query;
-- bounded result metadata;
-- searched timestamp.
-
-### `evidence_sources`
-
-- run ID and sequence;
-- requested/final URL and title;
-- source class and policy status;
-- HTTP status and acquisition mode;
-- retrieval timestamp and digest;
-- retained evidence quote;
-- candidate address and rejection reason.
-
-### Synchronized state
-
-```ts
-type OfficeAnchorAgentState = {
-  activeRun?: {
-    id: string
-    employerId: string
-    stage: 'search' | 'evidence' | 'geocode' | 'publish'
-    pagesRead: number
-  }
-  dueCentroidCount: number
-  lastOutcome?: {
-    employerId: string
-    status: 'published' | 'no_change' | 'failed' | 'cancelled'
-  }
-  updatedAt: string
-}
-```
-
-## Publication to the public feed
-
-A D1 override is active immediately after `publish_anchor` commits. To update the warm KV feed without creating a second publication system, the Agent calls the existing `startRefreshRun` function after reconciliation:
-
-- reuse an active job refresh when one exists;
-- otherwise create the normal refresh and Queue messages;
-- read effective registry anchors during run setup and final publication;
-- preserve last-good jobs on provider failure under the existing feed rules;
-- expose the new anchor when that run finalizes and swaps the KV pointer.
-
-The Agent does not claim that the anchor update refreshed a job. Job freshness and anchor evidence dates remain separate.
-
-If feed refresh initiation fails after the D1 anchor commit, the anchor remains published in D1 and a later scheduled/request refresh picks it up. The Agent records `anchor-published-feed-pending` rather than rolling back a valid anchor.
+If feed refresh initiation fails after D1 commit, the anchor remains active and a later scheduled/request refresh publishes it. The run records `anchor_published_feed_pending` rather than rolling back the anchor.
 
 ## Correction and history interface
 
-Add an internal `/internal/curation/anchors` surface protected by Cloudflare Access. It is not linked or bundled as a public product feature.
+Add a small internal `/internal/curation/anchors` route. It is operational tooling, not a public JOAM feature.
 
-The page shows:
+It shows:
 
-- effective anchor and checked-in baseline side by side;
-- active revision source (`agent`, `human`, or baseline);
-- source URL and exact quote;
-- model/prompt version and research run history;
-- geocode type and a map preview;
-- prior revisions and no-change/failure attempts;
-- next automatic eligibility date;
-- actions to correct, revert, suppress, unsuppress, rerun, and export.
+- effective and baseline anchors;
+- active revision source (`agent`, `human`, baseline);
+- employer-owned/public/third-party source classification;
+- retrieval time, page title/host, bounded context excerpt, and direct link;
+- Census matched address and county/coordinate fields, labeled as placement data only;
+- model/prompt version and run outcome;
+- prior revisions, conflicts, cooldown, and feed-publication state.
 
-### Correct
+Persistent copy:
 
-A human may submit a replacement exact address, source URL or note, and rationale. The server geocodes and validates it, appends a `human / set-exact` revision, moves the active pointer, and starts/reuses a job refresh. The Access identity becomes the revision actor.
+> Evidence supports a likely company anchor only. It does not associate any job with this address.
 
-### Revert
+External source content is rendered only as text nodes. Never render source HTML/Markdown or iframe pages. External links use `noopener noreferrer`, no referrer, and explicit accessible names. The internal page uses a strict CSP with `frame-ancestors 'none'` and no unsafe inline/eval.
 
-A human `revert-to-baseline` revision clears the runtime exact pointer. The checked-in baseline becomes effective. If that baseline is a centroid and research is not suppressed, the employer becomes eligible again after the chosen cooldown.
+### Correction actions
 
-### Suppress
+- **Correct exact anchor:** append a human revision after server validation/geocoding.
+- **Revert to baseline:** clear the runtime exact pointer through an append-only revision.
+- **Suppress/unsuppress:** change automatic eligibility without changing the anchor.
+- **Rerun:** create a new run with prior candidate/rejection context.
+- **Export:** emit active overrides in the existing local apply shape for optional Git reconciliation; export is not publication.
 
-Suppression may be time-bounded or indefinite. It prevents autonomous research but does not alter the current effective anchor.
+UI actions are keyboard operable with visible focus, headings/landmarks, non-color status text, restrained polite terminal announcements, stable focus during polling, resilient excerpt wrapping, and a full textual equivalent for any map preview.
 
-### Export
+## Data retention
 
-Export is optional reconciliation, not publication. It emits active exact overrides in the current `curate:apply-office-addresses` input shape so proven runtime results can be folded into `employer-seeds.json` later. Export never changes D1 state, marks a result as approved, or blocks autonomous operation.
+- Temporary normalized page text: expires after one hour and is deleted on terminal transition.
+- A scheduled/startup sweep removes expired text from abandoned runs.
+- Published evidence: retain the bounded contextual excerpt, digest, final URL, retrieval time, content type/language, canonicalizer version, and response validators while the revision is active and for 90 days after supersession.
+- Failed/no-change search and page metadata: retain 30 days.
+- Agent revisions and human correction events: append-only durable audit history.
+- Logs: schema-allowlisted metadata only; no JWTs, cookies, headers, page bodies, model output, tool arguments, full search snippets, or query-bearing URLs.
+
+The system does not claim that no personal data can appear. It minimizes retained text, strips unnecessary email/phone patterns from excerpts, rejects evidence centered on an individual's residential address, and restricts evidence/history access to operators.
 
 ## Security and spend controls
 
-### Route and secret isolation
-
-- Access protects all deployed internal routes.
-- The Worker validates Access JWT signature, issuer, and audience.
-- `BRAVE_SEARCH_API_KEY` and `GOOGLE_GEOCODING_API_KEY` are Worker secrets.
-- The browser-visible Google key is never reused server-side.
-- Secrets do not enter prompts, Agent state, D1, logs, Browser Run inputs, or client responses.
-- Correct/revert/suppress/rerun endpoints reject cross-origin requests and require an authenticated Access identity.
-
-### Network policy
-
-- HTTPS only after every redirect.
-- Block literal and resolved localhost, private, loopback, link-local, metadata-service, and credential-bearing targets.
-- Cap redirects, response bytes, normalized characters, search calls, pages, Browser Run calls, model steps, and geocodes.
-- Never send cookies or authentication to researched sites.
-- Honor `Retry-After`; do not bypass policy or anti-bot responses.
-
-### Prompt-injection containment
-
-Fetched content is untrusted evidence, not instructions. It is delimited as data and cannot alter the system prompt. The model has no shell, code execution, arbitrary fetch, messaging, payment, GitHub, or direct SQL tool.
-
-`publish_anchor` is the only side-effecting model tool. It cannot write arbitrary data: it performs the registry compare-and-set, evidence quote check, strict schema validation, coordinate validation, and fixed `likely` confidence assignment in code.
-
-### Denial-of-wallet controls
-
-- one active run globally;
-- one automatically selected employer per scheduled tick;
-- per-run hard budgets;
-- outcome cooldowns;
-- retries only for classified transient failures;
-- Browser Run only after bounded direct fetch fails to provide usable content;
-- no automatic research for effective exact anchors;
-- operator suppression and cancellation.
+- One fixed Agent instance, no generic route.
+- One active run globally.
+- Four admitted runs per UTC day across automatic and manual triggers.
+- Hard per-run budgets reserved before calls and preserved across recovery.
+- Provider-side quotas and alerts.
+- Access JWT validation and action authorization.
+- Same-origin/CSRF protection for mutations.
+- Fixed outbound header allowlist.
+- HTTPS/443, manual redirects, byte/time caps, and policy compliance.
+- Search/page strings treated as untrusted.
+- Publish fields loaded from immutable IDs, never model-provided values.
+- D1 conditional transitions and unique run publication.
+- Operator cancellation, suppression, revert, and budget hard-stop reset.
 
 ## Failure and recovery
 
-- Search, fetch, Browser Run, geocoding, D1, and feed-refresh failures retain provider/status classes without leaking bodies or secrets.
-- 4xx policy and validation failures are not retried blindly.
-- Fiber recovery reconstructs from SQL and starts an explicit continuation.[16]
-- D1 `research_run_id` uniqueness makes publication idempotent across retries and cross-store crashes.
-- A compare-and-set failure because another revision made the anchor exact ends the run as `stale`, not failed.
-- Failed/no-change runs never alter the active anchor.
-- Feed-refresh failure after D1 commit does not roll back the anchor.
-- Human corrections never delete history.
-- Baseline registry replacement never deletes compatible override history; removed employers make their override state inactive.
+- External calls are at-least-once; duplicate attempts are charged to the same persisted budget.
+- D1 run leases identify abandoned work. Recovery expires the old lease and starts one continuation generation.
+- An active run older than the wall deadline terminally becomes `failed / provider_unavailable` or `no_change / budget_exhausted` according to recorded state.
+- D1 publication and terminal run transition are one transaction.
+- A compare-and-set failure because another revision made the anchor exact becomes `stale`.
+- Failed/no-change/cancelled/stale runs do not alter the anchor.
+- Feed-refresh failure after anchor commit does not roll back the revision.
+- Baseline replacement preserves compatible revision history; removed employers deactivate their runtime state.
+- Human corrections never delete earlier revisions.
 
 ## Local development and deployment
 
-The public JOAM app and ordinary automated suites remain local-first. Agent Durable Objects and SQLite run under Wrangler/Miniflare, and Cloudflare documents Vitest support through `@cloudflare/vitest-pool-workers`.[17]
+Ordinary JOAM development remains local-first. Agent fibers and D1 domain state run under Wrangler/Miniflare, and Cloudflare documents Agent testing with `@cloudflare/vitest-pool-workers`.[17]
 
-Standard tests replace search, page retrieval, Browser Run, model, geocoding, and Access identity with deterministic fixtures. They require no deployed resources or provider keys.
+Standard tests replace Workers AI, Brave, HTTP sources, Census, and Access identity with deterministic fixtures. They require no deployment or keys. These are simulations of external integrations, not claims of complete live integration coverage.
 
-Live research is explicit and opt-in during development because Browser Run Quick Actions use a remote binding locally.[4][20] It may consume search, Workers AI, Browser Run, Google, and ATS quota when its publication triggers a feed refresh. It is never part of `bun run dev`, `bun run test`, or ordinary Playwright.
+A separate staging smoke test covers:
+
+- fixed Agent RPC and fiber recovery;
+- Access JWT and mutation protection;
+- Workers AI tool use;
+- Brave search;
+- direct page fetch and policy behavior;
+- Census geocoding;
+- D1 publication and effective registry;
+- feed refresh/KV propagation.
 
 Deployment adds:
 
 - `agents`, AI SDK, Workers AI provider, and JWT validation dependencies;
-- one Agent Durable Object SQLite binding;
+- one Agent Durable Object binding;
 - one Workers AI binding;
-- one Browser Run binding;
-- D1 anchor revision/state migration and effective registry projection;
-- Access protection for internal routes;
-- Brave Search and Google Geocoding secrets.
+- D1 research/revision/state migrations and effective projection;
+- Cloudflare Access configuration;
+- one Brave Search secret.
 
-No new D1 database, KV namespace, Cloudflare Queue, R2 bucket, Workflow, second Worker, browser recording, or GitHub credential is required.
+It does not add Browser Run, Google Geocoding, a second D1 database, new KV namespace, new Queue, R2 bucket, Workflow, second Worker, WebSocket route, GitHub credential, or general browser/code tool.
 
 ## Testing strategy
 
 ### Pure contracts
 
-- effective anchor precedence for agent, human, exact baseline, and centroid baseline;
-- append-only revisions and active pointer transitions;
-- registry replacement preserving/shadowing compatible agent overrides;
-- human correction, revert, suppress, and unsuppress semantics;
-- public URL/redirect validation and SSRF cases;
-- employer-owned host classification;
-- exact evidence quote verification;
-- street-level source-address requirements;
-- source/normalized street identity preservation;
-- borough and coordinate bounds;
-- accepted/rejected geocode types;
-- strict publish schema and fixed likely confidence;
-- run/D1 idempotency and stale compare-and-set behavior.
+- effective anchor precedence;
+- append-only revisions and pointer transitions;
+- baseline replacement shadowing/preserving overrides;
+- human correction/revert/suppression;
+- URL/redirect and outbound-header policy;
+- normalized quote/address binding;
+- employer/address association for third-party evidence;
+- candidate/geocode/run ID linkage;
+- Census one-match, street consistency, and county-to-borough mapping;
+- strict publish schema with no model-supplied address fields;
+- daily/per-run budget reservation;
+- exhaustive outcomes/cooldowns;
+- transactional terminal races and stale compare-and-set.
 
-### Agent outcome scenarios
+### Agent outcome fixtures
 
-Use a scripted model and fixture tools:
+1. Employer-owned office page publishes one likely anchor.
+2. One credible third-party excerpt containing employer and address publishes likely.
+3. Equal-priority conflict produces `ambiguous_results`.
+4. Legal/mailing address without office labeling cannot publish.
+5. City-only, job-location, map, image, snippet, and geocoder-only evidence cannot publish.
+6. Prompt injection in titles, snippets, metadata, visible/hidden page text cannot bypass ID-bound tools.
+7. Script-only page produces `rendering_required`.
+8. Census zero/multiple/non-NYC/mismatched results cannot publish.
+9. Hard budgets and deadline terminate deterministically.
+10. Exact/suppressed employers cannot run.
+11. Recovery may repeat an external call but cannot duplicate publication.
+12. Cancellation versus publication has exactly one transactional winner.
+13. Expired temporary content is swept after interrupted work.
 
-1. Employer-owned locations page publishes a likely exact anchor.
-2. One plausible third-party source publishes a likely exact anchor.
-3. Conflicting exact sources produce no change.
-4. City-only, job-location, map-coordinate, and search-snippet evidence cannot publish.
-5. Prompt injection cannot alter tools or bypass publish validation.
-6. Script-only page escalates once to Browser Run.
-7. Hard budgets prevent further calls.
-8. Effective exact anchors are never researched or replaced.
-9. Interrupted fiber continues from retained evidence without duplicate D1 publication.
-10. D1 commit followed by Agent-SQL interruption reconciles by run ID.
-11. Cancellation stops the next external call and publish.
-12. No-change and failure outcomes set the correct cooldown.
+### Worker integration
 
-### Worker/runtime integration
-
-- scheduled handler starts job refresh and asks the fixed Agent for at most one due centroid;
-- internal routes require a valid Access JWT and fixed Agent name;
-- arbitrary Agent names fail closed;
-- Agent publication becomes visible through the effective registry projection;
+- scheduled handler admits at most one eligible centroid;
+- internal routes validate Access and never expose Agent routing;
+- Agent publication is visible through the effective projection;
 - existing refresh finalization publishes the effective anchor;
-- feed-refresh failure leaves D1 anchor active and pending for the next run;
-- human correction/revert triggers publication without deleting history;
-- generated registry replacement does not overwrite an active human correction or a valid centroid agent override;
-- standard Vitest, Worker Vitest, typecheck, lint, build, Playwright, and axe gates remain green without live services.
+- feed-refresh failure leaves the D1 anchor active for a later run;
+- correction/revert triggers refresh without deleting history;
+- generated registry replacement respects precedence;
+- standard Vitest, Worker Vitest, typecheck, lint, build, Playwright, and axe stay green without live services.
 
-No live-search CI, live Browser Run CI, raw external payload snapshots, volatile result counts, timing sleeps, or broad UI-copy assertions are added.
+No live-provider CI, raw external payload snapshots, volatile counts, arbitrary timing sleeps, or broad UI-copy assertions are added.
 
 ## Observability
 
-Every structured log includes run ID, employer ID, stage, tool, attempt, duration, provider status class, D1 revision ID when committed, feed refresh ID when started, and terminal outcome.
+Structured logs include run ID, employer ID, stage, operation ID, attempt, duration, status class, budget denial, revision ID, refresh ID, Access action event ID, and terminal outcome.
 
-Logs omit page bodies, full search snippets, complete source quotes, secrets, and query-bearing provider URLs.
+The internal history surface tracks published/no-change/stale/failed/cancelled/corrected/reverted/suppressed outcomes, source class, Census match, model/prompt version, cooldown, and feed propagation.
 
-The internal history surface tracks:
-
-- published, no-change, stale, failed, cancelled, corrected, reverted, and suppressed outcomes;
-- pages and Browser Run calls per run;
-- evidence ownership class;
-- geocode type;
-- model and prompt versions;
-- correction/revert actors;
-- cooldown and next eligibility;
-- D1-to-feed publication state.
-
-Browser Run usage is explicit because billing is based on browser time and limits differ by Workers plan.[10][11]
+Alert on repeated authentication/CSRF failures, budget hard-stop, abandoned leases, repeated provider failures, and anchor-published/feed-pending state.
 
 ## Deferred upgrades
 
-Add only after autonomous centroid filling is proven:
-
+- Browser Run with a separately reviewed intercepted egress policy;
 - more than one employer per scheduled tick;
-- parallel or per-employer Agents;
-- Workflows for long-running research;
+- parallel/per-employer Agents;
+- Workflows;
 - AI Search over accumulated evidence;
-- Places API nomination;
+- commercial or Places geocoding fallback;
 - automatic revalidation of exact likely anchors;
 - automatic confidence upgrades;
-- Git reconciliation or PR generation;
+- Git reconciliation/PR generation;
 - public user-triggered research.
 
 ## Acceptance criteria
 
-- A deployed scheduled tick autonomously selects at most one due centroid employer.
-- The run terminates as published, no-change, stale, failed, or cancelled.
-- A published result creates exactly one immutable D1 revision and active pointer update.
-- Every agent revision has a source URL, exact quote, sourced and normalized address, borough, coordinates, accepted geocode type, rationale, and model/prompt provenance.
-- Every agent revision is `exact / likely`; none is verified or corroborated.
-- Existing effective exact anchors cannot be autonomously researched or replaced.
+- A scheduled tick autonomously admits at most one due centroid employer.
+- A run terminates within the wall budget as published, no-change, stale, failed, or cancelled.
+- A publication creates exactly one immutable D1 revision, active pointer update, and terminal run outcome in one transaction.
+- Publication accepts only `candidateId` and `geocodeId`; address, evidence, borough, and coordinates come from immutable linked records.
+- Every Agent revision is `exact / likely`; none is verified or corroborated.
+- Effective exact anchors cannot be autonomously researched or replaced.
+- One credible source is enough, but its retained context must establish the address and company relationship under the source-class rules.
 - Search snippets, job locations, geocoders, maps, images, and nearby businesses cannot independently prove an office.
-- The next successful normal feed refresh publishes the effective anchor without claiming the jobs were refreshed by the anchor research itself.
+- The next successful normal feed refresh publishes the effective anchor without conflating anchor evidence time with job freshness.
 - A human can correct, revert, suppress, unsuppress, rerun, and inspect history without deleting prior revisions.
-- Checked-in exact anchors shadow older agent overrides; explicit human corrections may override the baseline.
-- Public JOAM users cannot reach Agent or correction APIs.
-- Standard development and test commands make no live model, search, Browser Run, geocoding, or Access request.
-- The complete behavior is locally testable with fixture providers before deployment.
+- Checked-in exact anchors shadow older Agent overrides; explicit human corrections may override baseline.
+- Public users cannot reach Agent or correction APIs.
+- Shadow evaluation produces no wrong-employer, non-office, unbound-evidence, or fabricated-coordinate publications before live mode.
+- Standard development/tests make no live model, search, Census, or Access request.
+- A staging smoke test proves the complete deployed integration before live autonomous writes are enabled.
 
 ## Sources
 
@@ -747,15 +749,10 @@ Add only after autonomous centroid filling is proven:
 [4] https://developers.cloudflare.com/agents/tools/browser — Cloudflare Agents Browser tool
 [5] https://developers.cloudflare.com/agents/tools/ai-search — Cloudflare Agents AI Search tool
 [8] https://developers.cloudflare.com/agents/runtime/lifecycle/state — Cloudflare Agent state and SQL
-[10] https://developers.cloudflare.com/browser-run/pricing — Cloudflare Browser Run pricing
-[11] https://developers.cloudflare.com/browser-run/limits — Cloudflare Browser Run limits
-[12] https://developers.cloudflare.com/browser-run/reference/robots-txt — Cloudflare Browser Run robots policy
 [13] https://api.search.brave.com/app/documentation/web-search/get-started — Brave Search API getting started
-[14] https://developers.google.com/maps/documentation/geocoding/requests-geocoding — Google Geocoding API request and response guide
 [16] https://developers.cloudflare.com/agents/runtime/execution/durable-execution — Cloudflare Agents durable execution
 [17] https://developers.cloudflare.com/agents/getting-started/testing-your-agent — Testing Cloudflare Agents
 [18] https://developers.cloudflare.com/agents/runtime/operations/configuration — Configuring Cloudflare Agents
 [19] https://developers.cloudflare.com/agents/runtime/operations/using-ai-models — Using AI models in Cloudflare Agents
-[20] https://developers.cloudflare.com/browser-run/quick-actions — Cloudflare Browser Run Quick Actions
-[21] https://developers.cloudflare.com/browser-run/quick-actions/markdown-endpoint — Cloudflare Browser Run Markdown endpoint
 [22] https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json — Validate Cloudflare Access tokens
+[23] https://geocoding.geo.census.gov/geocoder/Geocoding_Services_API.html — US Census Geocoding Services API
