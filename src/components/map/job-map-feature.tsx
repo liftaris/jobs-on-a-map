@@ -1,11 +1,11 @@
 import type { JobMapProps } from './job-map'
 import { GoogleMapsProvider } from './google-maps-provider'
-import { JobMap } from './job-map'
+import { ResolvedJobMap } from './resolved-job-map'
 
 export function JobMapFeature(props: JobMapProps) {
   return (
     <GoogleMapsProvider>
-      <JobMap {...props} />
+      <ResolvedJobMap {...props} />
     </GoogleMapsProvider>
   )
 }

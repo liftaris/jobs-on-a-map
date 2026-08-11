@@ -19,6 +19,7 @@ const FORBIDDEN = [
 const LAZY_FEATURE_SENTINELS = [
   'GMP_visgl_rgmlibrary',
   'Company markers could not be placed.',
+  'Place data attributions',
   'Google Places photos',
   'Aerial View lookup failed',
 ] as const
