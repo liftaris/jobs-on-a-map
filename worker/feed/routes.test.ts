@@ -31,6 +31,7 @@ import {
 import {
   buildFeedRecords,
   encodeFeedRecords,
+  publishedFeedKey,
   publishFinalizedRun,
   type FeedRunState,
 } from './publish'
@@ -122,6 +123,14 @@ function queueBinding() {
   return { sendBatch: vi.fn(async () => undefined) }
 }
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise
+  })
+  return { promise, resolve }
+}
+
 function approvedEmployer(): ApprovedEmployer {
   return {
     sequence: 1,
@@ -168,6 +177,40 @@ function approvedEmployer(): ApprovedEmployer {
   }
 }
 
+async function prepareFinalizingRun(runId: string): Promise<RefreshRun> {
+  const employer = approvedEmployer()
+  await replaceEmployerRegistry(env.DB, [employer], `publication-${runId}`, '2026-08-07')
+  const run = await createOrReuseRefreshRun(env.DB, 'test', [employer], T0, () => runId)
+  const claim = await claimBoardRun(
+    env.DB,
+    run.id,
+    employer.id,
+    T0,
+    60_000,
+    () => `${runId}-claim`,
+  )
+  if (claim === null) throw new Error('Expected publication board claim')
+  expect(
+    await applySuccessfulBoard(
+      env.DB,
+      run.id,
+      employer,
+      {
+        cacheKey: 'greenhouse:alpha-board',
+        companyId: employer.id,
+        provider: 'greenhouse',
+        fetchedAt: T1,
+        jobs: [],
+      },
+      [],
+      claim.token,
+      T1,
+    ),
+  ).toBe(true)
+  expect(await claimRunFinalization(env.DB, run.id, T1)).toBe(true)
+  return run
+}
+
 describe('published Worker feeds', () => {
   it('publishes schema version 3', () => {
     expect(FEED_SCHEMA_VERSION).toBe(3)
@@ -182,6 +225,14 @@ describe('published Worker feeds', () => {
 
     expect(first).toBe(second)
     expect(first.indexOf('alpha Incorporated')).toBeLessThan(first.indexOf('beta Incorporated'))
+  })
+
+  it('builds a deterministic SHA-256 publication key from encoded feed bytes', async () => {
+    await expect(
+      publishedFeedKey('run-known-digest', new TextEncoder().encode('abc')),
+    ).resolves.toBe(
+      'feeds/v2/run-known-digest/ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad.ndjson',
+    )
   })
 
   it('encodes only a Place ID alongside unchanged checked-in centroid fields', () => {
@@ -278,12 +329,160 @@ describe('published Worker feeds', () => {
     expect(events).toEqual(['generation', 'put', 'commit', 'generation'])
     expect(readPlaceGeneration).toHaveBeenCalledTimes(2)
     expect(result).toMatchObject({
-      key: 'feeds/v2/run-1.ndjson',
       companyCount: 1,
       jobCount: 1,
       errorCount: 0,
       placeStateChangedDuringPublication: false,
     })
+    expect(result.key).toMatch(/^feeds\/v2\/run-1\/[0-9a-f]{64}\.ndjson$/)
+  })
+
+  it('isolates a delayed stale publisher from the newer committed body for the same run', async () => {
+    const run = await prepareFinalizingRun('run-different-publication-attempts')
+    await env.DB.prepare(
+      'UPDATE office_place_state_generation SET generation = 7, published_generation = 6 WHERE singleton_id = 1',
+    ).run()
+    const staleCompany = publishedCompany('alpha', 1)
+    const currentCompany = publishedCompany('alpha', 1)
+    Object.assign(staleCompany.company.office, {
+      kind: 'borough-centroid',
+      confidence: 'borough',
+      address: null,
+    })
+    Object.assign(currentCompany.company.office, {
+      kind: 'borough-centroid',
+      confidence: 'borough',
+      address: null,
+    })
+    Object.assign(staleCompany.company, { officePlaceId: 'opaque-place-generation-7' })
+    Object.assign(currentCompany.company, { officePlaceId: 'opaque-place-generation-8' })
+    staleCompany.jobs[0]!.title = 'Generation 7 Software Engineer'
+    currentCompany.jobs[0]!.title = 'Generation 8 Software Engineer'
+
+    const objects = new Map<string, string>()
+    const stalePut = deferred<{ key: string; body: string }>()
+    const releaseStalePut = deferred<void>()
+    const staleAttempt = publishFinalizedRun(
+      { DB: env.DB, JOB_FEED: { put: vi.fn(async () => undefined) } },
+      run.id,
+      {
+        listCompanies: vi.fn(async () => [staleCompany]),
+        putFeed: async (_environment, key, body) => {
+          stalePut.resolve({ key, body })
+          await releaseStalePut.promise
+          objects.set(key, body)
+        },
+      },
+    )
+    const staleObject = await stalePut.promise
+
+    await env.DB.prepare(
+      'UPDATE office_place_state_generation SET generation = 8 WHERE singleton_id = 1',
+    ).run()
+    const current = await publishFinalizedRun(
+      { DB: env.DB, JOB_FEED: { put: vi.fn(async () => undefined) } },
+      run.id,
+      {
+        listCompanies: vi.fn(async () => [currentCompany]),
+        putFeed: async (_environment, key, body) => {
+          objects.set(key, body)
+        },
+      },
+    )
+
+    expect(current.key).not.toBe(staleObject.key)
+    expect(await readPublicationState(env.DB)).toMatchObject({ runId: run.id, key: current.key })
+    expect(objects.get(current.key)).toBeDefined()
+    expect(objects.get(current.key)).toContain('opaque-place-generation-8')
+    expect(objects.get(current.key)).not.toContain('opaque-place-generation-7')
+    expect(await readPlacePublicationGeneration(env.DB)).toEqual({
+      generation: 8,
+      publishedGeneration: 8,
+      pending: false,
+    })
+
+    const staleRejection = expect(staleAttempt).rejects.toThrow(
+      `Publication commit lost for refresh run: ${run.id}`,
+    )
+    releaseStalePut.resolve(undefined)
+    await staleRejection
+
+    expect(objects.get(staleObject.key)).toBe(staleObject.body)
+    expect(await readPublicationState(env.DB)).toMatchObject({ runId: run.id, key: current.key })
+    expect(objects.get(current.key)).toContain('opaque-place-generation-8')
+    expect(await readPlacePublicationGeneration(env.DB)).toEqual({
+      generation: 8,
+      publishedGeneration: 8,
+      pending: false,
+    })
+    for (const key of [staleObject.key, current.key]) {
+      expect(key).toMatch(new RegExp(`^feeds/v2/${run.id}/[0-9a-f]{64}\\.ndjson$`))
+      for (const plaintext of [
+        'opaque-place-generation-7',
+        'opaque-place-generation-8',
+        'Generation 7 Software Engineer',
+        'Generation 8 Software Engineer',
+        'greenhouse',
+      ]) {
+        expect(key).not.toContain(plaintext)
+      }
+    }
+  })
+
+  it('reuses one key for concurrent identical bodies and an already committed retry', async () => {
+    const run = await prepareFinalizingRun('run-identical-publication-attempts')
+    await env.DB.prepare(
+      'UPDATE office_place_state_generation SET generation = 4, published_generation = 3 WHERE singleton_id = 1',
+    ).run()
+    const objects = new Map<string, string>()
+    const writes: Array<{ key: string; body: string }> = []
+    const bothPutsReached = deferred<void>()
+    const putFeed = async (_environment: unknown, key: string, body: string) => {
+      writes.push({ key, body })
+      if (writes.length === 2) bothPutsReached.resolve(undefined)
+      await bothPutsReached.promise
+      objects.set(key, body)
+    }
+
+    const [left, right] = await Promise.all([
+      publishFinalizedRun(
+        { DB: env.DB, JOB_FEED: { put: vi.fn(async () => undefined) } },
+        run.id,
+        { putFeed },
+      ),
+      publishFinalizedRun(
+        { DB: env.DB, JOB_FEED: { put: vi.fn(async () => undefined) } },
+        run.id,
+        { putFeed },
+      ),
+    ])
+
+    expect(left.key).toBe(right.key)
+    expect(writes).toHaveLength(2)
+    expect(writes[0]).toEqual(writes[1])
+    expect(objects).toEqual(new Map([[left.key, writes[0]!.body]]))
+    expect(await readPublicationState(env.DB)).toMatchObject({ runId: run.id, key: left.key })
+    expect(await readPlacePublicationGeneration(env.DB)).toEqual({
+      generation: 4,
+      publishedGeneration: 4,
+      pending: false,
+    })
+
+    const retryWrites: Array<{ key: string; body: string }> = []
+    const retry = await publishFinalizedRun(
+      { DB: env.DB, JOB_FEED: { put: vi.fn(async () => undefined) } },
+      run.id,
+      {
+        putFeed: async (_environment, key, body) => {
+          retryWrites.push({ key, body })
+          objects.set(key, body)
+        },
+      },
+    )
+
+    expect(retry.key).toBe(left.key)
+    expect(retryWrites).toEqual([writes[0]])
+    expect(objects).toEqual(new Map([[left.key, writes[0]!.body]]))
   })
 
   it('reports a Place-state mutation only after KV and D1 publication complete', async () => {

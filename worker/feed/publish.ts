@@ -171,6 +171,17 @@ export function encodeFeedRecords(records: readonly FeedRecord[]): string {
   return `${records.map((record) => JSON.stringify(record)).join('\n')}\n`
 }
 
+export async function publishedFeedKey(
+  runId: string,
+  encodedBody: ArrayBufferView,
+): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', encodedBody)
+  const hash = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('')
+  return `${PUBLISHED_FEED_KEY_PREFIX}/${runId}/${hash}.ndjson`
+}
+
 export async function readFeedRunState(db: D1Database, runId: string): Promise<FeedRunState> {
   const row = await db
     .prepare(
@@ -196,7 +207,10 @@ export async function readFeedRunState(db: D1Database, runId: string): Promise<F
       generated_at: string
     }>()
   if (row === null) throw new Error(`Refresh run not found: ${runId}`)
-  if (row.state !== 'finalizing' || row.settled_count !== row.expected_count) {
+  if (
+    (row.state !== 'finalizing' && row.state !== 'completed' && row.state !== 'partial') ||
+    row.settled_count !== row.expected_count
+  ) {
     throw new Error(`Refresh run is not ready for publication: ${runId}`)
   }
   return {
@@ -267,11 +281,12 @@ export async function publishFinalizedRun(
   ])
   const records = buildFeedRecords(run, companies, failures)
   const body = encodeFeedRecords(records)
-  const bytes = new TextEncoder().encode(body).byteLength
+  const encodedBody = new TextEncoder().encode(body)
+  const bytes = encodedBody.byteLength
   if (bytes > MAX_PUBLISHED_FEED_BYTES) {
     throw new Error(`Published feed exceeds ${MAX_PUBLISHED_FEED_BYTES} bytes`)
   }
-  const key = `${PUBLISHED_FEED_KEY_PREFIX}/${runId}.ndjson`
+  const key = await publishedFeedKey(runId, encodedBody)
   const companyCount = companies.length
   const jobCount = companies.reduce((count, company) => count + company.jobs.length, 0)
   const errorCount = records.filter((record) => record.type === 'error').length
