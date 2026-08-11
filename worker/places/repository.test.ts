@@ -1,0 +1,601 @@
+import { env } from 'cloudflare:workers'
+import { describe, expect, it } from 'vitest'
+
+import type { ApprovedEmployer } from '../../src/data/registry/types'
+import { replaceEmployerRegistry } from '../db/registry-repository'
+import {
+  completePlaceRunForBudgetExhaustion,
+  completePlaceRunWithSelection,
+  completePlaceRunWithoutSelection,
+  failPlaceRun,
+  readActivePlaceIds,
+  reserveNextPlaceRun,
+  type PlaceRun,
+  type ReservePlaceRunResult,
+} from './repository'
+
+const T0 = '2026-08-11T10:00:00.000Z'
+const T1 = '2026-08-11T10:01:00.000Z'
+const NO_SELECTION_DUE = '2026-09-10T10:01:00.000Z'
+const PROVIDER_DUE = '2026-08-12T10:01:00.000Z'
+const RECHECK_DUE = '2027-07-11T10:01:00.000Z'
+const RECHECKED_AT = '2027-07-11T10:02:00.000Z'
+const SECOND_RECHECK_DUE = '2028-06-11T10:02:00.000Z'
+
+function employer(
+  id: string,
+  sequence: number,
+  anchorKind: 'exact' | 'borough-centroid' | 'city-centroid' = 'borough-centroid',
+): ApprovedEmployer {
+  const anchor: ApprovedEmployer['anchor'] =
+    anchorKind === 'exact'
+      ? {
+          kind: 'exact',
+          confidence: 'verified',
+          label: `${id} office`,
+          address: `${sequence} Broadway, New York, NY`,
+          borough: 'manhattan',
+          latitude: 40.71 + sequence / 1000,
+          longitude: -74.01 - sequence / 1000,
+          evidence: [
+            {
+              url: `https://${id}.example/office`,
+              kind: 'office',
+              verifiedAt: '2026-08-11',
+            },
+          ],
+          reviewedAt: '2026-08-11',
+        }
+      : anchorKind === 'borough-centroid'
+        ? {
+            kind: 'borough-centroid',
+            confidence: 'borough',
+            label: `${id} Manhattan fallback`,
+            address: null,
+            borough: 'manhattan',
+            latitude: 40.7831,
+            longitude: -73.9712,
+            evidence: [
+              {
+                url: `https://${id}.example/careers`,
+                kind: 'careers',
+                verifiedAt: '2026-08-11',
+              },
+            ],
+            reviewedAt: '2026-08-11',
+          }
+        : {
+            kind: 'city-centroid',
+            confidence: 'city',
+            label: `${id} NYC fallback`,
+            address: null,
+            borough: null,
+            latitude: 40.7128,
+            longitude: -74.006,
+            evidence: [
+              {
+                url: `https://${id}.example/careers`,
+                kind: 'careers',
+                verifiedAt: '2026-08-11',
+              },
+            ],
+            reviewedAt: '2026-08-11',
+          }
+
+  return {
+    sequence,
+    id,
+    name: `${id} Incorporated`,
+    domain: `${id}.example`,
+    anchor,
+    board: {
+      provider: 'greenhouse',
+      boardToken: `${id}-board`,
+      sourceUrl: `https://boards.greenhouse.io/${id}-board`,
+      verifiedAt: '2026-08-11',
+    },
+    representativeRole: {
+      providerJobId: 'job-1',
+      title: 'Software Engineer',
+      location: 'New York, NY',
+      url: `https://boards.greenhouse.io/${id}-board/jobs/job-1`,
+      roleFamily: 'engineering',
+      ruleId: 'include.engineering',
+      ruleVersion: 'test-role-v1',
+    },
+  }
+}
+
+async function installRegistry(
+  registry: readonly ApprovedEmployer[],
+  version = 'registry-v1',
+): Promise<void> {
+  await replaceEmployerRegistry(env.DB, registry, version, '2026-08-11')
+}
+
+function reservedRun(result: ReservePlaceRunResult): PlaceRun {
+  if (result.status !== 'reserved') {
+    throw new Error(`Expected a reservation, received ${result.reason}`)
+  }
+  return result.run
+}
+
+describe('D1 Google Places office anchor repository', () => {
+  it('selects the oldest eligible centroid in stable registry order', async () => {
+    await installRegistry([
+      employer('later', 20, 'city-centroid'),
+      employer('earlier', 10, 'borough-centroid'),
+    ])
+
+    const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-oldest'))
+
+    expect(run).toMatchObject({
+      id: 'run-oldest',
+      companyId: 'earlier',
+      trigger: 'test',
+      registryVersion: 'registry-v1',
+      state: 'running',
+      outcome: null,
+      selectedPlaceId: null,
+      attemptCount: 0,
+      startedAt: T0,
+    })
+    expect(run.baselineAnchorFingerprint).not.toBe('')
+  })
+
+  it('never reserves a checked-in exact anchor', async () => {
+    await installRegistry([employer('exact-first', 1, 'exact'), employer('centroid', 2)])
+
+    const run = reservedRun(await reserveNextPlaceRun(env.DB, 'scheduled', T0, () => 'run-centroid'))
+
+    expect(run.companyId).toBe('centroid')
+  })
+
+  it('stores only generic no-selection and applies its 30-day cooldown', async () => {
+    await installRegistry([employer('company-no-selection', 1)])
+    const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-no-selection'))
+
+    const completion = await completePlaceRunWithoutSelection(env.DB, run.id, T1)
+    expect(completion).toMatchObject({
+      status: 'completed',
+      run: {
+        state: 'completed',
+        outcome: 'no-selection',
+        selectedPlaceId: null,
+        nextEligibleAt: NO_SELECTION_DUE,
+      },
+    })
+    expect(
+      await reserveNextPlaceRun(env.DB, 'test', '2026-09-10T10:00:59.999Z', () => 'run-too-soon'),
+    ).toEqual({ status: 'not-reserved', reason: 'no-eligible-employer' })
+
+    const next = reservedRun(
+      await reserveNextPlaceRun(env.DB, 'test', NO_SELECTION_DUE, () => 'run-after-cooldown'),
+    )
+    expect(next.companyId).toBe('company-no-selection')
+  })
+
+  it('records budget exhaustion only through its explicit generic outcome', async () => {
+    await installRegistry([employer('company-budget', 1)])
+    const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-budget'))
+
+    expect(await completePlaceRunForBudgetExhaustion(env.DB, run.id, T1)).toMatchObject({
+      status: 'completed',
+      run: {
+        state: 'completed',
+        outcome: 'budget-exhausted',
+        selectedPlaceId: null,
+        nextEligibleAt: NO_SELECTION_DUE,
+      },
+    })
+  })
+
+  it('applies a 24-hour cooldown to provider failures', async () => {
+    await installRegistry([employer('provider-failure', 1)])
+    const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-failure'))
+
+    const completion = await failPlaceRun(env.DB, run.id, 'network-failure', T1)
+    expect(completion).toMatchObject({
+      status: 'failed',
+      run: {
+        outcome: 'provider-unavailable',
+        errorCode: 'network-failure',
+        nextEligibleAt: PROVIDER_DUE,
+      },
+    })
+    expect(
+      await reserveNextPlaceRun(env.DB, 'test', '2026-08-12T10:00:59.999Z', () => 'run-too-soon'),
+    ).toEqual({ status: 'not-reserved', reason: 'no-eligible-employer' })
+    expect(
+      reservedRun(await reserveNextPlaceRun(env.DB, 'test', PROVIDER_DUE, () => 'run-retry')).companyId,
+    ).toBe('provider-failure')
+  })
+
+  it('admits at most four runs in one UTC day', async () => {
+    const registry = Array.from({ length: 5 }, (_, index) => employer(`company-${index + 1}`, index + 1))
+    await installRegistry(registry)
+
+    for (let index = 0; index < 4; index += 1) {
+      const run = reservedRun(
+        await reserveNextPlaceRun(env.DB, 'test', T0, () => `run-daily-${index + 1}`),
+      )
+      await completePlaceRunWithoutSelection(env.DB, run.id, T1)
+    }
+
+    expect(await reserveNextPlaceRun(env.DB, 'test', T1, () => 'run-daily-5')).toEqual({
+      status: 'not-reserved',
+      reason: 'daily-cap',
+    })
+    expect(
+      reservedRun(
+        await reserveNextPlaceRun(
+          env.DB,
+          'test',
+          '2026-08-12T00:00:00.000Z',
+          () => 'run-next-day',
+        ),
+      ).companyId,
+    ).toBe('company-5')
+  })
+
+  it('reserves only one global active run under concurrent admission', async () => {
+    await installRegistry([employer('concurrent', 1)])
+
+    const results = await Promise.all([
+      reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-left'),
+      reserveNextPlaceRun(env.DB, 'scheduled', T0, () => 'run-right'),
+    ])
+
+    expect(results.filter(({ status }) => status === 'reserved')).toHaveLength(1)
+    expect(results.filter(({ status }) => status === 'not-reserved')).toEqual([
+      { status: 'not-reserved', reason: 'active-run' },
+    ])
+    expect(
+      await env.DB.prepare("SELECT COUNT(*) AS count FROM office_place_runs WHERE state = 'running'").first(
+        'count',
+      ),
+    ).toBe(1)
+  })
+
+  it('allows only one concurrent completion to win the active Place ID pointer', async () => {
+    await installRegistry([employer('completion-race', 1)])
+    const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-completion-race'))
+
+    const results = await Promise.all([
+      completePlaceRunWithSelection(env.DB, run.id, 'place-left', T1),
+      completePlaceRunWithSelection(env.DB, run.id, 'place-right', T1),
+    ])
+
+    expect(results.filter(({ status }) => status === 'selected')).toHaveLength(1)
+    expect(results.filter(({ status }) => status === 'not-completed')).toHaveLength(1)
+    const active = await readActivePlaceIds(env.DB)
+    expect(active).toHaveLength(1)
+    expect(['place-left', 'place-right']).toContain(active[0]?.placeId)
+    expect(
+      await env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM office_place_runs WHERE id = ? AND state = 'selected'",
+      )
+        .bind(run.id)
+        .first('count'),
+    ).toBe(1)
+  })
+
+  it('commits one selected Place ID when registry version and anchor fingerprint still match', async () => {
+    await installRegistry([employer('matching', 1)])
+    const run = reservedRun(await reserveNextPlaceRun(env.DB, 'manual', T0, () => 'run-matching'))
+
+    const completion = await completePlaceRunWithSelection(env.DB, run.id, 'place-matching', T1)
+
+    expect(completion).toMatchObject({
+      status: 'selected',
+      run: {
+        state: 'selected',
+        outcome: 'selected',
+        selectedPlaceId: 'place-matching',
+        completedAt: T1,
+        nextEligibleAt: null,
+      },
+    })
+    expect(await readActivePlaceIds(env.DB)).toEqual([
+      {
+        companyId: 'matching',
+        placeId: 'place-matching',
+        selectedRunId: run.id,
+        selectedAt: T1,
+        registryVersion: run.registryVersion,
+        baselineAnchorFingerprint: run.baselineAnchorFingerprint,
+        nextRecheckAt: RECHECK_DUE,
+      },
+    ])
+
+    expect(
+      await env.DB.prepare('SELECT * FROM registry_place_state WHERE company_id = ?').bind('matching').first(),
+    ).toMatchObject({
+      registry_version: run.registryVersion,
+      baseline_anchor_fingerprint: run.baselineAnchorFingerprint,
+      next_recheck_at: RECHECK_DUE,
+    })
+  })
+
+  it('revalidates only when due, replaces the active pointer, and preserves selected history', async () => {
+    await installRegistry([employer('revalidated', 1)])
+    const initialRun = reservedRun(
+      await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-selected-initially'),
+    )
+    await completePlaceRunWithSelection(env.DB, initialRun.id, 'place-initial', T1)
+
+    expect(
+      await reserveNextPlaceRun(env.DB, 'test', '2027-07-11T10:00:59.999Z', () => 'run-too-early'),
+    ).toEqual({ status: 'not-reserved', reason: 'no-eligible-employer' })
+
+    const recheckRun = reservedRun(
+      await reserveNextPlaceRun(env.DB, 'test', RECHECK_DUE, () => 'run-revalidation'),
+    )
+    expect(recheckRun.companyId).toBe('revalidated')
+
+    expect(
+      await completePlaceRunWithSelection(
+        env.DB,
+        recheckRun.id,
+        'place-revalidated',
+        RECHECKED_AT,
+        'corporate-office',
+        2,
+      ),
+    ).toMatchObject({
+      status: 'selected',
+      run: {
+        id: recheckRun.id,
+        state: 'selected',
+        outcome: 'selected',
+        selectedPlaceId: 'place-revalidated',
+      },
+    })
+
+    expect(await readActivePlaceIds(env.DB)).toEqual([
+      {
+        companyId: 'revalidated',
+        placeId: 'place-revalidated',
+        selectedRunId: recheckRun.id,
+        selectedAt: RECHECKED_AT,
+        registryVersion: recheckRun.registryVersion,
+        baselineAnchorFingerprint: recheckRun.baselineAnchorFingerprint,
+        nextRecheckAt: SECOND_RECHECK_DUE,
+      },
+    ])
+    expect(
+      await env.DB.prepare(
+        `SELECT id, state, outcome, selected_place_id
+         FROM office_place_runs
+         WHERE company_id = ?
+         ORDER BY started_at, id`,
+      )
+        .bind('revalidated')
+        .all(),
+    ).toMatchObject({
+      results: [
+        {
+          id: initialRun.id,
+          state: 'selected',
+          outcome: 'selected',
+          selected_place_id: 'place-initial',
+        },
+        {
+          id: recheckRun.id,
+          state: 'selected',
+          outcome: 'selected',
+          selected_place_id: 'place-revalidated',
+        },
+      ],
+    })
+  })
+
+  it('never automatically revalidates a suppressed state even when it is due', async () => {
+    await installRegistry([employer('suppressed-due', 1)])
+    const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-suppressed'))
+    await completePlaceRunWithSelection(env.DB, run.id, 'place-suppressed', T1)
+    await env.DB.prepare(
+      'UPDATE registry_place_state SET suppressed = 1, updated_at = ? WHERE company_id = ?',
+    )
+      .bind(RECHECK_DUE, 'suppressed-due')
+      .run()
+
+    expect(await readActivePlaceIds(env.DB)).toEqual([])
+    expect(await reserveNextPlaceRun(env.DB, 'test', RECHECK_DUE, () => 'run-suppressed-recheck')).toEqual({
+      status: 'not-reserved',
+      reason: 'no-eligible-employer',
+    })
+  })
+
+  it('orders due revalidations by oldest due date before registry sequence', async () => {
+    await installRegistry([employer('earlier-sequence', 1), employer('older-due', 2)])
+    const first = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-order-first'))
+    await completePlaceRunWithSelection(env.DB, first.id, 'place-order-first', T1)
+    const second = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T1, () => 'run-order-second'))
+    await completePlaceRunWithSelection(env.DB, second.id, 'place-order-second', '2026-08-11T10:02:00.000Z')
+
+    await env.DB.prepare(
+      `UPDATE registry_place_state
+       SET next_recheck_at = CASE company_id
+         WHEN 'earlier-sequence' THEN '2027-07-10T10:00:00.000Z'
+         ELSE '2027-07-09T10:00:00.000Z'
+       END`,
+    ).run()
+
+    expect(
+      reservedRun(
+        await reserveNextPlaceRun(env.DB, 'test', '2027-07-11T10:00:00.000Z', () => 'run-oldest-due'),
+      ).companyId,
+    ).toBe('older-due')
+  })
+
+  it('fences active Place IDs when the registry version drifts', async () => {
+    const company = employer('version-fenced', 1)
+    await installRegistry([company], 'registry-v1')
+    const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-version-fenced'))
+    await completePlaceRunWithSelection(env.DB, run.id, 'place-version-fenced', T1)
+
+    await installRegistry([company], 'registry-v2')
+
+    expect(await readActivePlaceIds(env.DB)).toEqual([])
+  })
+
+  it('fences active Place IDs when the baseline anchor fingerprint drifts', async () => {
+    const company = employer('fingerprint-fenced', 1)
+    await installRegistry([company], 'registry-v1')
+    const run = reservedRun(
+      await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-fingerprint-fenced'),
+    )
+    await completePlaceRunWithSelection(env.DB, run.id, 'place-fingerprint-fenced', T1)
+
+    await installRegistry(
+      [{ ...company, anchor: { ...company.anchor, label: 'Changed after selection' } }],
+      'registry-v1',
+    )
+
+    expect(await readActivePlaceIds(env.DB)).toEqual([])
+  })
+
+  it('records stale-registry without selecting when the registry version or fingerprint changes', async () => {
+    const original = employer('changing', 1)
+    await installRegistry([original], 'registry-v1')
+    const versionRun = reservedRun(
+      await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-stale-version'),
+    )
+
+    await installRegistry([original], 'registry-v2')
+    expect(await completePlaceRunWithSelection(env.DB, versionRun.id, 'place-stale-version', T1)).toMatchObject({
+      status: 'stale',
+      run: { state: 'stale', outcome: 'stale-registry', nextEligibleAt: T1 },
+    })
+
+    const fingerprintRun = reservedRun(
+      await reserveNextPlaceRun(env.DB, 'test', T1, () => 'run-stale-fingerprint'),
+    )
+    const changed: ApprovedEmployer = {
+      ...original,
+      anchor: { ...original.anchor, label: 'Changed baseline label' },
+    }
+    await installRegistry([changed], 'registry-v2')
+
+    expect(
+      await completePlaceRunWithSelection(
+        env.DB,
+        fingerprintRun.id,
+        'place-stale-fingerprint',
+        T1,
+      ),
+    ).toMatchObject({
+      status: 'stale',
+      run: { state: 'stale', outcome: 'stale-registry', nextEligibleAt: T1 },
+    })
+    expect(await readActivePlaceIds(env.DB)).toEqual([])
+  })
+
+  it('rejects selection when the employer becomes non-centroid', async () => {
+    const company = employer('became-exact', 1)
+    await installRegistry([company])
+    const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-became-exact'))
+
+    await installRegistry([employer('became-exact', 1, 'exact')])
+
+    expect(await completePlaceRunWithSelection(env.DB, run.id, 'place-not-selected', T1)).toMatchObject({
+      status: 'stale',
+      run: { state: 'stale', outcome: 'stale-registry', selectedPlaceId: null },
+    })
+    expect(await readActivePlaceIds(env.DB)).toEqual([])
+  })
+
+  it('rejects selection after a missing employer cascades its active run', async () => {
+    await installRegistry([employer('removed-while-running', 1)])
+    const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-removed-while-running'))
+
+    await installRegistry([], 'registry-empty')
+
+    expect(await completePlaceRunWithSelection(env.DB, run.id, 'place-not-selected', T1)).toEqual({
+      status: 'not-completed',
+      reason: 'not-found',
+    })
+    expect(await readActivePlaceIds(env.DB)).toEqual([])
+  })
+
+  it('cascades active state and append-only history when an employer is removed', async () => {
+    await installRegistry([employer('removed', 1)])
+    const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-removed'))
+    await completePlaceRunWithSelection(env.DB, run.id, 'place-removed', T1)
+
+    await installRegistry([], 'registry-empty')
+
+    expect(await readActivePlaceIds(env.DB)).toEqual([])
+    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM office_place_runs').first('count')).toBe(0)
+    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM registry_place_state').first('count')).toBe(0)
+  })
+
+  it('has no schema field capable of retaining Google response content beyond a Place ID', async () => {
+    const runColumns = await env.DB.prepare("PRAGMA table_info('office_place_runs')").all<{ name: string }>()
+    const stateColumns = await env.DB.prepare("PRAGMA table_info('registry_place_state')").all<{
+      name: string
+    }>()
+
+    expect(runColumns.results.map(({ name }) => name)).toEqual([
+      'id',
+      'company_id',
+      'run_trigger',
+      'registry_version',
+      'baseline_anchor_fingerprint',
+      'query_variant',
+      'state',
+      'outcome',
+      'selected_place_id',
+      'attempt_count',
+      'started_at',
+      'completed_at',
+      'next_eligible_at',
+      'error_code',
+    ])
+    expect(stateColumns.results.map(({ name }) => name)).toEqual([
+      'company_id',
+      'place_id',
+      'selected_run_id',
+      'selected_at',
+      'registry_version',
+      'baseline_anchor_fingerprint',
+      'next_recheck_at',
+      'suppressed',
+      'updated_at',
+    ])
+
+    const runSchema = await env.DB.prepare(
+      "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'office_place_runs'",
+    ).first<string>('sql')
+    expect(runSchema).toContain("state IN ('running', 'selected', 'completed', 'stale', 'failed')")
+    expect(runSchema).toContain(
+      "outcome IN ('selected', 'no-selection', 'provider-unavailable', 'budget-exhausted', 'stale-registry')",
+    )
+    expect(runSchema).not.toMatch(/no-match|ambiguous|rejected/)
+
+    const forbiddenColumns = new Set([
+      'address',
+      'coordinate',
+      'latitude',
+      'longitude',
+      'name',
+      'display_name',
+      'website',
+      'type',
+      'snippet',
+      'payload',
+      'response',
+      'raw',
+      'score',
+      'candidate_count',
+      'candidate_rank',
+      'rejection_reason',
+    ])
+    expect(
+      [...runColumns.results, ...stateColumns.results].filter(({ name }) =>
+        forbiddenColumns.has(name),
+      ),
+    ).toEqual([])
+  })
+})
