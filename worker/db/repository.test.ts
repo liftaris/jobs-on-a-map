@@ -9,7 +9,9 @@ import type { Job } from '../../src/data/types'
 import {
   applyFailedBoard,
   applySuccessfulBoard,
+  cancelRefreshRunForRegistryDrift,
   claimBoardRun,
+  claimBoardRunForConsumer,
   claimRunFinalization,
   commitPublication,
   createOrReuseRefreshRun,
@@ -386,6 +388,169 @@ describe('D1 refresh repository', () => {
       started_at: T6,
       lease_expires_at: '2026-08-06T10:12:00.000Z',
     })
+  })
+
+  it('distinguishes claimed, busy, terminal, registry-drift, and missing consumer outcomes', async () => {
+    const alpha = employer('alpha', 1)
+    const beta = employer('beta', 2)
+    const run = await createRun([alpha, beta], 'run-consumer-claim-outcomes')
+
+    const claimed = await claimBoardRunForConsumer(
+      env.DB,
+      run.id,
+      alpha,
+      T1,
+      5 * 60_000,
+      () => 'consumer-claim-alpha',
+    )
+    expect(claimed).toEqual({
+      status: 'claimed',
+      token: 'consumer-claim-alpha',
+      leaseExpiresAt: '2026-08-06T10:06:00.000Z',
+    })
+    await expect(claimBoardRunForConsumer(env.DB, run.id, alpha, T2)).resolves.toEqual({
+      status: 'busy',
+      leaseExpiresAt: '2026-08-06T10:06:00.000Z',
+    })
+
+    if (beta.board.provider !== 'greenhouse') throw new Error('Expected Greenhouse fixture')
+    const changedBeta: ApprovedEmployer = {
+      ...beta,
+      board: {
+        ...beta.board,
+        boardToken: 'beta-replacement-board',
+        sourceUrl: 'https://boards.greenhouse.io/beta-replacement-board',
+      },
+    }
+    await replaceEmployerRegistry(
+      env.DB,
+      [alpha, changedBeta],
+      'test-consumer-claim-current-registry',
+      '2026-08-08',
+    )
+    await expect(claimBoardRunForConsumer(env.DB, run.id, beta, T2)).resolves.toEqual({
+      status: 'registry-drift',
+    })
+    await expect(claimBoardRunForConsumer(env.DB, run.id, changedBeta, T2)).resolves.toEqual({
+      status: 'registry-drift',
+    })
+    await expect(
+      claimBoardRunForConsumer(env.DB, run.id, employer('missing', 3), T2),
+    ).resolves.toEqual({ status: 'missing' })
+
+    if (claimed.status !== 'claimed') throw new Error('Expected claimed outcome')
+    expect(
+      await applyFailedBoard(
+        env.DB,
+        run.id,
+        alpha,
+        { code: 'provider-timeout', message: 'Board request timed out' },
+        claimed.token,
+        T2,
+      ),
+    ).toBe(true)
+    await expect(claimBoardRunForConsumer(env.DB, run.id, alpha, T3)).resolves.toEqual({
+      status: 'terminal',
+    })
+  })
+
+  it('cancels registry-drift work transactionally while preserving partial success and last-good state', async () => {
+    const alpha = employer('alpha', 1)
+    const beta = employer('beta', 2)
+    const retained = job(alpha, 'retained')
+    const run = await createRun([alpha, beta], 'run-registry-drift-partial')
+    const alphaToken = await claimToken(alpha, run.id, T1)
+    expect(
+      await applySuccessfulBoard(
+        env.DB,
+        run.id,
+        alpha,
+        snapshot(alpha, [retained], T2),
+        [classified(retained)],
+        alphaToken,
+        T2,
+      ),
+    ).toBe(true)
+
+    await expect(cancelRefreshRunForRegistryDrift(env.DB, run.id, T3)).resolves.toEqual({
+      status: 'cancelled',
+    })
+    expect(
+      await env.DB.prepare(
+        `SELECT state, expected_count, settled_count, successful_count, failed_count,
+                completed_at, published_at, publication_key, publication_version
+         FROM refresh_runs WHERE id = ?`,
+      )
+        .bind(run.id)
+        .first(),
+    ).toEqual({
+      state: 'failed',
+      expected_count: 2,
+      settled_count: 2,
+      successful_count: 1,
+      failed_count: 1,
+      completed_at: T3,
+      published_at: null,
+      publication_key: null,
+      publication_version: null,
+    })
+    expect(
+      await env.DB.prepare(
+        `SELECT company_id, state, attempt_count, claim_token, lease_expires_at,
+                error_code, error_message
+         FROM board_runs WHERE run_id = ? ORDER BY sequence`,
+      )
+        .bind(run.id)
+        .all(),
+    ).toMatchObject({
+      results: [
+        {
+          company_id: alpha.id,
+          state: 'succeeded',
+          attempt_count: 1,
+          claim_token: null,
+          lease_expires_at: null,
+          error_code: null,
+          error_message: null,
+        },
+        {
+          company_id: beta.id,
+          state: 'failed',
+          attempt_count: 1,
+          claim_token: null,
+          lease_expires_at: null,
+          error_code: 'registry-drift',
+          error_message: 'Approved employer registry changed during refresh',
+        },
+      ],
+    })
+    expect(
+      await env.DB.prepare(
+        `SELECT last_attempt_run_id, last_outcome, last_good_run_id, last_good_board_id
+         FROM board_state WHERE company_id = ?`,
+      )
+        .bind(alpha.id)
+        .first(),
+    ).toEqual({
+      last_attempt_run_id: run.id,
+      last_outcome: 'succeeded',
+      last_good_run_id: run.id,
+      last_good_board_id: reviewedBoardId(alpha),
+    })
+    expect(
+      await env.DB.prepare(
+        'SELECT state, claim_token, lease_expires_at, dispatched_at FROM refresh_run_dispatch WHERE run_id = ?',
+      )
+        .bind(run.id)
+        .first(),
+    ).toEqual({ state: 'sent', claim_token: null, lease_expires_at: null, dispatched_at: T3 })
+    expect(
+      await env.DB.prepare(
+        'SELECT COUNT(*) AS count FROM refresh_queue_outbox WHERE run_id = ? AND sent_at IS NULL',
+      )
+        .bind(run.id)
+        .first<number>('count'),
+    ).toBe(0)
   })
 
   it('releases an internal-error claim for a fenced retry without losing attempt history', async () => {

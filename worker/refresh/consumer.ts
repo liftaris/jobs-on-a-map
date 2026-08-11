@@ -2,10 +2,11 @@
 import {
   applyFailedBoard,
   applySuccessfulBoard,
-  BOARD_RUN_LEASE_MS,
-  claimBoardRun,
+  cancelRefreshRunForRegistryDrift,
+  claimBoardRunForConsumer,
   claimRunFinalization,
   readRefreshRunState,
+  refreshRunHasBoard,
   releaseBoardRunClaim,
 } from '../db/repository'
 import type { RefreshRunState } from '../db/types'
@@ -34,12 +35,14 @@ type StructuredLogger = {
 }
 
 type RefreshRepository = {
-  claimBoardRun: typeof claimBoardRun
+  claimBoardRunForConsumer: typeof claimBoardRunForConsumer
+  cancelRefreshRunForRegistryDrift: typeof cancelRefreshRunForRegistryDrift
   applySuccessfulBoard: typeof applySuccessfulBoard
   applyFailedBoard: typeof applyFailedBoard
   releaseBoardRunClaim: typeof releaseBoardRunClaim
   claimRunFinalization: typeof claimRunFinalization
   readRefreshRunState: typeof readRefreshRunState
+  refreshRunHasBoard: typeof refreshRunHasBoard
 }
 
 export type RefreshConsumerDependencies = {
@@ -59,12 +62,14 @@ type RefreshConsumerEnvironment = {
 }
 
 const defaultRepository: RefreshRepository = {
-  claimBoardRun,
+  claimBoardRunForConsumer,
+  cancelRefreshRunForRegistryDrift,
   applySuccessfulBoard,
   applyFailedBoard,
   releaseBoardRunClaim,
   claimRunFinalization,
   readRefreshRunState,
+  refreshRunHasBoard,
 }
 
 const defaultLogger: StructuredLogger = {
@@ -139,6 +144,10 @@ function now(injected: (() => string) | undefined): string {
   return injected?.() ?? new Date().toISOString()
 }
 
+function retryDelaySeconds(leaseExpiresAt: string, currentTime: string): number {
+  return Math.max(1, Math.ceil((Date.parse(leaseExpiresAt) - Date.parse(currentTime)) / 1_000))
+}
+
 async function finishTerminalMessage(
   message: RefreshMessageHandle,
   environment: RefreshConsumerEnvironment,
@@ -172,6 +181,42 @@ async function finishTerminalMessage(
   })
 }
 
+async function finishRegistryDriftMessage(
+  message: RefreshMessageHandle,
+  environment: RefreshConsumerEnvironment,
+  queueMessage: RefreshQueueMessage,
+  dependencies: RefreshConsumerDependencies,
+  repository: RefreshRepository,
+  logger: StructuredLogger,
+): Promise<void> {
+  const cancellation = await repository.cancelRefreshRunForRegistryDrift(
+    environment.DB,
+    queueMessage.runId,
+    now(dependencies.now),
+  )
+  if (cancellation.status === 'terminal') {
+    await finishTerminalMessage(
+      message,
+      environment,
+      queueMessage,
+      dependencies,
+      repository,
+      logger,
+      'duplicate',
+    )
+    return
+  }
+
+  message.ack()
+  log(logger, 'info', {
+    event: 'refresh-message-registry-drift',
+    messageId: message.id,
+    runId: queueMessage.runId,
+    companyId: queueMessage.companyId,
+    status: cancellation.status,
+  })
+}
+
 export async function consumeRefreshMessage(
   message: RefreshMessageHandle,
   environment: RefreshConsumerEnvironment,
@@ -179,7 +224,7 @@ export async function consumeRefreshMessage(
 ): Promise<void> {
   const logger = dependencies.logger ?? defaultLogger
   const repository = { ...defaultRepository, ...dependencies.repository }
-  let claim: Awaited<ReturnType<typeof claimBoardRun>> = null
+  let claim: { token: string; leaseExpiresAt: string } | null = null
   let queueMessage: RefreshQueueMessage
   try {
     queueMessage = parseRefreshQueueMessage(message.body)
@@ -199,24 +244,76 @@ export async function consumeRefreshMessage(
       queueMessage.companyId,
     )
     if (employer === null) {
+      const reserved = await repository.refreshRunHasBoard(
+        environment.DB,
+        queueMessage.runId,
+        queueMessage.companyId,
+      )
+      if (!reserved) {
+        message.ack()
+        log(logger, 'info', {
+          event: 'refresh-message-poison',
+          messageId: message.id,
+          runId: queueMessage.runId,
+          companyId: queueMessage.companyId,
+          status: 'unknown-employer',
+        })
+        return
+      }
+      await finishRegistryDriftMessage(
+        message,
+        environment,
+        queueMessage,
+        dependencies,
+        repository,
+        logger,
+      )
+      return
+    }
+
+    const claimTime = now(dependencies.now)
+    const claimOutcome = await repository.claimBoardRunForConsumer(
+      environment.DB,
+      queueMessage.runId,
+      employer,
+      claimTime,
+    )
+    if (claimOutcome.status === 'busy') {
+      message.retry({
+        delaySeconds: retryDelaySeconds(claimOutcome.leaseExpiresAt, claimTime),
+      })
+      log(logger, 'info', {
+        event: 'refresh-message-busy',
+        messageId: message.id,
+        runId: queueMessage.runId,
+        companyId: queueMessage.companyId,
+        status: 'lease-active',
+      })
+      return
+    }
+    if (claimOutcome.status === 'registry-drift') {
+      await finishRegistryDriftMessage(
+        message,
+        environment,
+        queueMessage,
+        dependencies,
+        repository,
+        logger,
+      )
+      return
+    }
+    if (claimOutcome.status === 'missing') {
       message.ack()
       log(logger, 'info', {
         event: 'refresh-message-poison',
         messageId: message.id,
         runId: queueMessage.runId,
         companyId: queueMessage.companyId,
-        status: 'unknown-employer',
+        status: 'unknown-board-run',
       })
       return
     }
-
-    claim = await repository.claimBoardRun(
-      environment.DB,
-      queueMessage.runId,
-      queueMessage.companyId,
-      now(dependencies.now),
-    )
-    if (claim === null) {
+    if (claimOutcome.status === 'terminal') {
       await finishTerminalMessage(
         message,
         environment,
@@ -228,6 +325,7 @@ export async function consumeRefreshMessage(
       )
       return
     }
+    claim = claimOutcome
 
     try {
       const result = await fetchApprovedBoard(employer, runtimeSignal(dependencies.signal), {
@@ -312,8 +410,10 @@ export async function consumeRefreshMessage(
         delayedRetry = true
       }
     }
-    if (delayedRetry) {
-      message.retry({ delaySeconds: Math.ceil(BOARD_RUN_LEASE_MS / 1_000) })
+    if (delayedRetry && claim !== null) {
+      message.retry({
+        delaySeconds: retryDelaySeconds(claim.leaseExpiresAt, now(dependencies.now)),
+      })
     } else {
       message.retry()
     }

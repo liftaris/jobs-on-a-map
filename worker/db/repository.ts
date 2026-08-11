@@ -11,6 +11,7 @@ import type {
 } from '../../src/data/types'
 import type {
   BoardRunClaim,
+  BoardRunConsumerClaimOutcome,
   ClassifiedJob,
   ColdBoardProgress,
   ColdProgress,
@@ -23,6 +24,7 @@ import type {
   RefreshRunDispatchClaim,
   RefreshRunState,
   RefreshSource,
+  RegistryDriftCancellationResult,
   SanitizedBoardError,
 } from './types'
 import { readActivePlaceIds } from '../places/repository'
@@ -725,6 +727,216 @@ export async function claimBoardRun(
     .bind(token, now, leaseExpiresAt, runId, companyId, now, runId)
     .run()
   return result.meta.changes === 1 ? { token, leaseExpiresAt } : null
+}
+
+export async function claimBoardRunForConsumer(
+  db: D1Database,
+  runId: string,
+  employer: ApprovedEmployer,
+  now = new Date().toISOString(),
+  leaseMilliseconds = BOARD_RUN_LEASE_MS,
+  createToken = (): string => crypto.randomUUID(),
+): Promise<BoardRunConsumerClaimOutcome> {
+  assertText(runId, 'runId')
+  assertEmployer(employer)
+  assertTimestamp(now, 'now')
+  if (!Number.isSafeInteger(leaseMilliseconds) || leaseMilliseconds < 1) {
+    throw new Error('leaseMilliseconds must be a positive safe integer')
+  }
+  const token = createToken()
+  assertText(token, 'claim token')
+  const provider = employer.board.provider
+  const employerBoardId = boardId(employer)
+  const leaseExpiresAt = new Date(Date.parse(now) + leaseMilliseconds).toISOString()
+  const results = await db.batch([
+    db
+      .prepare(
+        `UPDATE board_runs
+         SET state = 'running',
+             attempt_count = attempt_count + 1,
+             claim_token = ?,
+             started_at = ?,
+             lease_expires_at = ?
+         WHERE run_id = ?
+           AND company_id = ?
+           AND provider = ?
+           AND board_id = ?
+           AND (
+             state = 'queued' OR
+             (state = 'running' AND lease_expires_at <= ?)
+           )
+           AND EXISTS (
+             SELECT 1 FROM refresh_runs
+             WHERE id = ? AND state = 'running'
+           )
+           AND EXISTS (
+             SELECT 1 FROM registry_employers AS registry
+             WHERE registry.company_id = board_runs.company_id
+               AND registry.provider = board_runs.provider
+               AND registry.board_id = board_runs.board_id
+           )`,
+      )
+      .bind(
+        token,
+        now,
+        leaseExpiresAt,
+        runId,
+        employer.id,
+        provider,
+        employerBoardId,
+        now,
+        runId,
+      ),
+    db
+      .prepare(
+        `SELECT board.state AS board_state, board.lease_expires_at,
+                board.provider, board.board_id, refresh.state AS refresh_state,
+                registry.provider AS current_provider,
+                registry.board_id AS current_board_id
+         FROM board_runs AS board
+         JOIN refresh_runs AS refresh ON refresh.id = board.run_id
+         LEFT JOIN registry_employers AS registry ON registry.company_id = board.company_id
+         WHERE board.run_id = ? AND board.company_id = ?`,
+      )
+      .bind(runId, employer.id),
+  ])
+  if (results[0]?.meta.changes === 1) return { status: 'claimed', token, leaseExpiresAt }
+
+  const row = results[1]?.results[0] as Record<string, unknown> | undefined
+  if (row === undefined) return { status: 'missing' }
+  const refreshState = enumValue(row, 'refresh_state', REFRESH_STATES)
+  if (refreshState !== 'queued' && refreshState !== 'running') return { status: 'terminal' }
+  const storedProvider = enumValue(row, 'provider', BOARD_PROVIDERS)
+  const storedBoardId = stringField(row, 'board_id')
+  const currentProvider = nullableStringField(row, 'current_provider')
+  const currentBoardId = nullableStringField(row, 'current_board_id')
+  if (
+    currentProvider === null ||
+    currentBoardId === null ||
+    storedProvider !== currentProvider ||
+    storedBoardId !== currentBoardId ||
+    storedProvider !== provider ||
+    storedBoardId !== employerBoardId
+  ) {
+    return { status: 'registry-drift' }
+  }
+
+  const boardState = stringField(row, 'board_state')
+  if (boardState === 'succeeded' || boardState === 'failed') return { status: 'terminal' }
+  if (boardState === 'running') {
+    const currentLeaseExpiresAt = nullableStringField(row, 'lease_expires_at')
+    if (currentLeaseExpiresAt !== null && Date.parse(currentLeaseExpiresAt) > Date.parse(now)) {
+      return { status: 'busy', leaseExpiresAt: currentLeaseExpiresAt }
+    }
+  }
+  // An eligible queued or expired row should have been claimed by the first
+  // statement. If SQLite/D1 reports a lost race, retry promptly rather than
+  // acknowledging unsettled work as terminal.
+  return { status: 'busy', leaseExpiresAt: now }
+}
+
+export async function refreshRunHasBoard(
+  db: D1Database,
+  runId: string,
+  companyId: string,
+): Promise<boolean> {
+  assertText(runId, 'runId')
+  assertText(companyId, 'companyId')
+  const row = await db
+    .prepare('SELECT 1 AS present FROM board_runs WHERE run_id = ? AND company_id = ?')
+    .bind(runId, companyId)
+    .first<{ present: number }>()
+  return row?.present === 1
+}
+
+export async function cancelRefreshRunForRegistryDrift(
+  db: D1Database,
+  runId: string,
+  now = new Date().toISOString(),
+): Promise<RegistryDriftCancellationResult> {
+  assertText(runId, 'runId')
+  assertTimestamp(now, 'now')
+  const results = await db.batch([
+    db
+      .prepare(
+        `UPDATE board_runs
+         SET state = 'failed',
+             attempt_count = MAX(attempt_count, 1),
+             claim_token = NULL,
+             lease_expires_at = NULL,
+             started_at = COALESCE(started_at, ?),
+             finished_at = ?,
+             fetched_at = NULL,
+             job_count = NULL,
+             error_code = 'registry-drift',
+             error_message = 'Approved employer registry changed during refresh'
+         WHERE run_id = ?
+           AND state IN ('queued', 'running')
+           AND EXISTS (
+             SELECT 1 FROM refresh_runs
+             WHERE id = ? AND state IN ('queued', 'running')
+           )`,
+      )
+      .bind(now, now, runId, runId),
+    db
+      .prepare(
+        `UPDATE refresh_queue_outbox
+         SET sent_at = COALESCE(sent_at, ?)
+         WHERE run_id = ?
+           AND EXISTS (
+             SELECT 1 FROM refresh_runs
+             WHERE id = ? AND state IN ('queued', 'running')
+           )`,
+      )
+      .bind(now, runId, runId),
+    db
+      .prepare(
+        `UPDATE refresh_run_dispatch
+         SET state = 'sent',
+             claim_token = NULL,
+             lease_expires_at = NULL,
+             dispatched_at = COALESCE(dispatched_at, ?)
+         WHERE run_id = ?
+           AND EXISTS (
+             SELECT 1 FROM refresh_runs
+             WHERE id = ? AND state IN ('queued', 'running')
+           )`,
+      )
+      .bind(now, runId, runId),
+    db
+      .prepare(
+        `UPDATE refresh_runs
+         SET state = 'failed',
+             settled_count = (
+               SELECT COUNT(*) FROM board_runs WHERE run_id = refresh_runs.id
+             ),
+             successful_count = (
+               SELECT COUNT(*) FROM board_runs
+               WHERE run_id = refresh_runs.id AND state = 'succeeded'
+             ),
+             failed_count = (
+               SELECT COUNT(*) FROM board_runs
+               WHERE run_id = refresh_runs.id AND state = 'failed'
+             ),
+             started_at = COALESCE(started_at, ?),
+             completed_at = ?,
+             published_at = NULL,
+             publication_key = NULL,
+             publication_version = NULL
+         WHERE id = ? AND state IN ('queued', 'running')`,
+      )
+      .bind(now, now, runId),
+    db.prepare('SELECT state FROM refresh_runs WHERE id = ?').bind(runId),
+  ])
+
+  if (results[3]?.meta.changes === 1) return { status: 'cancelled' }
+  const row = results[4]?.results[0] as Record<string, unknown> | undefined
+  if (row === undefined) return { status: 'missing' }
+  const state = enumValue(row, 'state', REFRESH_STATES)
+  if (state === 'queued' || state === 'running') {
+    throw new Error(`Could not cancel stale refresh run ${runId}`)
+  }
+  return { status: 'terminal' }
 }
 
 export async function releaseBoardRunClaim(

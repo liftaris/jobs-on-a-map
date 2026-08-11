@@ -39,6 +39,18 @@ export type BoardRunClaim = {
   leaseExpiresAt: string
 }
 
+export type BoardRunConsumerClaimOutcome =
+  | { status: 'claimed'; token: string; leaseExpiresAt: string }
+  | { status: 'busy'; leaseExpiresAt: string }
+  | { status: 'terminal' }
+  | { status: 'registry-drift' }
+  | { status: 'missing' }
+
+export type RegistryDriftCancellationResult =
+  | { status: 'cancelled' }
+  | { status: 'terminal' }
+  | { status: 'missing' }
+
 export type RefreshRunDispatchClaim = {
   token: string
   leaseExpiresAt: string

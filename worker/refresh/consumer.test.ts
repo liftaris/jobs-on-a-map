@@ -9,6 +9,7 @@ import {
   applyFailedBoard,
   applySuccessfulBoard,
   claimBoardRun,
+  claimBoardRunForConsumer,
   claimRunFinalization,
   commitPublication,
   createOrReuseRefreshRun,
@@ -29,13 +30,78 @@ import {
   type RefreshMessageHandle,
 } from './consumer'
 import { parseRefreshQueueMessage, type RefreshQueueMessage } from './message'
-import { startRefreshRun } from './run'
+import { MAX_APPROVED_EMPLOYER_COUNT, startRefreshRun } from './run'
 
 const T0 = '2026-08-06T10:00:00.000Z'
 const T1 = '2026-08-06T10:01:00.000Z'
 const T2 = '2026-08-06T10:02:00.000Z'
 const T3 = '2026-08-06T10:03:00.000Z'
 const T4 = '2026-08-06T10:04:00.000Z'
+const T6 = '2026-08-06T10:06:00.000Z'
+
+type QueryCounter = { count: number }
+
+class CountingStatement implements D1PreparedStatement {
+  readonly statement: D1PreparedStatement
+  private readonly counter: QueryCounter
+
+  constructor(statement: D1PreparedStatement, counter: QueryCounter) {
+    this.statement = statement
+    this.counter = counter
+  }
+
+  bind(...values: unknown[]): D1PreparedStatement {
+    return new CountingStatement(this.statement.bind(...values), this.counter)
+  }
+
+  first<T = unknown>(colName: string): Promise<T | null>
+  first<T = Record<string, unknown>>(): Promise<T | null>
+  first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+    this.counter.count += 1
+    return colName === undefined ? this.statement.first<T>() : this.statement.first<T>(colName)
+  }
+
+  run<T = Record<string, unknown>>(): Promise<D1Result<T>> {
+    this.counter.count += 1
+    return this.statement.run<T>()
+  }
+
+  all<T = Record<string, unknown>>(): Promise<D1Result<T>> {
+    this.counter.count += 1
+    return this.statement.all<T>()
+  }
+
+  raw<T = unknown[]>(options: { columnNames: true }): Promise<[string[], ...T[]]>
+  raw<T = unknown[]>(options?: { columnNames?: false }): Promise<T[]>
+  raw<T = unknown[]>(options?: { columnNames?: boolean }): Promise<T[] | [string[], ...T[]]> {
+    this.counter.count += 1
+    return options?.columnNames === true
+      ? this.statement.raw<T>({ columnNames: true })
+      : this.statement.raw<T>({ columnNames: false })
+  }
+}
+
+function countingDatabase(db: D1Database): { db: D1Database; counter: QueryCounter } {
+  const counter = { count: 0 }
+  const counted = {
+    prepare(query: string): D1PreparedStatement {
+      return new CountingStatement(db.prepare(query), counter)
+    },
+    batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
+      counter.count += statements.length
+      return db.batch<T>(
+        statements.map((statement) =>
+          statement instanceof CountingStatement ? statement.statement : statement,
+        ),
+      )
+    },
+    exec(query: string): Promise<D1ExecResult> {
+      counter.count += 1
+      return db.exec(query)
+    },
+  } as unknown as D1Database
+  return { db: counted, counter }
+}
 
 function employer(
   id: string,
@@ -198,6 +264,7 @@ function dependencies(
 }
 
 async function createRun(registry: readonly ApprovedEmployer[], runId: string): Promise<void> {
+  await replaceEmployerRegistry(env.DB, registry, `test-${runId}`, '2026-08-07')
   await createOrReuseRefreshRun(env.DB, 'test', registry, T0, () => runId)
 }
 
@@ -266,6 +333,11 @@ describe('refresh Queue message validation', () => {
     expect(malformed.retry).not.toHaveBeenCalled()
     expect(unknown.ack).toHaveBeenCalledOnce()
     expect(unknown.retry).not.toHaveBeenCalled()
+    expect(
+      await env.DB.prepare('SELECT state FROM refresh_runs WHERE id = ?')
+        .bind('run-poison')
+        .first(),
+    ).toEqual({ state: 'running' })
     const logs = logger.info.mock.calls.map(([record]) => String(record))
     expect(logs.every((record) => JSON.parse(record))).toBe(true)
     expect(logs.join(' ')).not.toContain('secret-value')
@@ -457,6 +529,123 @@ describe('refresh Queue producer', () => {
     expect(batches.flat().every(({ contentType }) => contentType === 'json')).toBe(true)
   })
 
+  it('dispatches the 1000-employer maximum within the 50-query D1 budget', async () => {
+    expect(MAX_APPROVED_EMPLOYER_COUNT).toBe(1_000)
+    const registry = Array.from({ length: MAX_APPROVED_EMPLOYER_COUNT }, (_, index) =>
+      employer(`budget-${String(index + 1).padStart(4, '0')}`, index + 1),
+    )
+    await replaceEmployerRegistry(env.DB, registry, 'test-budget-1000', '2026-08-07')
+    const counted = countingDatabase(env.DB)
+    const batchSizes: number[] = []
+    const queue = {
+      sendBatch: vi.fn(async (messages: Iterable<MessageSendRequest>) => {
+        batchSizes.push(Array.from(messages).length)
+      }),
+    }
+
+    await expect(
+      startRefreshRun(
+        { DB: counted.db, JOB_REFRESH_QUEUE: queue },
+        'test',
+        { now: T0, createId: () => 'run-budget-1000' },
+      ),
+    ).resolves.toEqual({
+      status: 'queued',
+      runId: 'run-budget-1000',
+      queuedCount: MAX_APPROVED_EMPLOYER_COUNT,
+    })
+    expect(batchSizes).toEqual(Array.from({ length: 10 }, () => 100))
+    expect(counted.counter.count).toBe(48)
+  })
+
+  it('rejects 1001 employers before creating a run or sending a Queue message', async () => {
+    const registry = Array.from({ length: MAX_APPROVED_EMPLOYER_COUNT + 1 }, (_, index) =>
+      employer(`overflow-${String(index + 1).padStart(4, '0')}`, index + 1),
+    )
+    await replaceEmployerRegistry(env.DB, registry, 'test-budget-1001', '2026-08-07')
+    const queue = { sendBatch: vi.fn() }
+
+    await expect(
+      startRefreshRun({ DB: env.DB, JOB_REFRESH_QUEUE: queue }, 'test', {
+        now: T0,
+        createId: () => 'run-budget-1001',
+      }),
+    ).rejects.toThrow('Approved employer registry exceeds maximum count of 1000')
+    expect(queue.sendBatch).not.toHaveBeenCalled()
+    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM refresh_runs').first<number>('count')).toBe(0)
+  })
+
+  it('cancels a removed-employer run and dispatches one replacement from the current registry', async () => {
+    const removed = employer('removed', 1)
+    const current = employer('current', 2)
+    await replaceEmployerRegistry(env.DB, [removed], 'test-producer-removal-old', '2026-08-07')
+    await reserveRefreshRun(env.DB, 'test', [removed], T0, () => 'run-producer-removal-old')
+    await replaceEmployerRegistry(env.DB, [current], 'test-producer-removal-current', '2026-08-08')
+    const queue = recordingQueue()
+
+    await expect(
+      startRefreshRun(
+        { DB: env.DB, JOB_REFRESH_QUEUE: queue.binding },
+        'scheduled',
+        {
+          now: T1,
+          createId: () => 'run-producer-removal-replacement',
+          createDispatchToken: () => 'producer-removal-dispatch',
+        },
+      ),
+    ).resolves.toEqual({
+      status: 'queued',
+      runId: 'run-producer-removal-replacement',
+      queuedCount: 1,
+    })
+    expect(queue.sent).toEqual([
+      { runId: 'run-producer-removal-replacement', companyId: current.id },
+    ])
+    expect(
+      await env.DB.prepare('SELECT state, settled_count, failed_count FROM refresh_runs WHERE id = ?')
+        .bind('run-producer-removal-old')
+        .first(),
+    ).toEqual({ state: 'failed', settled_count: 1, failed_count: 1 })
+  })
+
+  it('cancels a board-identity drift run and dispatches the current board exactly once', async () => {
+    const original = employer('alpha', 1)
+    if (original.board.provider !== 'greenhouse') throw new Error('Expected Greenhouse fixture')
+    const changed: ApprovedEmployer = {
+      ...original,
+      board: { ...original.board, boardToken: 'alpha-current-board' },
+    }
+    await replaceEmployerRegistry(env.DB, [original], 'test-producer-drift-old', '2026-08-07')
+    await reserveRefreshRun(env.DB, 'test', [original], T0, () => 'run-producer-drift-old')
+    await replaceEmployerRegistry(env.DB, [changed], 'test-producer-drift-current', '2026-08-08')
+    const queue = recordingQueue()
+
+    await expect(
+      startRefreshRun(
+        { DB: env.DB, JOB_REFRESH_QUEUE: queue.binding },
+        'scheduled',
+        {
+          now: T1,
+          createId: () => 'run-producer-drift-replacement',
+          createDispatchToken: () => 'producer-drift-dispatch',
+        },
+      ),
+    ).resolves.toEqual({
+      status: 'queued',
+      runId: 'run-producer-drift-replacement',
+      queuedCount: 1,
+    })
+    expect(queue.binding.sendBatch).toHaveBeenCalledOnce()
+    expect(queue.sent).toEqual([
+      { runId: 'run-producer-drift-replacement', companyId: changed.id },
+    ])
+    expect(
+      await env.DB.prepare('SELECT state, error_code FROM board_runs WHERE run_id = ?')
+        .bind('run-producer-drift-old')
+        .first(),
+    ).toEqual({ state: 'failed', error_code: 'registry-drift' })
+  })
+
   it('settles an empty approved registry explicitly without creating an active run', async () => {
     const queue = { sendBatch: vi.fn() }
 
@@ -643,6 +832,82 @@ describe('refresh Queue consumer', () => {
     ).toEqual({ settled_count: 1, successful_count: 1, failed_count: 0 })
   })
 
+  it('delays redelivery during a crashed claim lease, then reclaims and completes exactly once', async () => {
+    const alpha = employer('alpha', 1)
+    await createRun([alpha], 'run-hard-crash-redelivery')
+    await expect(
+      claimBoardRunForConsumer(
+        env.DB,
+        'run-hard-crash-redelivery',
+        alpha,
+        T0,
+        5 * 60_000,
+        () => 'abandoned-claim',
+      ),
+    ).resolves.toMatchObject({ status: 'claimed', token: 'abandoned-claim' })
+    const body = { runId: 'run-hard-crash-redelivery', companyId: alpha.id }
+    const fetchBoard = vi.fn(async () => snapshot(alpha, []))
+    const publishFinalizedRun = vi.fn(async (runId: string) => {
+      const committed = await commitPublication(env.DB, {
+        runId,
+        key: `jobs/${runId}.ndjson`,
+        schemaVersion: 1,
+        generatedAt: T6,
+        totalCompanies: 1,
+        totalJobs: 0,
+        placeGeneration: 0,
+      })
+      if (!committed) throw new Error('publication commit failed')
+    })
+    const duringLease = message(body, 'hard-crash-during-lease')
+
+    await consumeRefreshMessage(
+      duringLease,
+      { DB: env.DB },
+      dependencies([alpha], fetchBoard, { now: () => T1, publishFinalizedRun }),
+    )
+
+    expect(duringLease.retry).toHaveBeenCalledWith({ delaySeconds: 240 })
+    expect(duringLease.ack).not.toHaveBeenCalled()
+    expect(fetchBoard).not.toHaveBeenCalled()
+    expect(publishFinalizedRun).not.toHaveBeenCalled()
+
+    const afterExpiry = message(body, 'hard-crash-after-expiry')
+    await consumeRefreshMessage(
+      afterExpiry,
+      { DB: env.DB },
+      dependencies([alpha], fetchBoard, { now: () => T6, publishFinalizedRun }),
+    )
+    expect(afterExpiry.ack).toHaveBeenCalledOnce()
+    expect(afterExpiry.retry).not.toHaveBeenCalled()
+
+    const terminalDuplicate = message(body, 'hard-crash-terminal-duplicate')
+    await consumeRefreshMessage(
+      terminalDuplicate,
+      { DB: env.DB },
+      dependencies([alpha], fetchBoard, { now: () => T6, publishFinalizedRun }),
+    )
+    expect(terminalDuplicate.ack).toHaveBeenCalledOnce()
+    expect(terminalDuplicate.retry).not.toHaveBeenCalled()
+    expect(fetchBoard).toHaveBeenCalledOnce()
+    expect(publishFinalizedRun).toHaveBeenCalledOnce()
+    expect(
+      await env.DB.prepare(
+        `SELECT state, settled_count, successful_count, failed_count
+         FROM refresh_runs WHERE id = ?`,
+      )
+        .bind(body.runId)
+        .first(),
+    ).toEqual({ state: 'completed', settled_count: 1, successful_count: 1, failed_count: 0 })
+    expect(
+      await env.DB.prepare(
+        'SELECT state, attempt_count, claim_token, lease_expires_at FROM board_runs WHERE run_id = ?',
+      )
+        .bind(body.runId)
+        .first(),
+    ).toEqual({ state: 'succeeded', attempt_count: 2, claim_token: null, lease_expires_at: null })
+  })
+
   it('resolves one exact employer, claims once, and makes duplicate delivery a no-op', async () => {
     const alpha = employer('alpha', 1)
     await createRun([alpha], 'run-one')
@@ -677,7 +942,11 @@ describe('refresh Queue consumer', () => {
       { DB: env.DB },
       dependencies([alpha], async () => snapshot(alpha), {
         repository: {
-          claimBoardRun: vi.fn(async () => ({ token: 'stale-token', leaseExpiresAt: T2 })),
+          claimBoardRunForConsumer: vi.fn(async () => ({
+            status: 'claimed' as const,
+            token: 'stale-token',
+            leaseExpiresAt: T2,
+          })),
           applySuccessfulBoard: vi.fn(async () => false),
         },
       }),
@@ -685,6 +954,123 @@ describe('refresh Queue consumer', () => {
 
     expect(queued.ack).toHaveBeenCalledOnce()
     expect(queued.retry).not.toHaveBeenCalled()
+  })
+
+  it('cancels a removed-employer delivery without fetching and releases the active mutex', async () => {
+    const removed = employer('removed-consumer', 1)
+    const current = employer('current-consumer', 2)
+    await createRun([removed], 'run-consumer-removed-old')
+    await replaceEmployerRegistry(env.DB, [current], 'test-consumer-removal-current', '2026-08-08')
+    const fetchBoard = vi.fn(async () => snapshot(current))
+    const logger = { info: vi.fn(), error: vi.fn() }
+    const staleMessage = message({
+      runId: 'run-consumer-removed-old',
+      companyId: removed.id,
+    })
+
+    await consumeRefreshMessage(
+      staleMessage,
+      { DB: env.DB },
+      dependencies([current], fetchBoard, { now: () => T1, logger }),
+    )
+
+    expect(staleMessage.ack).toHaveBeenCalledOnce()
+    expect(staleMessage.retry).not.toHaveBeenCalled()
+    expect(fetchBoard).not.toHaveBeenCalled()
+    expect(
+      await env.DB.prepare('SELECT state, completed_at FROM refresh_runs WHERE id = ?')
+        .bind('run-consumer-removed-old')
+        .first(),
+    ).toEqual({ state: 'failed', completed_at: T1 })
+
+    const queue = recordingQueue()
+    await expect(
+      startRefreshRun(
+        { DB: env.DB, JOB_REFRESH_QUEUE: queue.binding },
+        'scheduled',
+        { now: T2, createId: () => 'run-consumer-removed-current' },
+      ),
+    ).resolves.toEqual({
+      status: 'queued',
+      runId: 'run-consumer-removed-current',
+      queuedCount: 1,
+    })
+    expect(queue.sent).toEqual([
+      { runId: 'run-consumer-removed-current', companyId: current.id },
+    ])
+    const logs = logger.info.mock.calls.map(([record]) => String(record)).join(' ')
+    expect(logs).not.toContain(removed.domain)
+    expect(logs).not.toContain(current.domain)
+    expect(logs).not.toContain(boardId(removed))
+  })
+
+  it('cancels consumer board-identity drift without fetching and starts the current board', async () => {
+    const original = employer('identity-consumer', 1)
+    if (original.board.provider !== 'greenhouse') throw new Error('Expected Greenhouse fixture')
+    const current: ApprovedEmployer = {
+      ...original,
+      board: { ...original.board, boardToken: 'identity-consumer-current' },
+    }
+    await createRun([original], 'run-consumer-identity-old')
+    await replaceEmployerRegistry(env.DB, [current], 'test-consumer-identity-current', '2026-08-08')
+    const fetchBoard = vi.fn(async () => snapshot(current))
+    const staleMessage = message({
+      runId: 'run-consumer-identity-old',
+      companyId: current.id,
+    })
+
+    await consumeRefreshMessage(
+      staleMessage,
+      { DB: env.DB },
+      dependencies([current], fetchBoard, { now: () => T1 }),
+    )
+
+    expect(staleMessage.ack).toHaveBeenCalledOnce()
+    expect(staleMessage.retry).not.toHaveBeenCalled()
+    expect(fetchBoard).not.toHaveBeenCalled()
+    expect(
+      await env.DB.prepare('SELECT state, error_code FROM board_runs WHERE run_id = ?')
+        .bind('run-consumer-identity-old')
+        .first(),
+    ).toEqual({ state: 'failed', error_code: 'registry-drift' })
+
+    const queue = recordingQueue()
+    await expect(
+      startRefreshRun(
+        { DB: env.DB, JOB_REFRESH_QUEUE: queue.binding },
+        'scheduled',
+        { now: T2, createId: () => 'run-consumer-identity-current' },
+      ),
+    ).resolves.toEqual({
+      status: 'queued',
+      runId: 'run-consumer-identity-current',
+      queuedCount: 1,
+    })
+    expect(queue.sent).toEqual([
+      { runId: 'run-consumer-identity-current', companyId: current.id },
+    ])
+  })
+
+  it('retries instead of acknowledging when registry-drift cancellation fails', async () => {
+    const queued = message({ runId: 'run-cancel-failure', companyId: 'removed-employer' })
+
+    await consumeRefreshMessage(
+      queued,
+      { DB: env.DB },
+      dependencies([], async () => {
+        throw new Error('fetch must not run')
+      }, {
+        repository: {
+          refreshRunHasBoard: vi.fn(async () => true),
+          cancelRefreshRunForRegistryDrift: vi.fn(async () => {
+            throw new Error('temporary cancellation failure')
+          }),
+        },
+      }),
+    )
+
+    expect(queued.retry).toHaveBeenCalledOnce()
+    expect(queued.ack).not.toHaveBeenCalled()
   })
 
   it('aborts the complete operation at 15 seconds and durably retains last-good jobs', async () => {
@@ -759,7 +1145,7 @@ describe('refresh Queue consumer', () => {
       dependencies([alpha], async () => snapshot(alpha), {
         logger,
         repository: {
-          claimBoardRun: vi.fn(async () => {
+          claimBoardRunForConsumer: vi.fn(async () => {
             throw claimFailure
           }),
         },
@@ -830,7 +1216,8 @@ describe('refresh Queue consumer', () => {
       { DB: env.DB },
       dependencies([alpha], async () => snapshot(alpha), {
         repository: {
-          claimBoardRun: vi.fn(async () => ({
+          claimBoardRunForConsumer: vi.fn(async () => ({
+            status: 'claimed' as const,
             token: 'claim-token',
             leaseExpiresAt: '2026-08-06T10:05:00.000Z',
           })),
@@ -844,7 +1231,7 @@ describe('refresh Queue consumer', () => {
       }),
     )
 
-    expect(queued.retry).toHaveBeenCalledWith({ delaySeconds: 300 })
+    expect(queued.retry).toHaveBeenCalledWith({ delaySeconds: 240 })
     expect(queued.ack).not.toHaveBeenCalled()
   })
 

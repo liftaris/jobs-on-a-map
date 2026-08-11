@@ -1,5 +1,6 @@
 import { getBoardIdentity } from '../../src/data/job-boards/adapters'
 import {
+  cancelRefreshRunForRegistryDrift,
   claimRefreshRunDispatch,
   completeRefreshRunDispatch,
   listUnsentRefreshQueueOutbox,
@@ -14,6 +15,8 @@ import { boardConfigFromApprovedEmployer } from './fetch-board'
 import type { RefreshQueueMessage } from './message'
 
 export const REFRESH_QUEUE_BATCH_SIZE = 100
+export const MAX_APPROVED_EMPLOYER_COUNT = 1_000
+const MAX_REGISTRY_DRIFT_REPLACEMENTS = 1
 
 type RefreshQueueBinding = {
   sendBatch(messages: Iterable<MessageSendRequest>): Promise<unknown>
@@ -38,14 +41,20 @@ type StartRefreshRunOptions = {
   dispatchLeaseMilliseconds?: number
 }
 
-function assertCurrentApprovedBoard(
+function isCurrentApprovedBoard(
   row: RefreshQueueOutboxRow,
   employer: Awaited<ReturnType<typeof listRegistryEmployers>>[number],
-): void {
+): boolean {
   const config = boardConfigFromApprovedEmployer(employer)
   const identity = getBoardIdentity(config)
-  if (row.provider !== config.provider || row.boardId !== identity.boardId) {
-    throw new Error(`Active refresh board identity no longer matches approved employer ${row.companyId}`)
+  return row.provider === config.provider && row.boardId === identity.boardId
+}
+
+function assertApprovedEmployerCount(count: number): void {
+  if (count > MAX_APPROVED_EMPLOYER_COUNT) {
+    throw new Error(
+      `Approved employer registry exceeds maximum count of ${MAX_APPROVED_EMPLOYER_COUNT}`,
+    )
   }
 }
 
@@ -54,7 +63,7 @@ async function dispatchRefreshRun(
   runId: string,
   approvedRegistry: Awaited<ReturnType<typeof listRegistryEmployers>>,
   options: StartRefreshRunOptions,
-): Promise<number | null> {
+): Promise<number | null | 'registry-drift'> {
   const dispatchNow = options.now ?? new Date().toISOString()
   const leaseMilliseconds = options.dispatchLeaseMilliseconds ?? REFRESH_DISPATCH_LEASE_MS
   const claim = await claimRefreshRunDispatch(
@@ -87,12 +96,18 @@ async function dispatchRefreshRun(
         return queuedCount
       }
 
+      const hasRegistryDrift = rows.some((row) => {
+        const employer = employers.get(row.companyId)
+        return employer === undefined || !isCurrentApprovedBoard(row, employer)
+      })
+      if (hasRegistryDrift) {
+        await cancelRefreshRunForRegistryDrift(environment.DB, runId, dispatchNow)
+        return 'registry-drift'
+      }
+
       const messages: MessageSendRequest<RefreshQueueMessage>[] = rows.map((row) => {
         const employer = employers.get(row.companyId)
-        if (employer === undefined) {
-          throw new Error(`Active refresh run references unapproved employer ${row.companyId}`)
-        }
-        assertCurrentApprovedBoard(row, employer)
+        if (employer === undefined) throw new Error('Approved employer disappeared during dispatch')
         return {
           body: { runId, companyId: employer.id },
           contentType: 'json',
@@ -126,23 +141,33 @@ export async function startRefreshRun(
   source: StartRefreshSource,
   options: StartRefreshRunOptions = {},
 ): Promise<StartRefreshRunResult> {
-  const approvedRegistry = await listRegistryEmployers(environment.DB)
-  if (approvedRegistry.length === 0) {
-    return { status: 'empty-registry', queuedCount: 0 }
-  }
-
   const durableSource: RefreshSource = source === 'places-selection' ? 'scheduled' : source
-  const reservation = await reserveRefreshRun(
-    environment.DB,
-    durableSource,
-    approvedRegistry,
-    options.now,
-    options.createId,
-  )
-  const run = reservation.run
-  const queuedCount = await dispatchRefreshRun(environment, run.id, approvedRegistry, options)
-  if (queuedCount === null || queuedCount === 0) {
-    return { status: 'reused', runId: run.id, queuedCount: 0 }
+  let approvedRegistry = await listRegistryEmployers(environment.DB)
+  for (let replacements = 0; ; replacements += 1) {
+    assertApprovedEmployerCount(approvedRegistry.length)
+    if (approvedRegistry.length === 0) {
+      return { status: 'empty-registry', queuedCount: 0 }
+    }
+
+    const reservation = await reserveRefreshRun(
+      environment.DB,
+      durableSource,
+      approvedRegistry,
+      options.now,
+      options.createId,
+    )
+    const run = reservation.run
+    const queuedCount = await dispatchRefreshRun(environment, run.id, approvedRegistry, options)
+    if (queuedCount === 'registry-drift') {
+      if (replacements >= MAX_REGISTRY_DRIFT_REPLACEMENTS) {
+        throw new Error('Approved employer registry changed repeatedly during refresh dispatch')
+      }
+      approvedRegistry = await listRegistryEmployers(environment.DB)
+      continue
+    }
+    if (queuedCount === null || queuedCount === 0) {
+      return { status: 'reused', runId: run.id, queuedCount: 0 }
+    }
+    return { status: 'queued', runId: run.id, queuedCount }
   }
-  return { status: 'queued', runId: run.id, queuedCount }
 }
