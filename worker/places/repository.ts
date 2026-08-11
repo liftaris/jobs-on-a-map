@@ -35,8 +35,8 @@ const ELIGIBLE_CANDIDATE_PREDICATE = `
       AND cooldown.next_eligible_at > ?
   )
   AND (
-    SELECT COUNT(*) FROM office_place_runs AS admitted
-    WHERE admitted.started_at >= ? AND admitted.started_at < ?
+    SELECT COUNT(*) FROM office_place_admissions AS admitted
+    WHERE admitted.admitted_day = ?
   ) < ${DAILY_RUN_LIMIT}`
 
 export type PlaceRunTrigger = (typeof PLACE_RUN_TRIGGERS)[number]
@@ -268,11 +268,6 @@ function addUtcMonths(timestamp: string, months: number): string {
   return date.toISOString()
 }
 
-function utcDayBounds(now: string): { start: string; end: string } {
-  const start = `${now.slice(0, 10)}T00:00:00.000Z`
-  return { start, end: addMilliseconds(start, DAY_MILLISECONDS) }
-}
-
 function canonicalAnchor(snapshot: AnchorSnapshot): string {
   return JSON.stringify([
     snapshot.anchorKind,
@@ -316,8 +311,7 @@ async function readCurrentAnchor(db: D1Database, companyId: string): Promise<Anc
 async function readEligibleAnchor(
   db: D1Database,
   now: string,
-  dayStart: string,
-  dayEnd: string,
+  admittedDay: string,
 ): Promise<AnchorSnapshot | null> {
   const row = await db
     .prepare(
@@ -346,15 +340,14 @@ async function readEligibleAnchor(
          candidate.company_id
        LIMIT 1`,
     )
-    .bind(now, now, dayStart, dayEnd)
+    .bind(now, now, admittedDay)
     .first()
   return row === null ? null : mapAnchorSnapshot(row)
 }
 
 async function noReservationReason(
   db: D1Database,
-  dayStart: string,
-  dayEnd: string,
+  admittedDay: string,
 ): Promise<Exclude<ReservePlaceRunResult, { status: 'reserved' }>> {
   const active = await db
     .prepare("SELECT 1 AS present FROM office_place_runs WHERE state = 'running' LIMIT 1")
@@ -364,10 +357,10 @@ async function noReservationReason(
   const admitted = await db
     .prepare(
       `SELECT COUNT(*) AS count
-       FROM office_place_runs
-       WHERE started_at >= ? AND started_at < ?`,
+       FROM office_place_admissions
+       WHERE admitted_day = ?`,
     )
-    .bind(dayStart, dayEnd)
+    .bind(admittedDay)
     .first('count')
   if (typeof admitted !== 'number') throw new Error('Expected admitted run count to be a number')
   if (admitted >= DAILY_RUN_LIMIT) return { status: 'not-reserved', reason: 'daily-cap' }
@@ -388,9 +381,9 @@ export async function reserveNextPlaceRun(
 ): Promise<ReservePlaceRunResult> {
   assertEnum(trigger, 'trigger', PLACE_RUN_TRIGGERS)
   assertTimestamp(now, 'now')
-  const { start: dayStart, end: dayEnd } = utcDayBounds(now)
-  const candidate = await readEligibleAnchor(db, now, dayStart, dayEnd)
-  if (candidate === null) return noReservationReason(db, dayStart, dayEnd)
+  const admittedDay = now.slice(0, 10)
+  const candidate = await readEligibleAnchor(db, now, admittedDay)
+  if (candidate === null) return noReservationReason(db, admittedDay)
 
   const runId = createId()
   assertText(runId, 'run id', 128)
@@ -430,8 +423,7 @@ export async function reserveNextPlaceRun(
         now,
         now,
         now,
-        dayStart,
-        dayEnd,
+        admittedDay,
         candidate.companyId,
         candidate.registryVersion,
         candidate.anchorKind,
@@ -446,7 +438,7 @@ export async function reserveNextPlaceRun(
       )
       .run()
 
-    if (inserted.meta.changes !== 1) return noReservationReason(db, dayStart, dayEnd)
+    if (inserted.meta.changes === 0) return noReservationReason(db, admittedDay)
   } catch (error) {
     const active = await db
       .prepare("SELECT 1 AS present FROM office_place_runs WHERE state = 'running' LIMIT 1")

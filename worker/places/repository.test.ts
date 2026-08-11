@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import type { ApprovedEmployer } from '../../src/data/registry/types'
 import { replaceEmployerRegistry } from '../db/registry-repository'
@@ -120,7 +120,27 @@ function reservedRun(result: ReservePlaceRunResult): PlaceRun {
   return result.run
 }
 
+async function insertRawRunningRun(
+  id: string,
+  companyId: string,
+  attemptCount: number,
+): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO office_place_runs (
+       id, company_id, run_trigger, registry_version, baseline_anchor_fingerprint,
+       query_variant, state, outcome, selected_place_id, attempt_count, started_at,
+       completed_at, next_eligible_at, error_code
+     ) VALUES (?, ?, 'test', 'registry-v1', ?, NULL, 'running', NULL, NULL, ?, ?, NULL, NULL, NULL)`,
+  )
+    .bind(id, companyId, '0'.repeat(64), attemptCount, T0)
+    .run()
+}
+
 describe('D1 Google Places office anchor repository', () => {
+  beforeEach(async () => {
+    await env.DB.prepare('DELETE FROM office_place_admissions').run()
+  })
+
   it('selects the oldest eligible centroid in stable registry order', async () => {
     await installRegistry([
       employer('later', 20, 'city-centroid'),
@@ -238,6 +258,36 @@ describe('D1 Google Places office anchor repository', () => {
     ).toBe('company-5')
   })
 
+  it('preserves daily admissions after employer cascades and still denies the fifth run', async () => {
+    const registry = Array.from({ length: 5 }, (_, index) => employer(`durable-${index + 1}`, index + 1))
+    await installRegistry(registry)
+
+    for (let index = 0; index < 4; index += 1) {
+      const run = reservedRun(
+        await reserveNextPlaceRun(env.DB, 'test', T0, () => `run-durable-${index + 1}`),
+      )
+      await completePlaceRunWithoutSelection(env.DB, run.id, T1)
+    }
+
+    await installRegistry([registry[4]!], 'registry-v2')
+
+    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM office_place_runs').first('count')).toBe(0)
+    expect(
+      await env.DB.prepare('SELECT run_id, admitted_day, admitted_at FROM office_place_admissions ORDER BY run_id').all(),
+    ).toMatchObject({
+      results: Array.from({ length: 4 }, (_, index) => ({
+        run_id: `run-durable-${index + 1}`,
+        admitted_day: '2026-08-11',
+        admitted_at: T0,
+      })),
+    })
+    expect(await reserveNextPlaceRun(env.DB, 'test', T1, () => 'run-durable-5')).toEqual({
+      status: 'not-reserved',
+      reason: 'daily-cap',
+    })
+    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM office_place_admissions').first('count')).toBe(4)
+  })
+
   it('reserves only one global active run under concurrent admission', async () => {
     await installRegistry([employer('concurrent', 1)])
 
@@ -255,6 +305,7 @@ describe('D1 Google Places office anchor repository', () => {
         'count',
       ),
     ).toBe(1)
+    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM office_place_admissions').first('count')).toBe(1)
   })
 
   it('allows only one concurrent completion to win the active Place ID pointer', async () => {
@@ -531,9 +582,40 @@ describe('D1 Google Places office anchor repository', () => {
     expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM registry_place_state').first('count')).toBe(0)
   })
 
+  it('enforces attempt and company ID bounds at the database boundary', async () => {
+    const oversizedCompanyId = 'x'.repeat(129)
+    await installRegistry([employer('bounded-company', 1), employer(oversizedCompanyId, 2)])
+
+    await expect(insertRawRunningRun('run-invalid-attempt', 'bounded-company', 3)).rejects.toThrow()
+    await expect(insertRawRunningRun('run-oversized-company', oversizedCompanyId, 0)).rejects.toThrow()
+    await expect(
+      env.DB.prepare(
+        `INSERT INTO registry_place_state (
+           company_id, place_id, selected_run_id, selected_at, registry_version,
+           baseline_anchor_fingerprint, next_recheck_at, suppressed, updated_at
+         ) VALUES (?, 'place-oversized', 'run-missing', ?, 'registry-v1', ?, ?, 0, ?)`,
+      )
+        .bind(oversizedCompanyId, T0, '0'.repeat(64), RECHECK_DUE, T0)
+        .run(),
+    ).rejects.toThrow(/CHECK constraint failed/i)
+
+    const runSchema = await env.DB.prepare(
+      "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'office_place_runs'",
+    ).first<string>('sql')
+    const stateSchema = await env.DB.prepare(
+      "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'registry_place_state'",
+    ).first<string>('sql')
+    expect(runSchema).toContain('attempt_count BETWEEN 0 AND 2')
+    expect(runSchema).toContain('length(company_id) BETWEEN 1 AND 128')
+    expect(stateSchema).toContain('length(company_id) BETWEEN 1 AND 128')
+  })
+
   it('has no schema field capable of retaining Google response content beyond a Place ID', async () => {
     const runColumns = await env.DB.prepare("PRAGMA table_info('office_place_runs')").all<{ name: string }>()
     const stateColumns = await env.DB.prepare("PRAGMA table_info('registry_place_state')").all<{
+      name: string
+    }>()
+    const admissionColumns = await env.DB.prepare("PRAGMA table_info('office_place_admissions')").all<{
       name: string
     }>()
 
@@ -564,6 +646,11 @@ describe('D1 Google Places office anchor repository', () => {
       'suppressed',
       'updated_at',
     ])
+    expect(admissionColumns.results.map(({ name }) => name)).toEqual([
+      'run_id',
+      'admitted_day',
+      'admitted_at',
+    ])
 
     const runSchema = await env.DB.prepare(
       "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'office_place_runs'",
@@ -593,7 +680,7 @@ describe('D1 Google Places office anchor repository', () => {
       'rejection_reason',
     ])
     expect(
-      [...runColumns.results, ...stateColumns.results].filter(({ name }) =>
+      [...runColumns.results, ...stateColumns.results, ...admissionColumns.results].filter(({ name }) =>
         forbiddenColumns.has(name),
       ),
     ).toEqual([])

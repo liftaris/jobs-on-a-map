@@ -2,7 +2,7 @@ PRAGMA foreign_keys = ON;
 
 CREATE TABLE office_place_runs (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 128),
-  company_id TEXT NOT NULL CHECK (length(company_id) > 0),
+  company_id TEXT NOT NULL CHECK (length(company_id) BETWEEN 1 AND 128),
   run_trigger TEXT NOT NULL CHECK (run_trigger IN ('scheduled', 'manual', 'test')),
   registry_version TEXT NOT NULL CHECK (length(registry_version) BETWEEN 1 AND 128),
   baseline_anchor_fingerprint TEXT NOT NULL CHECK (
@@ -15,7 +15,7 @@ CREATE TABLE office_place_runs (
   selected_place_id TEXT CHECK (
     selected_place_id IS NULL OR length(selected_place_id) BETWEEN 1 AND 255
   ),
-  attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+  attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count BETWEEN 0 AND 2),
   started_at TEXT NOT NULL CHECK (started_at GLOB '????-??-??T??:??:??.???Z'),
   completed_at TEXT CHECK (completed_at IS NULL OR completed_at GLOB '????-??-??T??:??:??.???Z'),
   next_eligible_at TEXT CHECK (
@@ -55,6 +55,25 @@ CREATE TABLE office_place_runs (
   )
 );
 
+CREATE TABLE office_place_admissions (
+  run_id TEXT PRIMARY KEY NOT NULL CHECK (length(run_id) BETWEEN 1 AND 128),
+  admitted_day TEXT NOT NULL CHECK (admitted_day GLOB '????-??-??'),
+  admitted_at TEXT NOT NULL CHECK (
+    admitted_at GLOB '????-??-??T??:??:??.???Z' AND
+    substr(admitted_at, 1, 10) = admitted_day
+  )
+) WITHOUT ROWID;
+
+CREATE INDEX office_place_admissions_day
+  ON office_place_admissions (admitted_day);
+
+CREATE TRIGGER office_place_runs_record_admission
+AFTER INSERT ON office_place_runs
+BEGIN
+  INSERT INTO office_place_admissions (run_id, admitted_day, admitted_at)
+  VALUES (NEW.id, substr(NEW.started_at, 1, 10), NEW.started_at);
+END;
+
 CREATE UNIQUE INDEX office_place_runs_one_active
   ON office_place_runs ((1))
   WHERE state = 'running';
@@ -63,7 +82,7 @@ CREATE INDEX office_place_runs_company_due
   ON office_place_runs (company_id, next_eligible_at, started_at DESC);
 
 CREATE TABLE registry_place_state (
-  company_id TEXT PRIMARY KEY NOT NULL CHECK (length(company_id) > 0),
+  company_id TEXT PRIMARY KEY NOT NULL CHECK (length(company_id) BETWEEN 1 AND 128),
   place_id TEXT NOT NULL CHECK (length(place_id) BETWEEN 1 AND 255),
   selected_run_id TEXT NOT NULL UNIQUE,
   selected_at TEXT NOT NULL CHECK (selected_at GLOB '????-??-??T??:??:??.???Z'),
