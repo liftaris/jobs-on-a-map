@@ -103,6 +103,7 @@ function runState(overrides: Partial<FeedRunState> = {}): FeedRunState {
 function refreshRun(overrides: Partial<RefreshRun> = {}): RefreshRun {
   return {
     id: 'run-1',
+    registryVersion: 'registry-test',
     source: 'request',
     state: 'running',
     expectedCount: 2,

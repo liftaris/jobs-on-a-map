@@ -4,6 +4,11 @@ import { assertApprovedEmployer, assertApprovedEmployerRegistry } from '../../sr
 const REGISTRY_CHUNK_SIZE = 250
 const MAX_BATCH_STATEMENTS = 50
 
+export type RegistrySnapshot = {
+  version: string
+  employers: ApprovedEmployer[]
+}
+
 function boardId(employer: ApprovedEmployer): string {
   switch (employer.board.provider) {
     case 'greenhouse':
@@ -174,9 +179,44 @@ export async function replaceEmployerRegistry(
   await db.batch(statements)
 }
 
+export async function readRegistrySnapshot(db: D1Database): Promise<RegistrySnapshot> {
+  const [stateResult, employerResult] = await db.batch([
+    db.prepare(
+      `SELECT registry_version, employer_count
+       FROM registry_state
+       WHERE singleton_id = 1`,
+    ),
+    db.prepare('SELECT * FROM registry_employers ORDER BY sequence, company_id'),
+  ])
+  const state = stateResult?.results[0] as Record<string, unknown> | undefined
+  const rows = (employerResult?.results ?? []) as Record<string, unknown>[]
+  if (state === undefined) {
+    if (rows.length === 0) return { version: 'empty-registry', employers: [] }
+    throw new Error('Employer registry state is missing')
+  }
+  const version = text(state.registry_version, 'registry_version')
+  if (version.length === 0) throw new Error('registry_version must not be empty')
+  const expectedCount = number(state.employer_count, 'employer_count')
+  if (!Number.isInteger(expectedCount) || expectedCount < 0) {
+    throw new Error('employer_count must be a non-negative integer')
+  }
+
+  if (rows.length !== expectedCount) {
+    throw new Error('Employer registry count does not match registry state')
+  }
+  for (const stored of rows) {
+    if (text(stored.registry_version, 'registry_version') !== version) {
+      throw new Error('Employer registry rows do not match registry state')
+    }
+  }
+  return {
+    version,
+    employers: assertApprovedEmployerRegistry(rows.map(mapEmployer)),
+  }
+}
+
 export async function listRegistryEmployers(db: D1Database): Promise<ApprovedEmployer[]> {
-  const result = await db.prepare('SELECT * FROM registry_employers ORDER BY sequence, company_id').all()
-  return assertApprovedEmployerRegistry(result.results.map(mapEmployer))
+  return (await readRegistrySnapshot(db)).employers
 }
 
 export async function getRegistryEmployer(

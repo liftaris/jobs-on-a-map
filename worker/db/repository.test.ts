@@ -448,7 +448,10 @@ describe('D1 refresh repository', () => {
         claimed.token,
         T2,
       ),
-    ).toBe(true)
+    ).toBe(false)
+    await expect(cancelRefreshRunForRegistryDrift(env.DB, run.id, T2)).resolves.toEqual({
+      status: 'cancelled',
+    })
     await expect(claimBoardRunForConsumer(env.DB, run.id, alpha, T3)).resolves.toEqual({
       status: 'terminal',
     })
@@ -1137,6 +1140,7 @@ describe('D1 refresh repository', () => {
     } finally {
       runRead.resolve({
         id: 'run-parallel',
+        registry_version: 'registry-test',
         source: 'request',
         state: 'running',
         expected_count: 0,

@@ -6,16 +6,18 @@ import {
   listUnsentRefreshQueueOutbox,
   markRefreshQueueOutboxSent,
   REFRESH_DISPATCH_LEASE_MS,
+  readRefreshRunRegistryStatus,
+  RegistrySnapshotChangedError,
   releaseRefreshRunDispatch,
   reserveRefreshRun,
 } from '../db/repository'
-import { listRegistryEmployers } from '../db/registry-repository'
+import { readRegistrySnapshot, type RegistrySnapshot } from '../db/registry-repository'
 import type { RefreshQueueOutboxRow, RefreshSource } from '../db/types'
 import { boardConfigFromApprovedEmployer } from './fetch-board'
 import type { RefreshQueueMessage } from './message'
 
 export const REFRESH_QUEUE_BATCH_SIZE = 100
-export const MAX_APPROVED_EMPLOYER_COUNT = 1_000
+export const MAX_APPROVED_EMPLOYER_COUNT = 300
 const MAX_REGISTRY_DRIFT_REPLACEMENTS = 1
 
 type RefreshQueueBinding = {
@@ -43,11 +45,27 @@ type StartRefreshRunOptions = {
 
 function isCurrentApprovedBoard(
   row: RefreshQueueOutboxRow,
-  employer: Awaited<ReturnType<typeof listRegistryEmployers>>[number],
+  employer: RegistrySnapshot['employers'][number],
 ): boolean {
   const config = boardConfigFromApprovedEmployer(employer)
   const identity = getBoardIdentity(config)
   return row.provider === config.provider && row.boardId === identity.boardId
+}
+
+async function cancelIfRegistryDrift(
+  db: D1Database,
+  runId: string,
+  now: string,
+): Promise<boolean> {
+  const status = await readRefreshRunRegistryStatus(db, runId)
+  if (status === null || status.current) return false
+  if (status.state === 'queued' || status.state === 'running' || status.state === 'finalizing') {
+    const cancellation = await cancelRefreshRunForRegistryDrift(db, runId, now)
+    if (cancellation.status === 'missing') {
+      throw new Error(`Stale refresh run disappeared during cancellation: ${runId}`)
+    }
+  }
+  return true
 }
 
 function assertApprovedEmployerCount(count: number): void {
@@ -61,11 +79,16 @@ function assertApprovedEmployerCount(count: number): void {
 async function dispatchRefreshRun(
   environment: RefreshRunEnvironment,
   runId: string,
-  approvedRegistry: Awaited<ReturnType<typeof listRegistryEmployers>>,
+  approvedRegistry: RegistrySnapshot,
   options: StartRefreshRunOptions,
 ): Promise<number | null | 'registry-drift'> {
   const dispatchNow = options.now ?? new Date().toISOString()
   const leaseMilliseconds = options.dispatchLeaseMilliseconds ?? REFRESH_DISPATCH_LEASE_MS
+  const runStatus = await readRefreshRunRegistryStatus(environment.DB, runId)
+  if (runStatus !== null && !runStatus.current) {
+    await cancelRefreshRunForRegistryDrift(environment.DB, runId, dispatchNow)
+    return 'registry-drift'
+  }
   const claim = await claimRefreshRunDispatch(
     environment.DB,
     runId,
@@ -73,9 +96,15 @@ async function dispatchRefreshRun(
     leaseMilliseconds,
     options.createDispatchToken,
   )
-  if (claim === null) return null
+  if (claim === null) {
+    return (await cancelIfRegistryDrift(environment.DB, runId, dispatchNow))
+      ? 'registry-drift'
+      : null
+  }
 
-  const employers = new Map(approvedRegistry.map((employer) => [employer.id, employer]))
+  const employers = new Map(
+    approvedRegistry.employers.map((employer) => [employer.id, employer]),
+  )
   let queuedCount = 0
   try {
     while (true) {
@@ -92,7 +121,12 @@ async function dispatchRefreshRun(
           claim.token,
           options.now ?? new Date().toISOString(),
         )
-        if (!completed) throw new Error(`Lost refresh dispatch claim for run ${runId}`)
+        if (!completed) {
+          if (await cancelIfRegistryDrift(environment.DB, runId, dispatchNow)) {
+            return 'registry-drift'
+          }
+          throw new Error(`Lost refresh dispatch claim for run ${runId}`)
+        }
         return queuedCount
       }
 
@@ -123,7 +157,12 @@ async function dispatchRefreshRun(
         options.now ?? new Date().toISOString(),
         leaseMilliseconds,
       )
-      if (!marked) throw new Error(`Lost refresh dispatch claim while recording run ${runId}`)
+      if (!marked) {
+        if (await cancelIfRegistryDrift(environment.DB, runId, dispatchNow)) {
+          return 'registry-drift'
+        }
+        throw new Error(`Lost refresh dispatch claim while recording run ${runId}`)
+      }
       queuedCount += rows.length
     }
   } catch (error) {
@@ -142,27 +181,40 @@ export async function startRefreshRun(
   options: StartRefreshRunOptions = {},
 ): Promise<StartRefreshRunResult> {
   const durableSource: RefreshSource = source === 'places-selection' ? 'scheduled' : source
-  let approvedRegistry = await listRegistryEmployers(environment.DB)
+  let approvedRegistry = await readRegistrySnapshot(environment.DB)
   for (let replacements = 0; ; replacements += 1) {
-    assertApprovedEmployerCount(approvedRegistry.length)
-    if (approvedRegistry.length === 0) {
+    assertApprovedEmployerCount(approvedRegistry.employers.length)
+    if (approvedRegistry.employers.length === 0) {
       return { status: 'empty-registry', queuedCount: 0 }
     }
 
-    const reservation = await reserveRefreshRun(
-      environment.DB,
-      durableSource,
-      approvedRegistry,
-      options.now,
-      options.createId,
-    )
+    let reservation
+    try {
+      reservation = await reserveRefreshRun(
+        environment.DB,
+        durableSource,
+        approvedRegistry.employers,
+        options.now,
+        options.createId,
+        approvedRegistry.version,
+      )
+    } catch (error) {
+      if (
+        error instanceof RegistrySnapshotChangedError &&
+        replacements < MAX_REGISTRY_DRIFT_REPLACEMENTS
+      ) {
+        approvedRegistry = await readRegistrySnapshot(environment.DB)
+        continue
+      }
+      throw error
+    }
     const run = reservation.run
     const queuedCount = await dispatchRefreshRun(environment, run.id, approvedRegistry, options)
     if (queuedCount === 'registry-drift') {
       if (replacements >= MAX_REGISTRY_DRIFT_REPLACEMENTS) {
         throw new Error('Approved employer registry changed repeatedly during refresh dispatch')
       }
-      approvedRegistry = await listRegistryEmployers(environment.DB)
+      approvedRegistry = await readRegistrySnapshot(environment.DB)
       continue
     }
     if (queuedCount === null || queuedCount === 0) {

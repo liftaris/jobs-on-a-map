@@ -20,6 +20,7 @@ export type RefreshRunState =
 
 export type RefreshRun = {
   id: string
+  registryVersion: string
   source: RefreshSource
   state: RefreshRunState
   expectedCount: number
@@ -50,6 +51,11 @@ export type RegistryDriftCancellationResult =
   | { status: 'cancelled' }
   | { status: 'terminal' }
   | { status: 'missing' }
+
+export type RefreshRunRegistryStatus = {
+  state: RefreshRunState
+  current: boolean
+}
 
 export type RefreshRunDispatchClaim = {
   token: string

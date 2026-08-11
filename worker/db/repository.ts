@@ -22,6 +22,7 @@ import type {
   RefreshQueueOutboxRow,
   RefreshRun,
   RefreshRunDispatchClaim,
+  RefreshRunRegistryStatus,
   RefreshRunState,
   RefreshSource,
   RegistryDriftCancellationResult,
@@ -138,6 +139,7 @@ function enumValue<T extends string>(
 function mapRefreshRun(row: Record<string, unknown>): RefreshRun {
   return {
     id: stringField(row, 'id'),
+    registryVersion: stringField(row, 'registry_version'),
     source: enumValue<RefreshSource>(row, 'source', REFRESH_SOURCES),
     state: enumValue<RefreshRunState>(row, 'state', REFRESH_STATES),
     expectedCount: integerField(row, 'expected_count'),
@@ -298,6 +300,36 @@ function boardId(employer: ApprovedEmployer): string {
   }
 }
 
+function currentRegistryRunGuard(refreshAlias: string): string {
+  return `${refreshAlias}.registry_version = (
+      SELECT registry_version FROM registry_state WHERE singleton_id = 1
+    )
+    AND ${refreshAlias}.expected_count = (
+      SELECT employer_count FROM registry_state WHERE singleton_id = 1
+    )
+    AND ${refreshAlias}.expected_count = (
+      SELECT COUNT(*) FROM board_runs AS reserved
+      WHERE reserved.run_id = ${refreshAlias}.id
+    )
+    AND ${refreshAlias}.expected_count = (
+      SELECT COUNT(*) FROM registry_employers AS current
+      WHERE current.registry_version = ${refreshAlias}.registry_version
+    )
+    AND NOT EXISTS (
+      SELECT 1
+      FROM board_runs AS reserved
+      LEFT JOIN registry_employers AS current
+        ON current.company_id = reserved.company_id
+       AND current.registry_version = ${refreshAlias}.registry_version
+      WHERE reserved.run_id = ${refreshAlias}.id
+        AND (
+          current.company_id IS NULL OR
+          current.provider <> reserved.provider OR
+          current.board_id <> reserved.board_id
+        )
+    )`
+}
+
 function assertEmployer(employer: ApprovedEmployer): void {
   assertText(employer.id, 'employer.id')
   assertText(employer.name, 'employer.name')
@@ -411,6 +443,27 @@ export async function readRefreshRunState(
   return row === null ? null : enumValue(row, 'state', REFRESH_STATES)
 }
 
+export async function readRefreshRunRegistryStatus(
+  db: D1Database,
+  runId: string,
+): Promise<RefreshRunRegistryStatus | null> {
+  assertText(runId, 'runId')
+  const row = await db
+    .prepare(
+      `SELECT refresh.state,
+              CASE WHEN ${currentRegistryRunGuard('refresh')} THEN 1 ELSE 0 END AS registry_current
+       FROM refresh_runs AS refresh
+       WHERE refresh.id = ?`,
+    )
+    .bind(runId)
+    .first()
+  if (row === null) return null
+  return {
+    state: enumValue(row, 'state', REFRESH_STATES),
+    current: integerField(row, 'registry_current') === 1,
+  }
+}
+
 async function readActiveRun(db: D1Database): Promise<RefreshRun | null> {
   const row = await db
     .prepare(
@@ -429,18 +482,36 @@ export type RefreshRunReservation = {
   created: boolean
 }
 
+export class RegistrySnapshotChangedError extends Error {
+  constructor() {
+    super('Approved employer registry changed before refresh reservation')
+    this.name = 'RegistrySnapshotChangedError'
+  }
+}
+
+async function readCurrentRegistryVersion(db: D1Database): Promise<string | null> {
+  const row = await db
+    .prepare('SELECT registry_version FROM registry_state WHERE singleton_id = 1')
+    .first<{ registry_version: string }>()
+  return row?.registry_version ?? null
+}
+
 export async function reserveRefreshRun(
   db: D1Database,
   source: RefreshSource,
   registry: readonly ApprovedEmployer[],
   now = new Date().toISOString(),
   createId = (): string => crypto.randomUUID(),
+  registryVersion?: string,
 ): Promise<RefreshRunReservation> {
   assertTimestamp(now, 'now')
   const active = await readActiveRun(db)
   if (active !== null) return { run: active, created: false }
 
   const employers = sortedRegistry(registry)
+  const reservedRegistryVersion = registryVersion ?? (await readCurrentRegistryVersion(db))
+  if (reservedRegistryVersion === null) throw new Error('Employer registry state is missing')
+  assertText(reservedRegistryVersion, 'registryVersion')
   const id = createId()
   assertText(id, 'refresh run id')
   const boardRows = employers.map((employer) => ({
@@ -449,25 +520,32 @@ export async function reserveRefreshRun(
     provider: employer.board.provider,
     boardId: boardId(employer),
   }))
-  // Reserve D1 queries for the active-run read, run and dispatch inserts,
-  // created-run read, uniqueness-race recovery, and producer dispatch reads.
-  const boardChunks = serializeD1Chunks(boardRows, 1, 6, 'approved employer registry')
+  // The migration-owned dispatch trigger and INSERT RETURNING keep reservation
+  // to one run statement plus one statement per JSON board chunk.
+  const boardChunks = serializeD1Chunks(boardRows, 1, 4, 'approved employer registry')
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
         `INSERT INTO refresh_runs (
            id, source, state, expected_count, settled_count, successful_count,
-           failed_count, created_at, started_at
-         ) VALUES (?, ?, 'running', ?, 0, 0, 0, ?, ?)`,
+           failed_count, created_at, started_at, registry_version
+         )
+         SELECT ?, ?, 'running', ?, 0, 0, 0, ?, ?, registry.registry_version
+         FROM registry_state AS registry
+         WHERE registry.singleton_id = 1
+           AND registry.registry_version = ?
+           AND registry.employer_count = ?
+         RETURNING *`,
       )
-      .bind(id, source, employers.length, now, now),
-    db
-      .prepare(
-        `INSERT INTO refresh_run_dispatch (
-           run_id, state, claim_token, lease_expires_at, dispatched_at
-         ) VALUES (?, 'pending', NULL, NULL, NULL)`,
-      )
-      .bind(id),
+      .bind(
+        id,
+        source,
+        employers.length,
+        now,
+        now,
+        reservedRegistryVersion,
+        employers.length,
+      ),
   ]
   for (const boardChunk of boardChunks) {
     statements.push(
@@ -490,16 +568,25 @@ export async function reserveRefreshRun(
     )
   }
 
+  let results: D1Result[]
   try {
-    await db.batch(statements)
+    results = await db.batch(statements)
   } catch (error) {
     const winner = await readActiveRun(db)
     if (winner !== null) return { run: winner, created: false }
+    if ((await readCurrentRegistryVersion(db)) !== reservedRegistryVersion) {
+      throw new RegistrySnapshotChangedError()
+    }
     throw error
   }
 
-  const created = await db.prepare('SELECT * FROM refresh_runs WHERE id = ?').bind(id).first()
-  if (created === null) throw new Error(`Refresh run ${id} was not created`)
+  const created = results[0]?.results[0] as Record<string, unknown> | undefined
+  if (created === undefined) {
+    if ((await readCurrentRegistryVersion(db)) !== reservedRegistryVersion) {
+      throw new RegistrySnapshotChangedError()
+    }
+    throw new Error(`Refresh run ${id} was not created`)
+  }
   return { run: mapRefreshRun(created), created: true }
 }
 
@@ -509,8 +596,9 @@ export async function createOrReuseRefreshRun(
   registry: readonly ApprovedEmployer[],
   now = new Date().toISOString(),
   createId = (): string => crypto.randomUUID(),
+  registryVersion?: string,
 ): Promise<RefreshRun> {
-  return (await reserveRefreshRun(db, source, registry, now, createId)).run
+  return (await reserveRefreshRun(db, source, registry, now, createId, registryVersion)).run
 }
 
 export async function claimRefreshRunDispatch(
@@ -542,8 +630,10 @@ export async function claimRefreshRunDispatch(
          )
          AND EXISTS (
            SELECT 1
-           FROM refresh_runs
-           WHERE id = ? AND state IN ('queued', 'running')
+           FROM refresh_runs AS refresh
+           WHERE refresh.id = ?
+             AND refresh.state IN ('queued', 'running')
+             AND ${currentRegistryRunGuard('refresh')}
          )`,
     )
     .bind(token, leaseExpiresAt, runId, now, runId)
@@ -577,6 +667,13 @@ export async function listUnsentRefreshQueueOutbox(
            WHERE dispatch.run_id = outbox.run_id
              AND dispatch.state = 'sending'
              AND dispatch.claim_token = ?
+         )
+         AND EXISTS (
+           SELECT 1
+           FROM refresh_runs AS refresh
+           WHERE refresh.id = outbox.run_id
+             AND refresh.state IN ('queued', 'running')
+             AND ${currentRegistryRunGuard('refresh')}
          )
        ORDER BY outbox.sequence, outbox.company_id
        LIMIT ?`,
@@ -622,14 +719,28 @@ export async function markRefreshQueueOutboxSent(
              WHERE dispatch.run_id = refresh_queue_outbox.run_id
                AND dispatch.state = 'sending'
                AND dispatch.claim_token = ?
+           )
+           AND EXISTS (
+             SELECT 1
+             FROM refresh_runs AS refresh
+             WHERE refresh.id = refresh_queue_outbox.run_id
+               AND refresh.state IN ('queued', 'running')
+               AND ${currentRegistryRunGuard('refresh')}
            )`,
       )
       .bind(now, runId, serializedCompanyIds, claimToken),
     db
       .prepare(
         `UPDATE refresh_run_dispatch
-         SET lease_expires_at = ?
-         WHERE run_id = ? AND state = 'sending' AND claim_token = ?`,
+        SET lease_expires_at = ?
+        WHERE run_id = ? AND state = 'sending' AND claim_token = ?
+          AND EXISTS (
+            SELECT 1
+            FROM refresh_runs AS refresh
+            WHERE refresh.id = refresh_run_dispatch.run_id
+              AND refresh.state IN ('queued', 'running')
+              AND ${currentRegistryRunGuard('refresh')}
+          )`,
       )
       .bind(leaseExpiresAt, runId, claimToken),
   ])
@@ -660,6 +771,13 @@ export async function completeRefreshRunDispatch(
            FROM refresh_queue_outbox AS outbox
            WHERE outbox.run_id = refresh_run_dispatch.run_id
              AND outbox.sent_at IS NULL
+         )
+         AND EXISTS (
+           SELECT 1
+           FROM refresh_runs AS refresh
+           WHERE refresh.id = refresh_run_dispatch.run_id
+             AND refresh.state IN ('queued', 'running')
+             AND ${currentRegistryRunGuard('refresh')}
          )`,
     )
     .bind(now, runId, claimToken)
@@ -766,12 +884,17 @@ export async function claimBoardRunForConsumer(
              (state = 'running' AND lease_expires_at <= ?)
            )
            AND EXISTS (
-             SELECT 1 FROM refresh_runs
-             WHERE id = ? AND state = 'running'
+             SELECT 1 FROM refresh_runs AS refresh
+             WHERE refresh.id = ?
+               AND refresh.state = 'running'
+               AND ${currentRegistryRunGuard('refresh')}
            )
            AND EXISTS (
              SELECT 1 FROM registry_employers AS registry
              WHERE registry.company_id = board_runs.company_id
+               AND registry.registry_version = (
+                 SELECT registry_version FROM registry_state WHERE singleton_id = 1
+               )
                AND registry.provider = board_runs.provider
                AND registry.board_id = board_runs.board_id
            )`,
@@ -791,11 +914,15 @@ export async function claimBoardRunForConsumer(
       .prepare(
         `SELECT board.state AS board_state, board.lease_expires_at,
                 board.provider, board.board_id, refresh.state AS refresh_state,
+                refresh.registry_version AS refresh_registry_version,
+                current_state.registry_version AS current_registry_version,
+                registry.registry_version AS employer_registry_version,
                 registry.provider AS current_provider,
                 registry.board_id AS current_board_id
          FROM board_runs AS board
          JOIN refresh_runs AS refresh ON refresh.id = board.run_id
          LEFT JOIN registry_employers AS registry ON registry.company_id = board.company_id
+         LEFT JOIN registry_state AS current_state ON current_state.singleton_id = 1
          WHERE board.run_id = ? AND board.company_id = ?`,
       )
       .bind(runId, employer.id),
@@ -806,11 +933,18 @@ export async function claimBoardRunForConsumer(
   if (row === undefined) return { status: 'missing' }
   const refreshState = enumValue(row, 'refresh_state', REFRESH_STATES)
   if (refreshState !== 'queued' && refreshState !== 'running') return { status: 'terminal' }
+  const refreshRegistryVersion = stringField(row, 'refresh_registry_version')
+  const currentRegistryVersion = nullableStringField(row, 'current_registry_version')
+  const employerRegistryVersion = nullableStringField(row, 'employer_registry_version')
   const storedProvider = enumValue(row, 'provider', BOARD_PROVIDERS)
   const storedBoardId = stringField(row, 'board_id')
   const currentProvider = nullableStringField(row, 'current_provider')
   const currentBoardId = nullableStringField(row, 'current_board_id')
   if (
+    currentRegistryVersion === null ||
+    employerRegistryVersion === null ||
+    refreshRegistryVersion !== currentRegistryVersion ||
+    employerRegistryVersion !== currentRegistryVersion ||
     currentProvider === null ||
     currentBoardId === null ||
     storedProvider !== currentProvider ||
@@ -874,7 +1008,7 @@ export async function cancelRefreshRunForRegistryDrift(
            AND state IN ('queued', 'running')
            AND EXISTS (
              SELECT 1 FROM refresh_runs
-             WHERE id = ? AND state IN ('queued', 'running')
+             WHERE id = ? AND state IN ('queued', 'running', 'finalizing')
            )`,
       )
       .bind(now, now, runId, runId),
@@ -885,7 +1019,7 @@ export async function cancelRefreshRunForRegistryDrift(
          WHERE run_id = ?
            AND EXISTS (
              SELECT 1 FROM refresh_runs
-             WHERE id = ? AND state IN ('queued', 'running')
+             WHERE id = ? AND state IN ('queued', 'running', 'finalizing')
            )`,
       )
       .bind(now, runId, runId),
@@ -899,7 +1033,7 @@ export async function cancelRefreshRunForRegistryDrift(
          WHERE run_id = ?
            AND EXISTS (
              SELECT 1 FROM refresh_runs
-             WHERE id = ? AND state IN ('queued', 'running')
+             WHERE id = ? AND state IN ('queued', 'running', 'finalizing')
            )`,
       )
       .bind(now, runId, runId),
@@ -923,7 +1057,7 @@ export async function cancelRefreshRunForRegistryDrift(
              published_at = NULL,
              publication_key = NULL,
              publication_version = NULL
-         WHERE id = ? AND state IN ('queued', 'running')`,
+         WHERE id = ? AND state IN ('queued', 'running', 'finalizing')`,
       )
       .bind(now, now, runId),
     db.prepare('SELECT state FROM refresh_runs WHERE id = ?').bind(runId),
@@ -933,7 +1067,7 @@ export async function cancelRefreshRunForRegistryDrift(
   const row = results[4]?.results[0] as Record<string, unknown> | undefined
   if (row === undefined) return { status: 'missing' }
   const state = enumValue(row, 'state', REFRESH_STATES)
-  if (state === 'queued' || state === 'running') {
+  if (state === 'queued' || state === 'running' || state === 'finalizing') {
     throw new Error(`Could not cancel stale refresh run ${runId}`)
   }
   return { status: 'terminal' }
@@ -996,6 +1130,7 @@ export async function applySuccessfulBoard(
       AND claimed.provider = ?
       AND claimed.board_id = ?
       AND refresh.state = 'running'
+      AND ${currentRegistryRunGuard('refresh')}
   )`
   const jobRows = jobs.map(({ job, decision }) => ({
     id: job.id,
@@ -1209,6 +1344,7 @@ export async function applySuccessfulBoard(
              successful_count = successful_count + 1
          WHERE id = ?
            AND state = 'running'
+           AND ${currentRegistryRunGuard('refresh_runs')}
            AND EXISTS (
              SELECT 1 FROM board_runs
              WHERE run_id = ? AND company_id = ? AND state = 'running'
@@ -1234,7 +1370,10 @@ export async function applySuccessfulBoard(
            AND provider = ?
            AND board_id = ?
            AND EXISTS (
-             SELECT 1 FROM refresh_runs WHERE id = ? AND state = 'running'
+             SELECT 1 FROM refresh_runs AS refresh
+             WHERE refresh.id = ?
+               AND refresh.state = 'running'
+               AND ${currentRegistryRunGuard('refresh')}
            )`,
       )
       .bind(
@@ -1284,6 +1423,7 @@ export async function applyFailedBoard(
       AND pending.provider = ?
       AND pending.board_id = ?
       AND refresh.state = 'running'
+      AND ${currentRegistryRunGuard('refresh')}
   )`
 
   const results = await db.batch([
@@ -1347,6 +1487,7 @@ export async function applyFailedBoard(
              failed_count = failed_count + 1
          WHERE id = ?
            AND state = 'running'
+           AND ${currentRegistryRunGuard('refresh_runs')}
            AND EXISTS (
              SELECT 1 FROM board_runs
              WHERE run_id = ?
@@ -1376,7 +1517,10 @@ export async function applyFailedBoard(
            AND provider = ?
            AND board_id = ?
            AND EXISTS (
-             SELECT 1 FROM refresh_runs WHERE id = ? AND state = 'running'
+             SELECT 1 FROM refresh_runs AS refresh
+             WHERE refresh.id = ?
+               AND refresh.state = 'running'
+               AND ${currentRegistryRunGuard('refresh')}
            )`,
       )
       .bind(
@@ -1407,7 +1551,8 @@ export async function claimRunFinalization(
        SET state = 'finalizing'
        WHERE id = ?
          AND state = 'running'
-         AND settled_count = expected_count`,
+         AND settled_count = expected_count
+         AND ${currentRegistryRunGuard('refresh_runs')}`,
     )
     .bind(runId)
     .run()
@@ -1601,10 +1746,11 @@ export async function commitPublication(
          SELECT 1, ?, ?, ?, ?, ?, ?
          WHERE EXISTS (
            SELECT 1
-           FROM refresh_runs
-           WHERE id = ?
-             AND state = 'finalizing'
-             AND settled_count = expected_count
+           FROM refresh_runs AS refresh
+           WHERE refresh.id = ?
+             AND refresh.state = 'finalizing'
+             AND refresh.settled_count = refresh.expected_count
+             AND ${currentRegistryRunGuard('refresh')}
          )
          ON CONFLICT(singleton_id) DO UPDATE SET
            current_kv_key = excluded.current_kv_key,
@@ -1630,10 +1776,11 @@ export async function commitPublication(
          WHERE singleton_id = 1
            AND EXISTS (
              SELECT 1
-             FROM refresh_runs
-             WHERE id = ?
-               AND state = 'finalizing'
-               AND settled_count = expected_count
+             FROM refresh_runs AS refresh
+             WHERE refresh.id = ?
+               AND refresh.state = 'finalizing'
+               AND refresh.settled_count = refresh.expected_count
+               AND ${currentRegistryRunGuard('refresh')}
            )`,
       )
       .bind(metadata.placeGeneration, metadata.runId),
@@ -1647,7 +1794,8 @@ export async function commitPublication(
              publication_version = ?
          WHERE id = ?
            AND state = 'finalizing'
-           AND settled_count = expected_count`,
+           AND settled_count = expected_count
+           AND ${currentRegistryRunGuard('refresh_runs')}`,
       )
       .bind(
         metadata.generatedAt,

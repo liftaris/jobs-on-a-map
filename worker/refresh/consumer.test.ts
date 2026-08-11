@@ -529,12 +529,12 @@ describe('refresh Queue producer', () => {
     expect(batches.flat().every(({ contentType }) => contentType === 'json')).toBe(true)
   })
 
-  it('dispatches the 1000-employer maximum within the 50-query D1 budget', async () => {
-    expect(MAX_APPROVED_EMPLOYER_COUNT).toBe(1_000)
+  it('dispatches the recovery-safe employer maximum within the 50-query D1 budget', async () => {
+    expect(MAX_APPROVED_EMPLOYER_COUNT).toBe(300)
     const registry = Array.from({ length: MAX_APPROVED_EMPLOYER_COUNT }, (_, index) =>
       employer(`budget-${String(index + 1).padStart(4, '0')}`, index + 1),
     )
-    await replaceEmployerRegistry(env.DB, registry, 'test-budget-1000', '2026-08-07')
+    await replaceEmployerRegistry(env.DB, registry, 'test-budget-maximum', '2026-08-07')
     const counted = countingDatabase(env.DB)
     const batchSizes: number[] = []
     const queue = {
@@ -547,30 +547,73 @@ describe('refresh Queue producer', () => {
       startRefreshRun(
         { DB: counted.db, JOB_REFRESH_QUEUE: queue },
         'test',
-        { now: T0, createId: () => 'run-budget-1000' },
+        { now: T0, createId: () => 'run-budget-maximum' },
       ),
     ).resolves.toEqual({
       status: 'queued',
-      runId: 'run-budget-1000',
+      runId: 'run-budget-maximum',
       queuedCount: MAX_APPROVED_EMPLOYER_COUNT,
     })
-    expect(batchSizes).toEqual(Array.from({ length: 10 }, () => 100))
-    expect(counted.counter.count).toBe(48)
+    expect(batchSizes).toEqual(Array.from({ length: 3 }, () => 100))
+    expect(counted.counter.count).toBeLessThanOrEqual(50)
   })
 
-  it('rejects 1001 employers before creating a run or sending a Queue message', async () => {
+  it('keeps last-batch registry-drift replacement within the 50-query D1 budget', async () => {
+    const registry = Array.from({ length: MAX_APPROVED_EMPLOYER_COUNT }, (_, index) =>
+      employer(`recovery-${String(index + 1).padStart(4, '0')}`, index + 1),
+    )
+    await replaceEmployerRegistry(env.DB, registry, 'test-budget-recovery-old', '2026-08-07')
+    const counted = countingDatabase(env.DB)
+    let batchCount = 0
+    const queue = {
+      sendBatch: vi.fn(async (messages: Iterable<MessageSendRequest>) => {
+        Array.from(messages)
+        batchCount += 1
+        if (batchCount === 3) {
+          await replaceEmployerRegistry(
+            env.DB,
+            registry,
+            'test-budget-recovery-current',
+            '2026-08-08',
+          )
+        }
+      }),
+    }
+    let idCount = 0
+    let tokenCount = 0
+
+    await expect(
+      startRefreshRun(
+        { DB: counted.db, JOB_REFRESH_QUEUE: queue },
+        'test',
+        {
+          now: T0,
+          createId: () => `run-budget-recovery-${++idCount}`,
+          createDispatchToken: () => `dispatch-budget-recovery-${++tokenCount}`,
+        },
+      ),
+    ).resolves.toEqual({
+      status: 'queued',
+      runId: 'run-budget-recovery-2',
+      queuedCount: MAX_APPROVED_EMPLOYER_COUNT,
+    })
+    expect(batchCount).toBe(6)
+    expect(counted.counter.count).toBeLessThanOrEqual(50)
+  })
+
+  it('rejects one employer above the recovery-safe maximum before mutation or Queue send', async () => {
     const registry = Array.from({ length: MAX_APPROVED_EMPLOYER_COUNT + 1 }, (_, index) =>
       employer(`overflow-${String(index + 1).padStart(4, '0')}`, index + 1),
     )
-    await replaceEmployerRegistry(env.DB, registry, 'test-budget-1001', '2026-08-07')
+    await replaceEmployerRegistry(env.DB, registry, 'test-budget-overflow', '2026-08-07')
     const queue = { sendBatch: vi.fn() }
 
     await expect(
       startRefreshRun({ DB: env.DB, JOB_REFRESH_QUEUE: queue }, 'test', {
         now: T0,
-        createId: () => 'run-budget-1001',
+        createId: () => 'run-budget-overflow',
       }),
-    ).rejects.toThrow('Approved employer registry exceeds maximum count of 1000')
+    ).rejects.toThrow('Approved employer registry exceeds maximum count of 300')
     expect(queue.sendBatch).not.toHaveBeenCalled()
     expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM refresh_runs').first<number>('count')).toBe(0)
   })
@@ -1049,6 +1092,85 @@ describe('refresh Queue consumer', () => {
     expect(queue.sent).toEqual([
       { runId: 'run-consumer-identity-current', companyId: current.id },
     ])
+  })
+
+  it('cancels a registry version that changes after claim but before settlement', async () => {
+    const alpha = employer('alpha', 1)
+    await createRun([alpha], 'run-registry-drift-during-fetch')
+    const queued = message({ runId: 'run-registry-drift-during-fetch', companyId: alpha.id })
+    const publish = vi.fn()
+
+    await consumeRefreshMessage(
+      queued,
+      { DB: env.DB },
+      dependencies(
+        [alpha],
+        async () => {
+          await replaceEmployerRegistry(
+            env.DB,
+            [alpha],
+            'test-registry-drift-during-fetch-current',
+            '2026-08-08',
+          )
+          return snapshot(alpha)
+        },
+        { publishFinalizedRun: publish },
+      ),
+    )
+
+    expect(queued.ack).toHaveBeenCalledOnce()
+    expect(queued.retry).not.toHaveBeenCalled()
+    expect(publish).not.toHaveBeenCalled()
+    expect(
+      await env.DB.prepare('SELECT state, settled_count, failed_count FROM refresh_runs WHERE id = ?')
+        .bind('run-registry-drift-during-fetch')
+        .first(),
+    ).toEqual({ state: 'failed', settled_count: 1, failed_count: 1 })
+    expect(
+      await env.DB.prepare('SELECT state, error_code FROM board_runs WHERE run_id = ?')
+        .bind('run-registry-drift-during-fetch')
+        .first(),
+    ).toEqual({ state: 'failed', error_code: 'registry-drift' })
+    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM board_state').first<number>('count')).toBe(0)
+  })
+
+  it('cancels a finalizing run when the registry changes before publication', async () => {
+    const alpha = employer('alpha', 1)
+    await createRun([alpha], 'run-registry-drift-before-publication')
+    const first = message({ runId: 'run-registry-drift-before-publication', companyId: alpha.id })
+    const publish = vi.fn(async (runId: string) => {
+      await replaceEmployerRegistry(
+        env.DB,
+        [alpha],
+        'test-registry-drift-before-publication-current',
+        '2026-08-08',
+      )
+      await publishFinalizedRunAndSchedulePlaceRefresh(env, runId, {
+        startRefresh: vi.fn(),
+      })
+    })
+    const deps = dependencies([alpha], async () => snapshot(alpha), {
+      publishFinalizedRun: publish,
+    })
+
+    await consumeRefreshMessage(first, { DB: env.DB }, deps)
+    expect(first.retry).toHaveBeenCalledOnce()
+    expect(first.ack).not.toHaveBeenCalled()
+    expect(
+      await env.DB.prepare('SELECT state, publication_key FROM refresh_runs WHERE id = ?')
+        .bind('run-registry-drift-before-publication')
+        .first(),
+    ).toEqual({ state: 'failed', publication_key: null })
+    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM publication_state').first<number>('count')).toBe(0)
+
+    const redelivery = message(
+      { runId: 'run-registry-drift-before-publication', companyId: alpha.id },
+      'message-registry-drift-redelivery',
+    )
+    await consumeRefreshMessage(redelivery, { DB: env.DB }, deps)
+    expect(redelivery.ack).toHaveBeenCalledOnce()
+    expect(redelivery.retry).not.toHaveBeenCalled()
+    expect(publish).toHaveBeenCalledOnce()
   })
 
   it('retries instead of acknowledging when registry-drift cancellation fails', async () => {

@@ -5,6 +5,7 @@ import {
   cancelRefreshRunForRegistryDrift,
   claimBoardRunForConsumer,
   claimRunFinalization,
+  readRefreshRunRegistryStatus,
   readRefreshRunState,
   refreshRunHasBoard,
   releaseBoardRunClaim,
@@ -41,6 +42,7 @@ type RefreshRepository = {
   applyFailedBoard: typeof applyFailedBoard
   releaseBoardRunClaim: typeof releaseBoardRunClaim
   claimRunFinalization: typeof claimRunFinalization
+  readRefreshRunRegistryStatus: typeof readRefreshRunRegistryStatus
   readRefreshRunState: typeof readRefreshRunState
   refreshRunHasBoard: typeof refreshRunHasBoard
 }
@@ -68,6 +70,7 @@ const defaultRepository: RefreshRepository = {
   applyFailedBoard,
   releaseBoardRunClaim,
   claimRunFinalization,
+  readRefreshRunRegistryStatus,
   readRefreshRunState,
   refreshRunHasBoard,
 }
@@ -127,6 +130,16 @@ async function finalizeIfReady(
   }
 
   const state = await repository.readRefreshRunState(db, runId)
+  if (state === 'running') {
+    const registry = await repository.readRefreshRunRegistryStatus(db, runId)
+    if (registry !== null && !registry.current) {
+      const cancelled = await repository.cancelRefreshRunForRegistryDrift(db, runId, now)
+      if (cancelled.status === 'missing') {
+        throw new Error(`Stale refresh run disappeared during cancellation: ${runId}`)
+      }
+      return { wonFinalization, runState: 'failed' }
+    }
+  }
   if (state === 'finalizing') {
     // Re-entering a finalizing run lets Queue retry resume an interrupted
     // idempotent publisher instead of stranding the run after the claim.
@@ -215,6 +228,30 @@ async function finishRegistryDriftMessage(
     companyId: queueMessage.companyId,
     status: cancellation.status,
   })
+}
+
+async function finishIfRegistryStale(
+  message: RefreshMessageHandle,
+  environment: RefreshConsumerEnvironment,
+  queueMessage: RefreshQueueMessage,
+  dependencies: RefreshConsumerDependencies,
+  repository: RefreshRepository,
+  logger: StructuredLogger,
+): Promise<boolean> {
+  const status = await repository.readRefreshRunRegistryStatus(
+    environment.DB,
+    queueMessage.runId,
+  )
+  if (status === null || status.current) return false
+  await finishRegistryDriftMessage(
+    message,
+    environment,
+    queueMessage,
+    dependencies,
+    repository,
+    logger,
+  )
+  return true
 }
 
 export async function consumeRefreshMessage(
@@ -342,6 +379,18 @@ export async function consumeRefreshMessage(
         now(dependencies.now),
       )
       if (!applied) {
+        if (
+          await finishIfRegistryStale(
+            message,
+            environment,
+            queueMessage,
+            dependencies,
+            repository,
+            logger,
+          )
+        ) {
+          return
+        }
         await finishTerminalMessage(
           message,
           environment,
@@ -374,6 +423,18 @@ export async function consumeRefreshMessage(
         now(dependencies.now),
       )
       if (!applied) {
+        if (
+          await finishIfRegistryStale(
+            message,
+            environment,
+            queueMessage,
+            dependencies,
+            repository,
+            logger,
+          )
+        ) {
+          return
+        }
         await finishTerminalMessage(
           message,
           environment,

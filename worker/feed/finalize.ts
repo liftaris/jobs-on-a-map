@@ -3,6 +3,10 @@ import {
   type PlacePublicationGeneration,
 } from '../places/repository'
 import {
+  cancelRefreshRunForRegistryDrift,
+  readRefreshRunRegistryStatus,
+} from '../db/repository'
+import {
   startRefreshRun,
   type RefreshRunEnvironment,
   type StartRefreshRunResult,
@@ -21,6 +25,8 @@ type PlaceRefreshSchedulingDependencies = {
 
 type FinalizedPublicationDependencies = PlaceRefreshSchedulingDependencies & {
   publish?: typeof publishFinalizedRun
+  readRunRegistryStatus?: typeof readRefreshRunRegistryStatus
+  cancelStaleRun?: typeof cancelRefreshRunForRegistryDrift
 }
 
 export async function schedulePendingPlaceRefresh(
@@ -39,6 +45,24 @@ export async function publishFinalizedRunAndSchedulePlaceRefresh(
   dependencies: FinalizedPublicationDependencies = {},
 ): Promise<void> {
   const publish = dependencies.publish ?? publishFinalizedRun
-  await publish(environment, runId)
+  try {
+    await publish(environment, runId)
+  } catch (error) {
+    const readStatus = dependencies.readRunRegistryStatus ?? readRefreshRunRegistryStatus
+    const status = await readStatus(environment.DB, runId)
+    if (
+      status !== null &&
+      !status.current &&
+      (status.state === 'queued' ||
+        status.state === 'running' ||
+        status.state === 'finalizing')
+    ) {
+      await (dependencies.cancelStaleRun ?? cancelRefreshRunForRegistryDrift)(
+        environment.DB,
+        runId,
+      )
+    }
+    throw error
+  }
   await schedulePendingPlaceRefresh(environment, dependencies)
 }
