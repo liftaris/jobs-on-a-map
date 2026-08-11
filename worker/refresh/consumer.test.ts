@@ -6,6 +6,7 @@ import type { ApprovedEmployer, LocationOverride } from '../../src/data/registry
 import { classifyRole } from '../../src/data/roles/classifier'
 import type { Job } from '../../src/data/types'
 import {
+  applyFailedBoard,
   applySuccessfulBoard,
   claimBoardRun,
   claimRunFinalization,
@@ -14,19 +15,22 @@ import {
 } from '../db/repository'
 import { replaceEmployerRegistry } from '../db/registry-repository'
 import type { ClassifiedJob } from '../db/types'
+import { publishFinalizedRunAndSchedulePlaceRefresh } from '../feed/finalize'
+import { publishFinalizedRun, type PublishedFeed } from '../feed/publish'
 import { type OperationScheduler, providerJobIdFromNormalizedJobId } from './fetch-board'
 import {
   consumeRefreshMessage,
   type RefreshConsumerDependencies,
   type RefreshMessageHandle,
 } from './consumer'
-import { parseRefreshQueueMessage } from './message'
+import { parseRefreshQueueMessage, type RefreshQueueMessage } from './message'
 import { startRefreshRun } from './run'
 
 const T0 = '2026-08-06T10:00:00.000Z'
 const T1 = '2026-08-06T10:01:00.000Z'
 const T2 = '2026-08-06T10:02:00.000Z'
 const T3 = '2026-08-06T10:03:00.000Z'
+const T4 = '2026-08-06T10:04:00.000Z'
 
 function employer(
   id: string,
@@ -149,6 +153,18 @@ function immediateScheduler(): OperationScheduler {
     wait: vi.fn(async () => undefined),
     setDeadline: vi.fn(() => 1),
     clearDeadline: vi.fn(),
+  }
+}
+
+function recordingQueue() {
+  const sent: RefreshQueueMessage[] = []
+  return {
+    binding: {
+      sendBatch: vi.fn(async (messages: Iterable<MessageSendRequest<RefreshQueueMessage>>) => {
+        for (const request of messages) sent.push(request.body)
+      }),
+    },
+    sent,
   }
 }
 
@@ -290,6 +306,149 @@ describe('refresh Queue producer', () => {
     ).resolves.toEqual({ status: 'empty-registry', queuedCount: 0 })
     expect(queue.sendBatch).not.toHaveBeenCalled()
     expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM refresh_runs').first<number>('count')).toBe(0)
+  })
+
+  it('reuses a sequential start without sending the active run board messages again', async () => {
+    const registry = [employer('alpha', 1), employer('beta', 2)]
+    const queue = recordingQueue()
+    await replaceEmployerRegistry(env.DB, registry, 'test-sequential-reuse', '2026-08-07')
+
+    const first = await startRefreshRun(
+      { DB: env.DB, JOB_REFRESH_QUEUE: queue.binding },
+      'scheduled',
+      { now: T0, createId: () => 'run-sequential' },
+    )
+    const second = await startRefreshRun(
+      { DB: env.DB, JOB_REFRESH_QUEUE: queue.binding },
+      'places-selection',
+      { now: T1, createId: () => 'run-unused' },
+    )
+
+    expect(first).toEqual({ status: 'queued', runId: 'run-sequential', queuedCount: 2 })
+    expect(second).toEqual({ status: 'reused', runId: 'run-sequential', queuedCount: 0 })
+    expect(queue.binding.sendBatch).toHaveBeenCalledOnce()
+    expect(queue.sent).toEqual(
+      registry.map((company) => ({ runId: 'run-sequential', companyId: company.id })),
+    )
+  })
+
+  it('dispatches one registry copy when concurrent starts race without an active run', async () => {
+    const registry = [employer('alpha', 1), employer('beta', 2)]
+    const queue = recordingQueue()
+    await replaceEmployerRegistry(env.DB, registry, 'test-concurrent-start', '2026-08-07')
+
+    const results = await Promise.all([
+      startRefreshRun(
+        { DB: env.DB, JOB_REFRESH_QUEUE: queue.binding },
+        'request',
+        { now: T0, createId: () => 'run-left' },
+      ),
+      startRefreshRun(
+        { DB: env.DB, JOB_REFRESH_QUEUE: queue.binding },
+        'scheduled',
+        { now: T0, createId: () => 'run-right' },
+      ),
+    ])
+
+    expect(results.map(({ status }) => status).sort()).toEqual(['queued', 'reused'])
+    const runIds = results.flatMap((result) => ('runId' in result ? [result.runId] : []))
+    expect(new Set(runIds).size).toBe(1)
+    expect(results.find(({ status }) => status === 'reused')?.queuedCount).toBe(0)
+    expect(queue.binding.sendBatch).toHaveBeenCalledOnce()
+    expect(queue.sent).toHaveLength(registry.length)
+    expect(queue.sent.map(({ companyId }) => companyId).sort()).toEqual(
+      registry.map(({ id }) => id).sort(),
+    )
+  })
+
+  it('does not duplicate selecting or finalizer retry dispatch for the same follow-up run', async () => {
+    const registry = [employer('alpha', 1), employer('beta', 2)]
+    const queue = recordingQueue()
+    const environment = {
+      DB: env.DB,
+      JOB_FEED: env.JOB_FEED,
+      JOB_REFRESH_QUEUE: queue.binding,
+    }
+    await replaceEmployerRegistry(env.DB, registry, 'test-finalizer-retry', '2026-08-07')
+    await expect(
+      startRefreshRun(environment, 'places-selection', {
+        now: T0,
+        createId: () => 'run-selecting-follow-up',
+      }),
+    ).resolves.toEqual({
+      status: 'queued',
+      runId: 'run-selecting-follow-up',
+      queuedCount: registry.length,
+    })
+    const published: PublishedFeed = {
+      runId: 'run-finalizing-generation-race',
+      key: 'feeds/v2/run-finalizing-generation-race.ndjson',
+      generatedAt: T1,
+      companyCount: 2,
+      jobCount: 0,
+      errorCount: 0,
+      bytes: 256,
+      placeStateChangedDuringPublication: true,
+    }
+    const publish = vi.fn<typeof publishFinalizedRun>(async () => published)
+
+    await Promise.all([
+      publishFinalizedRunAndSchedulePlaceRefresh(environment, published.runId, { publish }),
+      publishFinalizedRunAndSchedulePlaceRefresh(environment, published.runId, { publish }),
+    ])
+
+    expect(publish).toHaveBeenCalledTimes(2)
+    expect(queue.binding.sendBatch).toHaveBeenCalledOnce()
+    expect(queue.sent).toHaveLength(registry.length)
+  })
+
+  it('reuses a finalizing run without sends, then dispatches one new run after it becomes terminal', async () => {
+    const alpha = employer('alpha', 1)
+    await replaceEmployerRegistry(env.DB, [alpha], 'test-finalizing-reuse', '2026-08-07')
+    const oldRun = await createOrReuseRefreshRun(env.DB, 'test', [alpha], T0, () => 'run-finalizing')
+    const claim = await claimBoardRun(env.DB, oldRun.id, alpha.id, T1, 60_000, () => 'claim-finalizing')
+    if (claim === null) throw new Error('Expected old run board claim')
+    expect(
+      await applyFailedBoard(
+        env.DB,
+        oldRun.id,
+        alpha,
+        { code: 'provider-error', message: 'Sanitized provider failure' },
+        claim.token,
+        T2,
+      ),
+    ).toBe(true)
+    expect(await claimRunFinalization(env.DB, oldRun.id, T3)).toBe(true)
+    const queue = recordingQueue()
+
+    await expect(
+      startRefreshRun(
+        { DB: env.DB, JOB_REFRESH_QUEUE: queue.binding },
+        'places-selection',
+        { now: T3, createId: () => 'run-unused' },
+      ),
+    ).resolves.toEqual({ status: 'reused', runId: oldRun.id, queuedCount: 0 })
+    expect(queue.binding.sendBatch).not.toHaveBeenCalled()
+    expect(
+      await commitPublication(env.DB, {
+        runId: oldRun.id,
+        key: `feeds/v2/${oldRun.id}.ndjson`,
+        schemaVersion: 1,
+        generatedAt: T3,
+        totalCompanies: 0,
+        totalJobs: 0,
+      }),
+    ).toBe(true)
+
+    await expect(
+      startRefreshRun(
+        { DB: env.DB, JOB_REFRESH_QUEUE: queue.binding },
+        'scheduled',
+        { now: T4, createId: () => 'run-after-terminal' },
+      ),
+    ).resolves.toEqual({ status: 'queued', runId: 'run-after-terminal', queuedCount: 1 })
+    expect(queue.binding.sendBatch).toHaveBeenCalledOnce()
+    expect(queue.sent).toEqual([{ runId: 'run-after-terminal', companyId: alpha.id }])
   })
 })
 

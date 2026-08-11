@@ -401,16 +401,21 @@ async function readActiveRun(db: D1Database): Promise<RefreshRun | null> {
   return row === null ? null : mapRefreshRun(row)
 }
 
-export async function createOrReuseRefreshRun(
+export type RefreshRunReservation = {
+  run: RefreshRun
+  created: boolean
+}
+
+export async function reserveRefreshRun(
   db: D1Database,
   source: RefreshSource,
   registry: readonly ApprovedEmployer[],
   now = new Date().toISOString(),
   createId = (): string => crypto.randomUUID(),
-): Promise<RefreshRun> {
+): Promise<RefreshRunReservation> {
   assertTimestamp(now, 'now')
   const active = await readActiveRun(db)
-  if (active !== null) return active
+  if (active !== null) return { run: active, created: false }
 
   const employers = sortedRegistry(registry)
   const id = createId()
@@ -459,13 +464,23 @@ export async function createOrReuseRefreshRun(
     await db.batch(statements)
   } catch (error) {
     const winner = await readActiveRun(db)
-    if (winner !== null) return winner
+    if (winner !== null) return { run: winner, created: false }
     throw error
   }
 
   const created = await db.prepare('SELECT * FROM refresh_runs WHERE id = ?').bind(id).first()
   if (created === null) throw new Error(`Refresh run ${id} was not created`)
-  return mapRefreshRun(created)
+  return { run: mapRefreshRun(created), created: true }
+}
+
+export async function createOrReuseRefreshRun(
+  db: D1Database,
+  source: RefreshSource,
+  registry: readonly ApprovedEmployer[],
+  now = new Date().toISOString(),
+  createId = (): string => crypto.randomUUID(),
+): Promise<RefreshRun> {
+  return (await reserveRefreshRun(db, source, registry, now, createId)).run
 }
 
 export async function claimBoardRun(

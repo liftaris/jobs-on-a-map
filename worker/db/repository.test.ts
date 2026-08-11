@@ -13,6 +13,7 @@ import {
   claimRunFinalization,
   commitPublication,
   createOrReuseRefreshRun,
+  reserveRefreshRun,
   listPublishedCompanies,
   listPublishableJobs,
   readColdProgress,
@@ -222,14 +223,16 @@ async function completeSuccessfulRun(
 }
 
 describe('D1 refresh repository', () => {
-  it('concurrently creates or reuses one active run and preserves registry sequences', async () => {
+  it('atomically reports one created reservation under concurrency and preserves registry sequences', async () => {
     const registry = [employer('later', 20), employer('earlier', 10)]
     await replaceEmployerRegistry(env.DB, registry, 'test-concurrent', '2026-08-07')
 
-    const [left, right] = await Promise.all([
-      createOrReuseRefreshRun(env.DB, 'request', registry, T0, () => 'run-left'),
-      createOrReuseRefreshRun(env.DB, 'scheduled', registry, T0, () => 'run-right'),
+    const [leftReservation, rightReservation] = await Promise.all([
+      reserveRefreshRun(env.DB, 'request', registry, T0, () => 'run-left'),
+      reserveRefreshRun(env.DB, 'scheduled', registry, T0, () => 'run-right'),
     ])
+    const left = leftReservation.run
+    const right = rightReservation.run
     const repeated = await createOrReuseRefreshRun(
       env.DB,
       'bootstrap',
@@ -240,6 +243,7 @@ describe('D1 refresh repository', () => {
 
     expect(right.id).toBe(left.id)
     expect(repeated.id).toBe(left.id)
+    expect([leftReservation.created, rightReservation.created].sort()).toEqual([false, true])
 
     const active = await env.DB.prepare(
       "SELECT id FROM refresh_runs WHERE state IN ('queued', 'running', 'finalizing')",

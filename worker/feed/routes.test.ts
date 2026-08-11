@@ -608,6 +608,22 @@ describe('feed routes', () => {
     expect(await response.json()).toEqual({ status: 'queued', runId: 'run-post', queuedCount: 1 })
   })
 
+  it('keeps POST refresh accepted when the active run is reused without another dispatch', async () => {
+    const startRun = vi.fn(async () => ({
+      status: 'reused' as const,
+      runId: 'run-active',
+      queuedCount: 0 as const,
+    }))
+    const response = await handleRefreshRequest(
+      new Request('https://joam.test/api/jobs/refresh', { method: 'POST' }),
+      { DB: env.DB, JOB_REFRESH_QUEUE: queueBinding() },
+      { startRun },
+    )
+
+    expect(response.status).toBe(202)
+    expect(await response.json()).toEqual({ status: 'reused', runId: 'run-active', queuedCount: 0 })
+  })
+
   it('returns a complete empty feed without creating a run for an empty registry', async () => {
     const startRun = vi.fn(async () => ({ status: 'empty-registry' as const, queuedCount: 0 as const }))
     const response = await handleFeedRequest(

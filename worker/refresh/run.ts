@@ -1,5 +1,5 @@
 import { getBoardIdentity } from '../../src/data/job-boards/adapters'
-import { createOrReuseRefreshRun } from '../db/repository'
+import { reserveRefreshRun } from '../db/repository'
 import { listRegistryEmployers } from '../db/registry-repository'
 import type { RefreshSource } from '../db/types'
 import type { RefreshQueueMessage } from './message'
@@ -19,6 +19,7 @@ export type RefreshRunEnvironment = {
 export type StartRefreshRunResult =
   | { status: 'empty-registry'; queuedCount: 0 }
   | { status: 'queued'; runId: string; queuedCount: number }
+  | { status: 'reused'; runId: string; queuedCount: 0 }
 
 export type StartRefreshSource = RefreshSource | 'places-selection'
 
@@ -52,13 +53,17 @@ export async function startRefreshRun(
   }
 
   const durableSource: RefreshSource = source === 'places-selection' ? 'scheduled' : source
-  const run = await createOrReuseRefreshRun(
+  const reservation = await reserveRefreshRun(
     environment.DB,
     durableSource,
     approvedRegistry,
     options.now,
     options.createId,
   )
+  const run = reservation.run
+  if (!reservation.created) {
+    return { status: 'reused', runId: run.id, queuedCount: 0 }
+  }
   const queued = await environment.DB.prepare(
     `SELECT company_id, provider, board_id
      FROM board_runs

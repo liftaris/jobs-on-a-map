@@ -175,7 +175,7 @@ export async function handleRefreshRequest(
   const startRun = dependencies.startRun ?? startRefreshRun
   const result = await startRun(environment, 'request')
   return Response.json(result, {
-    status: result.status === 'queued' ? 202 : 200,
+    status: result.status === 'empty-registry' ? 200 : 202,
     headers: { 'Cache-Control': 'no-store' },
   })
 }

@@ -797,4 +797,31 @@ describe('scheduled Worker orchestration', () => {
       'private refresh failure detail',
     )
   })
+
+  it('logs a reused refresh run with its truthful zero dispatch count', async () => {
+    const capture = contextCapture()
+    const logger = { info: vi.fn(), error: vi.fn() }
+
+    scheduleRefreshAndPlaces(env as Env, capture.context, {
+      startRefresh: vi.fn<typeof startRefreshRun>(async () => ({
+        status: 'reused' as const,
+        runId: 'refresh-run-active',
+        queuedCount: 0 as const,
+      })),
+      runPlaces: vi.fn<typeof runNextPlaceLookup>(async () => ({ status: 'disabled' as const })),
+      logger,
+    })
+    await expect(capture.pending()).resolves.toBeUndefined()
+
+    expect(parseLoggedJson(logger.info)).toEqual([
+      {
+        event: 'refresh-run-scheduled',
+        status: 'reused',
+        queuedCount: 0,
+        runId: 'refresh-run-active',
+      },
+      { event: 'places-lookup-scheduled', status: 'disabled' },
+    ])
+    expect(logger.error).not.toHaveBeenCalled()
+  })
 })
