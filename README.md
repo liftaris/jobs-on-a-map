@@ -52,7 +52,11 @@ VITE_GOOGLE_MAPS_API_KEY=...
 VITE_GOOGLE_MAPS_ID=...
 ```
 
-The Google Cloud project must have the Maps JavaScript API, Places API (New), and Aerial View API enabled. Restrict the browser key by HTTP referrer and allow only those APIs. Standard Vitest and Playwright runs use explicit zero-network map and Aerial View adapters plus a zero-network Places photo test mode, so they do not require credentials or issue Google requests.
+The browser key's Google Cloud project must have the Maps JavaScript API, Places API (New), and Aerial View API enabled. Restrict that key by HTTP referrer and allow only those APIs. Standard Vitest and Playwright runs use explicit zero-network map and Aerial View adapters plus a zero-network Places photo test mode, so they do not require credentials or issue Google requests.
+
+`GOOGLE_PLACES_API_KEY` is a separate, optional Worker-only secret for bounded office Place ID lookup. Its local name-only template is `.dev.vars.example`. Actual `.dev.vars*` secret files are ignored by Git (with the checked-in template as the explicit exception). Leave the binding absent or empty for normal credential-free development; the Worker then performs zero Places lookups. If local lookup is intentionally enabled, copy the template to `.dev.vars` and set the Worker key there—never reuse or expose the browser key.
+
+Production Places lookup enablement remains intentionally absent pending Kaio's billing-account and terms review. This repository does not configure production secrets or deployment for it. Only after Kaio explicitly authorizes production configuration, set the Worker secret interactively with `bunx wrangler secret put GOOGLE_PLACES_API_KEY --config wrangler.jsonc`; do not run that command before authorization.
 
 Aerial View media, its short-lived signed URLs, and Google Places photos with their author attribution are runtime-only and are never persisted. An available flyover autoplays muted and inline, retains native controls, and does not loop.
 

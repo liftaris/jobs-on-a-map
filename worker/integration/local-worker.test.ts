@@ -9,16 +9,26 @@ import { buildColdFeedSegment } from '../feed/cold-stream'
 import { replaceEmployerRegistry } from '../db/registry-repository'
 import { publishFinalizedRun } from '../feed/publish'
 import { handleFeedRequest } from '../feed/routes'
+import { lookupCompanyPlace } from '../places/client'
+import { runNextPlaceLookup } from '../places/run'
 import { consumeRefreshMessage, type RefreshMessageHandle } from '../refresh/consumer'
 import type { RefreshQueueMessage } from '../refresh/message'
 import { startRefreshRun } from '../refresh/run'
-import {
-  completePlaceRunWithSelection,
-  reserveNextPlaceRun,
-} from '../places/repository'
 
 const T0 = '2026-08-07T02:00:00.000Z'
 const T1 = '2026-08-07T02:01:00.000Z'
+const SELECTED_PLACE_ID = 'opaque-place-alpha-task6'
+const SHADOWED_PLACE_ID = 'opaque-place-beta-shadowed-task6'
+const SYNTHETIC_WORKER_KEY = 'synthetic-worker-key-task6'
+const PROVIDER_CANARIES = {
+  displayName: 'Alpha CANARY_DISPLAY_TASK6 Incorporated',
+  formattedAddress: '9187 Canary Address Avenue, New York, NY 10001',
+  latitude: 40.7123456789,
+  longitude: -74.0123456789,
+  websiteUri: 'https://alpha.example/CANARY_WEBSITE_TASK6',
+  typesText: 'CANARY_TYPES_TASK6',
+  rawBodyText: 'CANARY_RAW_BODY_TASK6',
+} as const
 
 function employer(id: string, sequence: number): ApprovedEmployer {
   return {
@@ -111,48 +121,225 @@ function message(body: RefreshQueueMessage): RefreshMessageHandle {
   return { id: `message-${body.companyId}`, body, ack: vi.fn(), retry: vi.fn() }
 }
 
+type FeedCompanyRecord = {
+  type: 'company'
+  company: Record<string, unknown>
+}
+
+function companyRecord(records: readonly unknown[], companyId: string): FeedCompanyRecord {
+  const record = records.find(
+    (candidate): candidate is FeedCompanyRecord =>
+      typeof candidate === 'object' &&
+      candidate !== null &&
+      'type' in candidate &&
+      candidate.type === 'company' &&
+      'company' in candidate &&
+      typeof candidate.company === 'object' &&
+      candidate.company !== null &&
+      'id' in candidate.company &&
+      candidate.company.id === companyId,
+  )
+  if (record === undefined) throw new Error(`Missing company feed record: ${companyId}`)
+  return record
+}
+
+type D1Cell = {
+  table: string
+  column: string
+  value: unknown
+}
+
+async function readD1Snapshot(db: D1Database): Promise<{
+  schemas: { name: string; sql: string | null }[]
+  cells: D1Cell[]
+}> {
+  const schemaResult = await db
+    .prepare(
+      `SELECT name, sql
+       FROM sqlite_schema
+       WHERE type = 'table'
+         AND name NOT LIKE 'sqlite_%'
+         AND name <> '_cf_METADATA'
+       ORDER BY name`,
+    )
+    .all<{ name: string; sql: string | null }>()
+  const cells: D1Cell[] = []
+  for (const table of schemaResult.results) {
+    const quotedTableName = table.name.replaceAll('"', '""')
+    const rows = await db
+      .prepare(`SELECT * FROM "${quotedTableName}"`)
+      .all<Record<string, unknown>>()
+    for (const row of rows.results) {
+      for (const [column, value] of Object.entries(row)) {
+        cells.push({ table: table.name, column, value })
+      }
+    }
+  }
+  return { schemas: schemaResult.results, cells }
+}
+
+type KvSnapshotEntry = {
+  name: string
+  expiration?: number
+  listedMetadata?: unknown
+  objectMetadata: unknown
+  body: string | null
+}
+
+async function readKvSnapshot(kv: KVNamespace): Promise<KvSnapshotEntry[]> {
+  const entries: KvSnapshotEntry[] = []
+  let cursor: string | undefined
+  do {
+    const page = await kv.list({ ...(cursor === undefined ? {} : { cursor }) })
+    for (const key of page.keys) {
+      const object = await kv.getWithMetadata<unknown>(key.name, { type: 'arrayBuffer' })
+      entries.push({
+        name: key.name,
+        ...(key.expiration === undefined ? {} : { expiration: key.expiration }),
+        ...(key.metadata === undefined ? {} : { listedMetadata: key.metadata }),
+        objectMetadata: object.metadata,
+        body: object.value === null ? null : new TextDecoder().decode(object.value),
+      })
+    }
+    cursor = page.list_complete ? undefined : page.cursor
+  } while (cursor !== undefined)
+  return entries
+}
+
 describe('local Worker pipeline integration', () => {
-  it('moves controlled Queue work through D1, cold continuation, KV publication, and warm streaming', async () => {
-    const registry = [centroidEmployer('alpha', 10), employer('beta', 20)]
+  it('persists only a synthetic Place ID through lookup, refresh, publication, and warm streaming', async () => {
+    const registry = [centroidEmployer('alpha', 10), centroidEmployer('beta', 20)]
+    const publishedRegistry = [centroidEmployer('alpha', 10), employer('beta', 20)]
     const queued: RefreshQueueMessage[] = []
+    const publishedKeys: string[] = []
     const queue = {
       sendBatch: vi.fn(async (messages: Iterable<MessageSendRequest<RefreshQueueMessage>>) => {
         for (const request of messages) queued.push(request.body)
       }),
     }
     await replaceEmployerRegistry(env.DB, registry, 'integration-registry', '2026-08-07')
-    const placeRun = await reserveNextPlaceRun(
+    let providerCallCount = 0
+    const syntheticFetch = vi.fn(async () => {
+      providerCallCount += 1
+      return Response.json({
+        places: [
+          {
+            id: SELECTED_PLACE_ID,
+            displayName: { text: PROVIDER_CANARIES.displayName, languageCode: 'en' },
+            formattedAddress: PROVIDER_CANARIES.formattedAddress,
+            addressComponents: [
+              { longText: '9187', shortText: '9187', types: ['street_number'] },
+              { longText: 'Canary Address Avenue', types: ['route'] },
+              { longText: 'New York', types: ['locality'] },
+              {
+                longText: 'New York',
+                shortText: 'NY',
+                types: ['administrative_area_level_1'],
+              },
+            ],
+            location: {
+              latitude: PROVIDER_CANARIES.latitude,
+              longitude: PROVIDER_CANARIES.longitude,
+            },
+            businessStatus: 'OPERATIONAL',
+            websiteUri: PROVIDER_CANARIES.websiteUri,
+            primaryType: 'corporate_office',
+            types:
+              providerCallCount === 1
+                ? ['corporate_office', 'establishment', PROVIDER_CANARIES.typesText]
+                : ['corporate_office', 'establishment'],
+          },
+        ],
+        syntheticRawBodyCanary: PROVIDER_CANARIES.rawBodyText,
+      })
+    })
+    const lookup = vi.fn((input: Parameters<typeof lookupCompanyPlace>[0]) =>
+      lookupCompanyPlace(input, { fetch: syntheticFetch }),
+    )
+    const startSelectedRefresh = vi.fn(
+      (
+        environment: Parameters<typeof startRefreshRun>[0],
+        source: Parameters<typeof startRefreshRun>[1],
+      ) =>
+        startRefreshRun(environment, source, {
+          now: T0,
+          createId: () => 'run-local-integration',
+        }),
+    )
+    const placeResult = await runNextPlaceLookup(
+      {
+        DB: env.DB,
+        JOB_REFRESH_QUEUE: queue,
+        GOOGLE_PLACES_API_KEY: SYNTHETIC_WORKER_KEY,
+      },
+      {
+        lookup,
+        now: () => T0,
+        createId: () => 'run-local-place-alpha',
+        startRefresh: startSelectedRefresh,
+      },
+    )
+    expect(placeResult).toEqual({
+      status: 'selected',
+      runId: 'run-local-place-alpha',
+      companyId: 'alpha',
+      attempts: 2,
+      refreshStatus: 'queued',
+    })
+    expect(lookup).toHaveBeenCalledWith({
+      apiKey: SYNTHETIC_WORKER_KEY,
+      companyName: 'alpha Incorporated',
+      companyDomain: 'alpha.example',
+    })
+    expect(syntheticFetch).toHaveBeenCalledTimes(2)
+    expect(startSelectedRefresh).toHaveBeenCalledOnce()
+
+    const shadowedPlaceResult = await runNextPlaceLookup(
+      {
+        DB: env.DB,
+        JOB_REFRESH_QUEUE: queue,
+        GOOGLE_PLACES_API_KEY: SYNTHETIC_WORKER_KEY,
+      },
+      {
+        lookup: vi.fn(async () => ({
+          status: 'selected' as const,
+          placeId: SHADOWED_PLACE_ID,
+          queryVariant: 'office' as const,
+          attempts: 1 as const,
+        })),
+        now: () => T1,
+        createId: () => 'run-local-place-beta',
+        startRefresh: startSelectedRefresh,
+      },
+    )
+    expect(shadowedPlaceResult).toEqual({
+      status: 'selected',
+      runId: 'run-local-place-beta',
+      companyId: 'beta',
+      attempts: 1,
+      refreshStatus: 'reused',
+    })
+    expect(startSelectedRefresh).toHaveBeenCalledTimes(2)
+    await replaceEmployerRegistry(
       env.DB,
-      'test',
-      T0,
-      () => 'run-local-place-alpha',
+      publishedRegistry,
+      'integration-registry',
+      '2026-08-07',
     )
-    expect(placeRun).toMatchObject({ status: 'reserved', run: { companyId: 'alpha' } })
-    if (placeRun.status !== 'reserved') throw new Error('Expected alpha Place reservation')
-    await expect(
-      completePlaceRunWithSelection(env.DB, placeRun.run.id, 'opaque-place-alpha', T1),
-    ).resolves.toMatchObject({ status: 'selected' })
-    const started = await startRefreshRun(
-      { DB: env.DB, JOB_REFRESH_QUEUE: queue },
-      'test',
-      { now: T0, createId: () => 'run-local-integration' },
-    )
-    if (started.status !== 'queued') throw new Error('Expected queued run')
+
+    expect(queued.every(({ runId }) => runId === 'run-local-integration')).toBe(true)
     expect(queued.map(({ companyId }) => companyId)).toEqual(['alpha', 'beta'])
 
-    const fetchBoard = vi.fn(async (_config, company) => {
-      const approved = registry.find(({ id }) => id === company.id)
-      if (!approved) throw new Error('Unknown controlled employer')
-      return snapshot(approved)
-    })
+    const fetchBoard = vi.fn(async (_config, company) => snapshot(company))
     const consume = async (body: RefreshQueueMessage) => {
       const current = message(body)
       await consumeRefreshMessage(current, { DB: env.DB }, {
-        getEmployer: async (_db, companyId) =>
-          registry.find((candidate) => candidate.id === companyId) ?? null,
         fetchBoard,
         now: () => T1,
-        publishFinalizedRun: (runId) => publishFinalizedRun(env, runId).then(() => undefined),
+        publishFinalizedRun: async (runId) => {
+          const published = await publishFinalizedRun(env, runId)
+          publishedKeys.push(published.key)
+        },
         logger: { info: vi.fn(), error: vi.fn() },
       })
       expect(current.ack).toHaveBeenCalledOnce()
@@ -162,7 +349,7 @@ describe('local Worker pipeline integration', () => {
     await consume(queued[0]!)
     const first = await buildColdFeedSegment(
       env.DB,
-      started.runId,
+      'run-local-integration',
       0,
       new AbortController().signal,
       { maxPolls: 1, wait: vi.fn(async () => undefined) },
@@ -173,7 +360,7 @@ describe('local Worker pipeline integration', () => {
     await consume(queued[1]!)
     const second = await buildColdFeedSegment(
       env.DB,
-      started.runId,
+      'run-local-integration',
       first.afterSequence,
       new AbortController().signal,
       { maxPolls: 1, wait: vi.fn(async () => undefined) },
@@ -191,41 +378,76 @@ describe('local Worker pipeline integration', () => {
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line) as unknown)
-    const alphaRecord = warmRecords.find(
-      (record): record is { type: 'company'; company: Record<string, unknown> } =>
-        typeof record === 'object' &&
-        record !== null &&
-        'type' in record &&
-        record.type === 'company' &&
-        'company' in record &&
-        typeof record.company === 'object' &&
-        record.company !== null &&
-        'id' in record.company &&
-        record.company.id === 'alpha',
-    )
+    const alphaRecord = companyRecord(warmRecords, 'alpha')
+    const betaRecord = companyRecord(warmRecords, 'beta')
     expect(warm.status).toBe(200)
     expect(warm.headers.get('X-Job-Feed-Schema')).toBe('3')
     expect(warmRecords.at(0)).toMatchObject({ type: 'feed', schemaVersion: FEED_SCHEMA_VERSION })
-    expect(alphaRecord?.company).toMatchObject({
-      officePlaceId: 'opaque-place-alpha',
+    expect(alphaRecord.company).toMatchObject({
+      officePlaceId: SELECTED_PLACE_ID,
       office: {
         kind: 'borough-centroid',
+        label: 'alpha checked-in Manhattan centroid',
         latitude: 40.7831,
         longitude: -73.9712,
         address: null,
       },
     })
+    expect(betaRecord.company).toMatchObject({
+      office: {
+        kind: 'exact',
+        label: 'beta NYC',
+        latitude: 40.712,
+        longitude: -74.012,
+        address: '20 Broadway, New York, NY 10001',
+      },
+    })
+    expect(betaRecord.company).not.toHaveProperty('officePlaceId')
     expect(warmText).toContain('"companyId":"alpha"')
     expect(warmText).toContain('"companyId":"beta"')
-    for (const forbidden of [
-      'googleAddress',
-      'googleLatitude',
-      'googleLongitude',
-      'googleName',
-      'googlePrimaryType',
-      'googleWebsite',
-    ]) {
-      expect(warmText).not.toContain(forbidden)
+
+    expect(publishedKeys).toHaveLength(1)
+    const publishedKey = publishedKeys[0]
+    if (publishedKey === undefined) throw new Error('Expected one KV publication')
+    const kvSnapshot = await readKvSnapshot(env.JOB_FEED)
+    expect(kvSnapshot.map(({ name }) => name)).toEqual([publishedKey])
+    expect(kvSnapshot[0]?.body).toBe(warmText)
+    const kvText = JSON.stringify(kvSnapshot)
+    expect(kvText.split(SELECTED_PLACE_ID)).toHaveLength(2)
+    expect(kvText).not.toContain(SHADOWED_PLACE_ID)
+
+    const d1Snapshot = await readD1Snapshot(env.DB)
+    for (const placeId of [SELECTED_PLACE_ID, SHADOWED_PLACE_ID]) {
+      const matches = d1Snapshot.cells.filter(({ value }) => String(value).includes(placeId))
+      expect(matches.map(({ table, column }) => `${table}.${column}`).sort()).toEqual([
+        'office_place_runs.selected_place_id',
+        'registry_place_state.place_id',
+      ])
+      expect(matches.every(({ value }) => value === placeId)).toBe(true)
+    }
+    expect(
+      d1Snapshot.cells.find(
+        ({ table, column, value }) =>
+          table === 'office_place_runs' && column === 'state' && value === 'selected',
+      ),
+    ).toBeDefined()
+
+    const d1Text = JSON.stringify(d1Snapshot)
+    const forbiddenProviderValues = [
+      ...Object.values(PROVIDER_CANARIES).map(String),
+      SYNTHETIC_WORKER_KEY,
+      '9187',
+      'Canary Address Avenue',
+      'street_number',
+      'route',
+      'administrative_area_level_1',
+      'OPERATIONAL',
+      'corporate_office',
+      'establishment',
+    ]
+    for (const forbidden of forbiddenProviderValues) {
+      expect(d1Text).not.toContain(forbidden)
+      expect(kvText).not.toContain(forbidden)
     }
     expect(fetchBoard).toHaveBeenCalledTimes(2)
   })

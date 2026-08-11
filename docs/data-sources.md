@@ -6,7 +6,7 @@ The canonical provider posting remains authoritative for availability and full d
 
 ## Generated production registry
 
-`data/curation/employer-seeds.json` is transformed deterministically into `data/registry/employers.json`; `src/data/approved-employer-registry.ts` validates that generated artifact. The current registry contains 37 employers: eight exact anchors and 29 explicit borough centroids. D1 stores the generated registry separately from board refresh state, and Queue production/consumption resolves employers from D1 rather than a compile-time list.
+`data/curation/employer-seeds.json` is transformed deterministically into `data/registry/employers.json`; `src/data/approved-employer-registry.ts` validates that generated artifact. The current registry contains 37 employers: 29 exact anchors and eight explicit borough centroids. D1 stores the generated registry separately from board refresh state, and Queue production/consumption resolves employers from D1 rather than a compile-time list.
 
 Every record has a current supported anonymous board, a representative current NYC technical role with classifier provenance, and an explicit anchor kind/confidence. Exact anchors may be `verified`, `corroborated`, or `likely`. Borough and city centroids never contain a fabricated street address. Logos are optional and missing assets use deterministic monograms.
 
@@ -83,13 +83,21 @@ Checkbook NYC exposes vendor/payee identities but not a general vendor-address f
 
 `scripts/curation/README.md` documents generation, offline/live review, and bounded Common Crawl/DOL commands. `scripts/curation/review-candidates.ts --live` rechecks all 37 board identities and representative roles, exact-address evidence where present, and optional local logo assets.
 
+## Google Places anchor boundary
+
+Google Places supplies one durable provider value: an opaque Place ID for an approved centroid employer. Worker Text Search is bounded to two classified queries, five candidates per query, and the NYC restriction. Display names, formatted addresses, coordinates, websites, types, candidate details, and raw response bodies are transient classification inputs and are not stored in D1 or KV.
+
+The browser may use the Place ID to request live Place details while the Google map is mounted. Those details refine only the mounted Google map surface: resolved coordinates drive marker and camera positioning and can enable Street View. They are not fed back into the list, cards, checked-in registry, D1, or KV. Exact checked-in registry anchors remain authoritative and omit a Place ID from the feed even if stale provider state exists.
+
+A Place anchor identifies neither an office's role nor a relationship between a posting and that office. It does not establish that a job, team, or employee is assigned there, and JOAM does not infer salary, hybrid policy, attendance, commute, or other unsupported job facts from Places data.
+
 ## Testing and map-media boundary
 
-Standard Vitest and Playwright use `VITE_JOB_DATA_TEST_MODE=1` with a compact deterministic fixture. Worker tests use local Miniflare D1, KV, and Queue bindings with both migrations. `bun run test:local-worker` exercises an isolated strict-port Vite/Worker runtime, 22 controlled Queue refreshes, progressive browser rendering, and a 22-company warm KV feed while blocking browser egress.
+Standard Vitest and Playwright use `VITE_JOB_DATA_TEST_MODE=1` with a compact deterministic fixture. Worker tests use local Miniflare D1, KV, and Queue bindings with all checked-in migrations. `bun run test:local-worker` exercises an isolated strict-port Vite/Worker runtime, 22 controlled Queue refreshes, progressive browser rendering, and a 22-company warm KV feed while blocking browser egress.
 
-Google Maps, Street View, Aerial View, and Google Places photos with their author attribution load only at runtime. For an exact office anchor, the Places API (New) lookup first searches by company name plus the curated address. When that yields no usable photo-bearing candidate, it performs an address-only Places Text Search and accepts the first photo-bearing Place within 250 m; it does not validate Place type or require exact formatted-address equality.
+Google Maps, Street View, Aerial View, and Google Places photos with their author attribution load only at runtime. For an exact office anchor, the contextual-photo lookup first searches by company name plus the curated address. When that yields no usable photo-bearing candidate, it performs an address-only Places Text Search and accepts the first photo-bearing Place within 250 m; it does not validate Place type or require exact formatted-address equality.
 
-Because the fallback can resolve to another nearby Place, its imagery is contextual and does not prove the building, employer-controlled space, or any posting, team, or employee assignment. No Place ID, media URI, author-attribution payload, photo, Aerial View media, short-lived signed URL, or other Google media is persisted as evidence, a thumbnail, or application data.
+Because the fallback can resolve to another nearby Place, its imagery is contextual and does not prove the building, employer-controlled space, or any posting, team, or employee assignment. No media URI, author-attribution payload, photo, Aerial View media, short-lived signed URL, or other transient Google detail is persisted as evidence, a thumbnail, or application data.
 
 ## First-party references
 
