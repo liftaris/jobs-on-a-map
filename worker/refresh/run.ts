@@ -20,6 +20,8 @@ export type StartRefreshRunResult =
   | { status: 'empty-registry'; queuedCount: 0 }
   | { status: 'queued'; runId: string; queuedCount: number }
 
+export type StartRefreshSource = RefreshSource | 'places-selection'
+
 type StartRefreshRunOptions = {
   now?: string
   createId?: () => string
@@ -41,7 +43,7 @@ function assertCurrentApprovedBoard(row: QueuedBoardRow, employer: Awaited<Retur
 
 export async function startRefreshRun(
   environment: RefreshRunEnvironment,
-  source: RefreshSource,
+  source: StartRefreshSource,
   options: StartRefreshRunOptions = {},
 ): Promise<StartRefreshRunResult> {
   const approvedRegistry = await listRegistryEmployers(environment.DB)
@@ -49,9 +51,10 @@ export async function startRefreshRun(
     return { status: 'empty-registry', queuedCount: 0 }
   }
 
+  const durableSource: RefreshSource = source === 'places-selection' ? 'scheduled' : source
   const run = await createOrReuseRefreshRun(
     environment.DB,
-    source,
+    durableSource,
     approvedRegistry,
     options.now,
     options.createId,

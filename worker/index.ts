@@ -4,20 +4,9 @@ import {
   handleHealthRequest,
   handleRefreshRequest,
 } from './feed/routes'
+import { scheduleRefreshAndPlaces } from './places/run'
 import { consumeRefreshBatch } from './refresh/consumer'
 import type { RefreshQueueMessage } from './refresh/message'
-import { startRefreshRun } from './refresh/run'
-
-function logScheduledResult(result: Awaited<ReturnType<typeof startRefreshRun>>): void {
-  console.info(
-    JSON.stringify({
-      event: 'refresh-run-scheduled',
-      status: result.status,
-      queuedCount: result.queuedCount,
-      ...('runId' in result ? { runId: result.runId } : {}),
-    }),
-  )
-}
 
 export default {
   fetch(request, env) {
@@ -49,8 +38,6 @@ export default {
   },
 
   scheduled(_controller, env, context) {
-    context.waitUntil(
-      startRefreshRun(env, 'scheduled').then(logScheduledResult),
-    )
+    scheduleRefreshAndPlaces(env, context)
   },
 } satisfies ExportedHandler<Env, RefreshQueueMessage>
