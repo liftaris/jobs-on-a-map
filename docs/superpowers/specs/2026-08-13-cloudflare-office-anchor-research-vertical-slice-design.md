@@ -8,7 +8,7 @@
 
 Build one separate, private Cloudflare research Worker.
 
-The Worker runs one address-specific Think Agent inside one Cloudflare Workflow. The Agent searches the public web through Cloudflare AI Gateway. It reads a small number of selected pages. It returns one typed NYC office-address proposal.
+The Worker runs one address-specific Think Agent inside one Cloudflare Workflow. The Agent searches the public web through the Cloudflare Web Search binding. It reads a small number of selected pages. It returns one typed NYC office-address proposal.
 
 The first pass does not write D1. It does not publish an anchor. It does not change the user interface.
 
@@ -34,7 +34,7 @@ Stage 3 receives a company that stage 2 already registered. The company remains 
 - One `OfficeAnchorResearchAgent`.
 - One `OfficeAnchorResearchWorkflow`.
 - One development-only manual trigger.
-- Cloudflare AI Gateway Web Search.
+- Cloudflare Web Search.
 - Bounded direct fetch of selected evidence pages.
 - One strict office-address result schema.
 - Google Place ID matching as the current anchor option.
@@ -93,10 +93,10 @@ OfficeAnchorResearchWorkflow
         |       +--> search_web
         |       |       |
         |       |       v
-        |       |   AI Gateway Web Search
+        |       |   Cloudflare Web Search
         |       |       |
         |       |       v
-        |       |   upstream provider search
+        |       |   shared web corpus
         |       |
         |       +--> fetch_evidence
         |               |
@@ -211,11 +211,9 @@ The prompt does not define security, budgets, storage, or publication. Code owns
 
 ## Web search
 
-Cloudflare AI Gateway proxies native web-search tools from supported upstream providers. The upstream provider performs the search. AI Gateway applies gateway controls and Unified Billing.[5]
+Cloudflare Web Search provides one shared web corpus through a remote Worker binding. The binding returns discovery metadata and URLs. It does not return page bodies.[15]
 
-Use the OpenAI web-search path for the first pass.
-
-The `search_web` tool calls `env.AI.run()` with a Cloudflare catalog model and the OpenAI `web_search_preview` tool. Cloudflare documents this Worker binding path for `openai/gpt-4o-mini`.[5]
+The `search_web` tool calls `env.WEB_SEARCH.search()` with a bounded query and result limit.
 
 The tool normalizes the response into a small list:
 
@@ -229,7 +227,7 @@ short_extract
 
 The raw provider response is not a Workflow return value. It is not written to D1 or the repository.
 
-AI Gateway does not provide one provider-neutral web-search response format.[5] The first pass therefore uses one small `OpenAIWebSearchProvider` adapter.
+The first pass uses no external search-provider adapter. The evidence fetcher reads selected result URLs with the global Worker `fetch()` API.
 
 ## Evidence fetch
 
@@ -408,7 +406,7 @@ Do not write production D1 or KV.
 The vertical slice is complete when:
 
 - A development request starts a real Think Workflow.
-- The Agent uses AI Gateway Web Search.
+- The Agent uses Cloudflare Web Search.
 - The Agent fetches selected evidence pages.
 - The Workflow returns a schema-valid terminal result.
 - Known exact controls produce plausible evidence-backed addresses.
@@ -424,7 +422,7 @@ The vertical slice is complete when:
 The review answers these questions:
 
 1. Does the Agent find useful, correct addresses?
-2. Does AI Gateway Web Search provide useful sources?
+2. Does Cloudflare Web Search provide useful sources?
 3. Does the selected model complete the typed flow reliably?
 4. Does Google map the researched address to one useful Place ID?
 5. Does Geoclient perform better?
@@ -494,3 +492,4 @@ Do not use it. The first pass is address-specific.
 [12] https://api-portal.nyc.gov/api-details — NYC Geoclient API
 [13] https://www.npmjs.com/package/@cloudflare/think/v/0.15.1 — @cloudflare/think 0.15.1
 [14] https://www.npmjs.com/package/agents/v/0.20.1 — agents 0.20.1
+[15] https://github.com/cloudflare/workers-sdk/blob/main/packages/workers-utils/CHANGELOG.md — Cloudflare Web Search binding release notes

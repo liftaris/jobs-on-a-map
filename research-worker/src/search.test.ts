@@ -1,92 +1,65 @@
 import { describe, expect, it } from 'vitest'
 import {
-  parseOpenAiWebSearchResponse,
+  parseCloudflareWebSearchResults,
   searchWeb,
-  type AiGatewaySearchBinding,
+  type CloudflareWebSearchBinding,
 } from './search'
 
-const rawSearchResponse = {
-  output: [
-    {
-      type: 'message',
-      content: [
-        {
-          type: 'output_text',
-          text: 'Example Systems lists its New York office at 120 Broadway. Another source agrees.',
-          annotations: [
-            {
-              type: 'url_citation',
-              start_index: 0,
-              end_index: 65,
-              title: 'Example Systems offices',
-              url: 'https://example.com/offices#new-york',
-            },
-            {
-              type: 'url_citation',
-              start_index: 66,
-              end_index: 88,
-              title: 'Duplicate offices',
-              url: 'https://example.com/offices',
-            },
-          ],
-        },
-      ],
-    },
-  ],
-}
+const rawSearchResults = [
+  {
+    title: 'Example Systems offices',
+    url: 'https://example.com/offices#new-york',
+    description: 'Example Systems lists its New York office at 120 Broadway.',
+    modifiedAt: '2026-08-01',
+  },
+  {
+    title: 'Duplicate offices',
+    url: 'https://example.com/offices',
+    description: 'Duplicate result.',
+  },
+]
 
-describe('parseOpenAiWebSearchResponse', () => {
-  it('extracts, bounds, canonicalizes, and deduplicates URL citations', async () => {
-    const results = await parseOpenAiWebSearchResponse(rawSearchResponse)
+describe('parseCloudflareWebSearchResults', () => {
+  it('bounds, canonicalizes, and deduplicates discovery results', async () => {
+    const results = await parseCloudflareWebSearchResults(rawSearchResults)
     expect(results).toHaveLength(1)
     expect(results[0]).toMatchObject({
       title: 'Example Systems offices',
       url: 'https://example.com/offices',
       sourceDomain: 'example.com',
+      extract: 'Example Systems lists its New York office at 120 Broadway.',
     })
     expect(results[0]?.evidenceId).toMatch(/^ev_[A-Za-z0-9_-]{16}$/)
-    expect(results[0]?.extract).toContain('120 Broadway')
-  })
-
-  it('accepts the Cloudflare wrapper shape', async () => {
-    const results = await parseOpenAiWebSearchResponse({ raw_response: rawSearchResponse })
-    expect(results).toHaveLength(1)
   })
 
   it.each([
     null,
     {},
-    { output: [] },
-    { output: [{ type: 'message', content: [{ type: 'output_text', text: 'none', annotations: [] }] }] },
+    [],
+    [{ title: '', url: 'https://example.com/' }],
+    [{ title: 'Unsafe', url: 'http://example.com/' }],
   ])('rejects malformed or empty search output %#', async (value) => {
-    await expect(parseOpenAiWebSearchResponse(value)).rejects.toThrow('usable citations')
+    await expect(parseCloudflareWebSearchResults(value)).rejects.toThrow('usable results')
   })
 })
 
 describe('searchWeb', () => {
-  it('calls the Cloudflare catalog model and returns normalized candidates', async () => {
-    const calls: unknown[][] = []
-    const ai: AiGatewaySearchBinding = {
-      async run(...args) {
-        calls.push(args)
-        return rawSearchResponse
+  it('calls the Cloudflare Web Search binding and returns normalized candidates', async () => {
+    const calls: unknown[] = []
+    const webSearch: CloudflareWebSearchBinding = {
+      async search(options) {
+        calls.push(options)
+        return rawSearchResults
       },
     }
 
-    const results = await searchWeb(ai, 'Example Systems New York office address')
+    const results = await searchWeb(webSearch, 'Example Systems New York office address')
     expect(results).toHaveLength(1)
     expect(calls).toEqual([
-      [
-        'openai/gpt-4o-mini',
-        expect.objectContaining({
-          input: 'Example Systems New York office address',
-          tools: [{ type: 'web_search_preview' }],
-        }),
-        expect.objectContaining({
-          gateway: { id: 'joam-office-anchor-research' },
-          extraHeaders: { 'cf-aig-collect-log-payload': 'false' },
-        }),
-      ],
+      {
+        query: 'Example Systems New York office address',
+        limit: 10,
+      },
     ])
   })
 })

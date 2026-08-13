@@ -39,15 +39,20 @@ async function researchStatus(runId: string, env: Env): Promise<Response> {
     const status = await instance.status()
     if (status.status === 'complete') {
       const output = officeAnchorProposalSchema.safeParse(status.output)
-      return output.success
-        ? Response.json({ runId, status: status.status, output: output.data })
-        : jsonError('Workflow returned an invalid result', 502)
+      if (!output.success) return jsonError('Workflow returned an invalid result', 502)
+      const agent = await getAgentByName(env.OfficeAnchorResearchAgent, runId)
+      const evidence = output.data.status === 'candidate'
+        ? await agent.getEvidenceMetadata(output.data.evidenceIds)
+        : []
+      const metrics = await agent.getResearchMetrics()
+      return Response.json({ runId, status: status.status, output: output.data, evidence, metrics })
     }
     if (status.status === 'errored' || status.status === 'terminated') {
       return Response.json({
         runId,
         status: status.status,
-        error: 'Research Workflow did not complete',
+        error: status.error?.message ?? 'Research Workflow did not complete',
+        errorName: status.error?.name,
       })
     }
     return Response.json({ runId, status: status.status })

@@ -1,5 +1,3 @@
-const SEARCH_MODEL = 'openai/gpt-4o-mini'
-const SEARCH_GATEWAY = 'joam-office-anchor-research'
 const MAX_SEARCH_RESULTS = 10
 const MAX_QUERY_LENGTH = 500
 const MAX_TITLE_LENGTH = 300
@@ -13,25 +11,8 @@ export type SearchCandidate = {
   extract: string
 }
 
-type SearchRunOptions = {
-  gateway: { id: string }
-  extraHeaders: Record<string, string>
-}
-
-export type AiGatewaySearchBinding = {
-  run(
-    model: string,
-    input: Record<string, unknown>,
-    options: SearchRunOptions,
-  ): Promise<unknown>
-}
-
-type UrlCitation = {
-  title: string
-  url: string
-  startIndex: number
-  endIndex: number
-  text: string
+export type CloudflareWebSearchBinding = {
+  search(options: { query: string; limit?: number }): Promise<unknown>
 }
 
 function object(value: unknown): Record<string, unknown> | null {
@@ -59,58 +40,6 @@ function boundedText(value: unknown, maximum: number): string | null {
   return normalized.slice(0, maximum)
 }
 
-function rawResponse(value: unknown): Record<string, unknown> | null {
-  const root = object(value)
-  if (root === null) return null
-  const wrapped = object(root.raw_response)
-  return wrapped ?? root
-}
-
-function citations(value: unknown): UrlCitation[] {
-  const root = rawResponse(value)
-  if (root === null || !Array.isArray(root.output)) return []
-  const found: UrlCitation[] = []
-
-  for (const output of root.output) {
-    const message = object(output)
-    if (message?.type !== 'message' || !Array.isArray(message.content)) continue
-    for (const contentValue of message.content) {
-      const content = object(contentValue)
-      if (content?.type !== 'output_text' || typeof content.text !== 'string') continue
-      if (!Array.isArray(content.annotations)) continue
-      for (const annotationValue of content.annotations) {
-        const annotation = object(annotationValue)
-        if (annotation?.type !== 'url_citation') continue
-        const title = boundedText(annotation.title, MAX_TITLE_LENGTH)
-        const url = canonicalHttpsUrl(annotation.url)
-        const startIndex = annotation.start_index
-        const endIndex = annotation.end_index
-        if (
-          title === null ||
-          url === null ||
-          typeof startIndex !== 'number' ||
-          typeof endIndex !== 'number' ||
-          !Number.isSafeInteger(startIndex) ||
-          !Number.isSafeInteger(endIndex) ||
-          startIndex < 0 ||
-          endIndex <= startIndex ||
-          startIndex >= content.text.length
-        ) {
-          continue
-        }
-        found.push({
-          title,
-          url,
-          startIndex,
-          endIndex: Math.min(endIndex, content.text.length),
-          text: content.text,
-        })
-      }
-    }
-  }
-  return found
-}
-
 async function evidenceId(url: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(url))
   const bytes = new Uint8Array(digest)
@@ -119,51 +48,43 @@ async function evidenceId(url: string): Promise<string> {
   return `ev_${btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '').slice(0, 16)}`
 }
 
-export async function parseOpenAiWebSearchResponse(value: unknown): Promise<SearchCandidate[]> {
-  const unique = new Map<string, UrlCitation>()
-  for (const citation of citations(value)) {
-    if (!unique.has(citation.url)) unique.set(citation.url, citation)
+export async function parseCloudflareWebSearchResults(value: unknown): Promise<SearchCandidate[]> {
+  if (!Array.isArray(value)) throw new Error('Web search returned no usable results')
+  const unique = new Map<string, { title: string; extract: string }>()
+  for (const itemValue of value) {
+    const item = object(itemValue)
+    if (item === null) continue
+    const url = canonicalHttpsUrl(item.url)
+    const title = boundedText(item.title, MAX_TITLE_LENGTH)
+    if (url === null || title === null) continue
+    const extract = boundedText(item.description, MAX_EXTRACT_LENGTH) ?? title
+    if (!unique.has(url)) unique.set(url, { title, extract })
     if (unique.size >= MAX_SEARCH_RESULTS) break
   }
-  if (unique.size === 0) throw new Error('Web search returned no usable citations')
+  if (unique.size === 0) throw new Error('Web search returned no usable results')
 
   return Promise.all(
-    [...unique.values()].map(async (citation) => {
-      const source = new URL(citation.url)
-      const extract = boundedText(
-        citation.text.slice(citation.startIndex, citation.endIndex),
-        MAX_EXTRACT_LENGTH,
-      ) ?? citation.title
-      return {
-        evidenceId: await evidenceId(citation.url),
-        title: citation.title,
-        url: citation.url,
-        sourceDomain: source.hostname,
-        extract,
-      }
-    }),
+    [...unique.entries()].map(async ([url, item]) => ({
+      evidenceId: await evidenceId(url),
+      title: item.title,
+      url,
+      sourceDomain: new URL(url).hostname,
+      extract: item.extract,
+    })),
   )
 }
 
 export async function searchWeb(
-  ai: AiGatewaySearchBinding,
+  webSearch: CloudflareWebSearchBinding,
   query: string,
 ): Promise<SearchCandidate[]> {
   const checkedQuery = query.trim()
   if (!checkedQuery || checkedQuery.length > MAX_QUERY_LENGTH) {
     throw new Error('Search query must contain between 1 and 500 characters')
   }
-  const response = await ai.run(
-    SEARCH_MODEL,
-    {
-      input: checkedQuery,
-      max_output_tokens: 1200,
-      tools: [{ type: 'web_search_preview' }],
-    },
-    {
-      gateway: { id: SEARCH_GATEWAY },
-      extraHeaders: { 'cf-aig-collect-log-payload': 'false' },
-    },
-  )
-  return parseOpenAiWebSearchResponse(response)
+  const response = await webSearch.search({
+    query: checkedQuery,
+    limit: MAX_SEARCH_RESULTS,
+  })
+  return parseCloudflareWebSearchResults(response)
 }

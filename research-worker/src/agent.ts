@@ -1,5 +1,6 @@
 import { Think } from '@cloudflare/think'
 import type {
+  StepContext,
   ToolCallContext,
   ToolCallDecision,
   TurnConfig,
@@ -30,11 +31,26 @@ type EvidenceRow = {
   source_domain: string
 }
 
+export type ResearchMetrics = {
+  modelSteps: number
+  searchCalls: number
+  fetchCalls: number
+  inputTokens: number
+  outputTokens: number
+}
+
 export class OfficeAnchorResearchAgent extends Think<Env> {
+  private readonly researchEnv: Env
+
   workspaceBash = false
   includeMcpTools = false
   maxSteps = 6
   sendReasoning = false
+
+  constructor(state: DurableObjectState, env: Env) {
+    super(state, env)
+    this.researchEnv = env
+  }
 
   getModel() {
     return 'openai/gpt-4o-mini'
@@ -52,6 +68,21 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
     return researchToolDecision(context.toolName)
   }
 
+  onStepEnd(context: StepContext): void {
+    this.ensureResearchTables()
+    void this.sql`
+      INSERT INTO office_research_metrics (
+        singleton_id, model_steps, input_tokens, output_tokens
+      ) VALUES (
+        1, 1, ${context.usage.inputTokens ?? 0}, ${context.usage.outputTokens ?? 0}
+      )
+      ON CONFLICT(singleton_id) DO UPDATE SET
+        model_steps = model_steps + 1,
+        input_tokens = input_tokens + excluded.input_tokens,
+        output_tokens = output_tokens + excluded.output_tokens
+    `
+  }
+
   getTools(): ToolSet {
     return {
       search_web: tool({
@@ -62,12 +93,7 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
             return { status: 'budget-exhausted' as const }
           }
           try {
-            const candidates = await searchWeb(
-              {
-                run: (model, input, options) => this.getAIBinding().run(model, input, options),
-              },
-              query,
-            )
+            const candidates = await searchWeb(this.researchEnv.WEB_SEARCH, query)
             this.saveEvidenceSources(candidates)
             return {
               status: 'ok' as const,
@@ -107,14 +133,52 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
     })
   }
 
+  getEvidenceMetadata(evidenceIds: string[]): Array<{
+    evidenceId: string
+    sourceDomain: string
+    url: string
+  }> {
+    return evidenceIds
+      .slice(0, 3)
+      .map((evidenceId) => this.readEvidenceSource(evidenceId))
+      .filter((source): source is EvidenceSource => source !== null)
+      .map(({ evidenceId, sourceDomain, url }) => ({ evidenceId, sourceDomain, url }))
+  }
+
+  getResearchMetrics(): ResearchMetrics {
+    this.ensureResearchTables()
+    const usage = this.sql<{
+      model_steps: number
+      input_tokens: number
+      output_tokens: number
+    }>`
+      SELECT model_steps, input_tokens, output_tokens
+      FROM office_research_metrics
+      WHERE singleton_id = 1
+      LIMIT 1
+    `[0]
+    const budget = new Map(
+      this.sql<{ kind: BudgetKind; used: number }>`
+        SELECT kind, used FROM office_research_budget
+      `.map((row) => [row.kind, row.used]),
+    )
+    return {
+      modelSteps: usage?.model_steps ?? 0,
+      searchCalls: budget.get('search') ?? 0,
+      fetchCalls: budget.get('fetch') ?? 0,
+      inputTokens: usage?.input_tokens ?? 0,
+      outputTokens: usage?.output_tokens ?? 0,
+    }
+  }
+
   private ensureResearchTables(): void {
-    this.sql`
+    void this.sql`
       CREATE TABLE IF NOT EXISTS office_research_budget (
         kind TEXT PRIMARY KEY NOT NULL CHECK (kind IN ('search', 'fetch')),
         used INTEGER NOT NULL DEFAULT 0 CHECK (used >= 0)
       )
     `
-    this.sql`
+    void this.sql`
       CREATE TABLE IF NOT EXISTS office_research_evidence (
         evidence_id TEXT PRIMARY KEY NOT NULL,
         title TEXT NOT NULL,
@@ -123,11 +187,19 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
         created_at INTEGER NOT NULL DEFAULT (unixepoch())
       )
     `
+    void this.sql`
+      CREATE TABLE IF NOT EXISTS office_research_metrics (
+        singleton_id INTEGER PRIMARY KEY NOT NULL CHECK (singleton_id = 1),
+        model_steps INTEGER NOT NULL DEFAULT 0 CHECK (model_steps >= 0),
+        input_tokens INTEGER NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
+        output_tokens INTEGER NOT NULL DEFAULT 0 CHECK (output_tokens >= 0)
+      )
+    `
   }
 
   private reserveBudget(kind: BudgetKind, limit: number): boolean {
     this.ensureResearchTables()
-    this.sql`
+    void this.sql`
       INSERT OR IGNORE INTO office_research_budget (kind, used)
       VALUES (${kind}, 0)
     `
@@ -143,7 +215,7 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
   private saveEvidenceSources(sources: readonly EvidenceSource[]): void {
     this.ensureResearchTables()
     for (const source of sources) {
-      this.sql`
+      void this.sql`
         INSERT OR IGNORE INTO office_research_evidence (
           evidence_id, title, url, source_domain
         ) VALUES (

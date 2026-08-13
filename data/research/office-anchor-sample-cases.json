@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "caseId": "control-airtable",
+      "companyName": "Airtable",
+      "knownDomain": "airtable.com",
+      "knownAliases": [],
+      "canonicalJobUrls": [],
+      "observedNycLocationLabels": ["New York, NY"],
+      "expectedClass": "candidate",
+      "expectedAddress": "114 Crosby Street, New York, NY 10012"
+    },
+    {
+      "caseId": "control-asana",
+      "companyName": "Asana",
+      "knownDomain": "asana.com",
+      "knownAliases": [],
+      "canonicalJobUrls": [],
+      "observedNycLocationLabels": ["New York City"],
+      "expectedClass": "candidate",
+      "expectedAddress": "175 Greenwich Street, New York, NY 10007"
+    },
+    {
+      "caseId": "unresolved-algolia",
+      "companyName": "Algolia",
+      "knownDomain": "algolia.com",
+      "knownAliases": [],
+      "canonicalJobUrls": [],
+      "observedNycLocationLabels": ["New York, New York"],
+      "expectedClass": "unknown"
+    },
+    {
+      "caseId": "unresolved-reddit",
+      "companyName": "Reddit",
+      "knownDomain": "redditinc.com",
+      "knownAliases": ["Reddit Inc."],
+      "canonicalJobUrls": [],
+      "observedNycLocationLabels": ["New York, NY"],
+      "expectedClass": "unknown"
+    },
+    {
+      "caseId": "negative-same-name",
+      "companyName": "Example Systems",
+      "knownAliases": [],
+      "canonicalJobUrls": [],
+      "observedNycLocationLabels": ["New York, NY"],
+      "expectedClass": "no-candidate"
+    },
+    {
+      "caseId": "negative-job-location-only",
+      "companyName": "Remote Job Only Systems",
+      "knownDomain": "remote-job-only.example",
+      "knownAliases": [],
+      "canonicalJobUrls": [],
+      "observedNycLocationLabels": ["New York, NY"],
+      "expectedClass": "no-candidate"
+    },
+    {
+      "caseId": "negative-customer-venue",
+      "companyName": "Venue Customer Labs",
+      "knownDomain": "venue-customer.example",
+      "knownAliases": [],
+      "canonicalJobUrls": [],
+      "observedNycLocationLabels": ["Madison Square Garden, New York, NY"],
+      "expectedClass": "no-candidate"
+    },
+    {
+      "caseId": "negative-outside-nyc",
+      "companyName": "West Coast Only Labs",
+      "knownDomain": "west-coast-only.example",
+      "knownAliases": [],
+      "canonicalJobUrls": [],
+      "observedNycLocationLabels": ["San Francisco, CA"],
+      "expectedClass": "no-candidate"
+    },
+    {
+      "caseId": "negative-conflicting-addresses",
+      "companyName": "Conflicting Address Labs",
+      "knownDomain": "conflicting-address.example",
+      "knownAliases": [],
+      "canonicalJobUrls": [],
+      "observedNycLocationLabels": ["New York, NY"],
+      "expectedClass": "no-candidate"
+    }
+  ]
+}
