@@ -1,14 +1,12 @@
 type GoogleMapsTestRuntimeConfig = {
   apiKey?: string
   mapId?: string
-  styleId?: string
   testMode: true
 }
 
 type GoogleMapsProductionRuntimeConfig = {
   apiKey: string
   mapId: string
-  styleId: string
   testMode: false
 }
 
