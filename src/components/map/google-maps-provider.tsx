@@ -69,6 +69,7 @@ export function GoogleMapsProvider({
       status: 'ready',
       testMode: true,
       mapId: config.config.mapId,
+      styleId: config.config.styleId
     }
     return <MapRuntimeContext value={runtime}>{children}</MapRuntimeContext>
   }

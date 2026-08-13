@@ -5,11 +5,14 @@ export type MapRuntimeContextValue =
       status: 'ready'
       testMode: true
       mapId?: string
+      styleId?: string
     }
   | {
       status: 'ready'
       testMode: false
       mapId: string
+      styleId: string
+
     }
   | {
       status: 'error'
