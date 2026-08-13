@@ -1,0 +1,36 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "joam-office-anchor-research",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-13",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "ai": { "binding": "AI", "remote": true },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "OfficeAnchorResearchAgent",
+        "class_name": "OfficeAnchorResearchAgent"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "name": "joam-office-anchor-research",
+      "binding": "OFFICE_ANCHOR_WORKFLOW",
+      "class_name": "OfficeAnchorResearchWorkflow"
+    }
+  ],
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["OfficeAnchorResearchAgent"]
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+    "traces": { "enabled": true, "head_sampling_rate": 0.01 }
+  }
+}

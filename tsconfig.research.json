@@ -1,0 +1,13 @@
+{
+  "extends": "agents/tsconfig",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.research.tsbuildinfo",
+    "noEmit": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
+  "include": [
+    "research-worker/**/*.ts",
+    "research-worker/worker-configuration.d.ts"
+  ]
+}
