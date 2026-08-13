@@ -81,3 +81,7 @@ export const officeAnchorProposalSchema = z.discriminatedUnion('status', [
 ])
 
 export type OfficeAnchorProposal = z.infer<typeof officeAnchorProposalSchema>
+
+export const officeAnchorWorkflowOutputSchema = z
+  .object({ result: officeAnchorProposalSchema })
+  .strict()
