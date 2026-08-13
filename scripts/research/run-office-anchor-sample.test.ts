@@ -9,13 +9,17 @@ const results: SampleResult[] = [
   {
     caseId: 'beta',
     expectedClass: 'no-candidate',
+    expectedAddress: null,
     workflowStatus: 'complete',
     outcome: 'no-result',
     address: null,
+    addressMatches: null,
     evidenceCount: 0,
     sourceDomains: [],
     google: { status: 'skipped', reason: 'missing-credential' },
     geoclient: { status: 'skipped', reason: 'missing-credential' },
+    boroughAgreement: null,
+    coordinateDistanceMeters: null,
     modelSteps: null,
     searchCalls: null,
     fetchCalls: null,
@@ -28,13 +32,23 @@ const results: SampleResult[] = [
   {
     caseId: 'alpha',
     expectedClass: 'candidate',
+    expectedAddress: '120 Broadway, New York, NY 10271',
     workflowStatus: 'complete',
     outcome: 'candidate',
     address: '120 Broadway, New York, NY 10271',
+    addressMatches: true,
     evidenceCount: 1,
     sourceDomains: ['example.com'],
     google: { status: 'selected', placeId: 'ChIJ-example', matchClass: 'address-and-name' },
-    geoclient: { status: 'matched', borough: 'manhattan' },
+    geoclient: {
+      status: 'matched',
+      normalizedAddress: '120 BROADWAY, MANHATTAN, NY 10271',
+      borough: 'manhattan',
+      latitude: 40.708,
+      longitude: -74.011,
+    },
+    boroughAgreement: true,
+    coordinateDistanceMeters: 15,
     modelSteps: 3,
     searchCalls: 1,
     fetchCalls: 1,
@@ -56,6 +70,10 @@ describe('office anchor sample reporting', () => {
     const report = renderSampleReport(results)
     expect(report).toContain('missing-credential')
     expect(report).toContain('ChIJ-example')
+    expect(report).toContain('Expected address')
+    expect(report).toContain('Evidence')
+    expect(report).toContain('Model steps')
+    expect(report).toContain('Estimated cost USD')
     expect(report).not.toMatch(/raw_response|formattedAddress|response body|<html>/i)
   })
 
@@ -64,6 +82,15 @@ describe('office anchor sample reporting', () => {
       total: 2,
       outcomes: { candidate: 1, 'no-result': 1 },
       completed: 2,
+      quality: {
+        addressMatches: 1,
+        addressMismatches: 0,
+        unexpectedCandidates: 0,
+        falseCandidateRate: 0,
+        boroughAgreements: 1,
+        boroughDisagreements: 0,
+        geoclientWithin100Meters: 1,
+      },
     })
   })
 })

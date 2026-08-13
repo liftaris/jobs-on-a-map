@@ -49,9 +49,12 @@ async function evidenceId(url: string): Promise<string> {
 }
 
 export async function parseCloudflareWebSearchResults(value: unknown): Promise<SearchCandidate[]> {
-  if (!Array.isArray(value)) throw new Error('Web search returned no usable results')
+  const root = object(value)
+  if (root === null || !Array.isArray(root.items)) {
+    throw new Error('Web search returned no usable results')
+  }
   const unique = new Map<string, { title: string; extract: string }>()
-  for (const itemValue of value) {
+  for (const itemValue of root.items) {
     const item = object(itemValue)
     if (item === null) continue
     const url = canonicalHttpsUrl(item.url)

@@ -1,14 +1,12 @@
 import { ThinkWorkflow } from '@cloudflare/think/workflows'
 import type { ThinkWorkflowStep } from '@cloudflare/think/workflows'
 import type { AgentWorkflowEvent } from 'agents/workflows'
-import {
-  officeAnchorInputSchema,
-  officeAnchorWorkflowOutputSchema,
-  type OfficeAnchorInput,
-  type OfficeAnchorProposal,
+import type {
+  OfficeAnchorInput,
+  OfficeAnchorProposal,
 } from './contracts'
-import { buildOfficeAnchorPrompt } from './prompt'
 import type { OfficeAnchorResearchAgent } from './agent'
+import { runOfficeAnchorPrompt } from './workflow-core'
 
 export class OfficeAnchorResearchWorkflow extends ThinkWorkflow<
   OfficeAnchorResearchAgent,
@@ -18,12 +16,6 @@ export class OfficeAnchorResearchWorkflow extends ThinkWorkflow<
     event: AgentWorkflowEvent<OfficeAnchorInput>,
     step: ThinkWorkflowStep,
   ): Promise<OfficeAnchorProposal> {
-    const input = officeAnchorInputSchema.parse(event.payload)
-    const output = await step.prompt('research-office-anchor', {
-      prompt: buildOfficeAnchorPrompt(input),
-      output: officeAnchorWorkflowOutputSchema,
-      timeout: '10 minutes',
-    })
-    return output.result
+    return runOfficeAnchorPrompt(event.payload, step)
   }
 }

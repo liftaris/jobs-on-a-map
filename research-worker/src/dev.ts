@@ -1,5 +1,6 @@
 import { getAgentByName } from 'agents'
-import { officeAnchorInputSchema, officeAnchorProposalSchema } from './contracts'
+import { officeAnchorInputSchema } from './contracts'
+import { validateCompletedResearchResult } from './dev-contract'
 import { OfficeAnchorResearchAgent } from './agent'
 import { OfficeAnchorResearchWorkflow } from './workflow'
 
@@ -38,21 +39,34 @@ async function researchStatus(runId: string, env: Env): Promise<Response> {
     const instance = await env.OFFICE_ANCHOR_WORKFLOW.get(runId)
     const status = await instance.status()
     if (status.status === 'complete') {
-      const output = officeAnchorProposalSchema.safeParse(status.output)
-      if (!output.success) return jsonError('Workflow returned an invalid result', 502)
       const agent = await getAgentByName(env.OfficeAnchorResearchAgent, runId)
-      const evidence = output.data.status === 'candidate'
-        ? await agent.getEvidenceMetadata(output.data.evidenceIds)
+      const candidate = typeof status.output === 'object' && status.output !== null
+        ? status.output as { status?: unknown; evidenceIds?: unknown }
+        : null
+      const requestedEvidenceIds = candidate?.status === 'candidate' && Array.isArray(candidate.evidenceIds)
+        ? candidate.evidenceIds.filter((value): value is string => typeof value === 'string')
         : []
+      const evidence = await agent.getEvidenceMetadata(requestedEvidenceIds)
+      let completed
+      try {
+        completed = validateCompletedResearchResult(status.output, evidence)
+      } catch {
+        return jsonError('Workflow returned an invalid result', 502)
+      }
       const metrics = await agent.getResearchMetrics()
-      return Response.json({ runId, status: status.status, output: output.data, evidence, metrics })
+      return Response.json({
+        runId,
+        status: status.status,
+        output: completed.output,
+        evidence: completed.evidence,
+        metrics,
+      })
     }
     if (status.status === 'errored' || status.status === 'terminated') {
       return Response.json({
         runId,
         status: status.status,
-        error: status.error?.message ?? 'Research Workflow did not complete',
-        errorName: status.error?.name,
+        error: 'Research Workflow did not complete',
       })
     }
     return Response.json({ runId, status: status.status })

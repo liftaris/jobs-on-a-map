@@ -5,19 +5,26 @@ import {
   type CloudflareWebSearchBinding,
 } from './search'
 
-const rawSearchResults = [
-  {
-    title: 'Example Systems offices',
-    url: 'https://example.com/offices#new-york',
-    description: 'Example Systems lists its New York office at 120 Broadway.',
-    modifiedAt: '2026-08-01',
+const rawSearchResults = {
+  items: [
+    {
+      title: 'Example Systems offices',
+      url: 'https://example.com/offices#new-york',
+      description: 'Example Systems lists its New York office at 120 Broadway.',
+      lastModifiedDate: '2026-08-01T00:00:00',
+    },
+    {
+      title: 'Duplicate offices',
+      url: 'https://example.com/offices',
+      description: 'Duplicate result.',
+    },
+  ],
+  metadata: {
+    query: 'Example Systems New York office address',
+    requestId: 'request-1',
+    latencyMs: 25,
   },
-  {
-    title: 'Duplicate offices',
-    url: 'https://example.com/offices',
-    description: 'Duplicate result.',
-  },
-]
+}
 
 describe('parseCloudflareWebSearchResults', () => {
   it('bounds, canonicalizes, and deduplicates discovery results', async () => {
@@ -35,9 +42,9 @@ describe('parseCloudflareWebSearchResults', () => {
   it.each([
     null,
     {},
-    [],
-    [{ title: '', url: 'https://example.com/' }],
-    [{ title: 'Unsafe', url: 'http://example.com/' }],
+    { items: [], metadata: {} },
+    { items: [{ title: '', url: 'https://example.com/' }], metadata: {} },
+    { items: [{ title: 'Unsafe', url: 'http://example.com/' }], metadata: {} },
   ])('rejects malformed or empty search output %#', async (value) => {
     await expect(parseCloudflareWebSearchResults(value)).rejects.toThrow('usable results')
   })

@@ -19,7 +19,14 @@ import type {
   GeoclientComparison,
   GooglePlaceComparison,
 } from '../../research-worker/src/compare/contracts'
-import type { ResearchMetrics } from '../../research-worker/src/agent'
+
+export type ResearchMetrics = {
+  modelSteps: number
+  searchCalls: number
+  fetchCalls: number
+  inputTokens: number
+  outputTokens: number
+}
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const PORT = 8794
@@ -31,6 +38,9 @@ const WORKFLOW_DEADLINE_MS = 10 * 60 * 1_000
 const sampleCaseSchema = officeAnchorInputSchema.extend({
   expectedClass: z.enum(['candidate', 'no-candidate', 'unknown']),
   expectedAddress: z.string().optional(),
+  expectedBorough: z.enum(['manhattan', 'brooklyn', 'queens', 'bronx', 'staten-island']).optional(),
+  expectedLatitude: z.number().finite().optional(),
+  expectedLongitude: z.number().finite().optional(),
 }).strict()
 
 const sampleFileSchema = z.object({
@@ -44,13 +54,17 @@ type SkippedComparison = { status: 'skipped'; reason: 'missing-credential' | 'no
 export type SampleResult = {
   caseId: string
   expectedClass: SampleCase['expectedClass']
+  expectedAddress: string | null
   workflowStatus: string
   outcome: OfficeAnchorProposal['status'] | null
   address: string | null
+  addressMatches: boolean | null
   evidenceCount: number
   sourceDomains: string[]
   google: GooglePlaceComparison | SkippedComparison
   geoclient: GeoclientComparison | SkippedComparison
+  boroughAgreement: boolean | null
+  coordinateDistanceMeters: number | null
   modelSteps: number | null
   searchCalls: number | null
   fetchCalls: number | null
@@ -67,6 +81,15 @@ export type SampleAggregate = {
   outcomes: Record<string, number>
   google: Record<string, number>
   geoclient: Record<string, number>
+  quality: {
+    addressMatches: number
+    addressMismatches: number
+    unexpectedCandidates: number
+    falseCandidateRate: number | null
+    boroughAgreements: number
+    boroughDisagreements: number
+    geoclientWithin100Meters: number
+  }
 }
 
 type StatusResponse = {
@@ -86,12 +109,27 @@ function counts(values: readonly string[]): Record<string, number> {
 
 export function aggregateSampleResults(input: readonly SampleResult[]): SampleAggregate {
   const results = [...input].sort((left, right) => left.caseId.localeCompare(right.caseId))
+  const negativeCases = results.filter(({ expectedClass }) => expectedClass === 'no-candidate')
+  const unexpectedCandidates = negativeCases.filter(({ outcome }) => outcome === 'candidate').length
   return {
     total: results.length,
     completed: results.filter(({ workflowStatus }) => workflowStatus === 'complete').length,
     outcomes: counts(results.map(({ outcome }) => outcome ?? 'none')),
     google: counts(results.map(({ google }) => google.status)),
     geoclient: counts(results.map(({ geoclient }) => geoclient.status)),
+    quality: {
+      addressMatches: results.filter(({ addressMatches }) => addressMatches === true).length,
+      addressMismatches: results.filter(({ addressMatches }) => addressMatches === false).length,
+      unexpectedCandidates,
+      falseCandidateRate: negativeCases.length === 0
+        ? null
+        : unexpectedCandidates / negativeCases.length,
+      boroughAgreements: results.filter(({ boroughAgreement }) => boroughAgreement === true).length,
+      boroughDisagreements: results.filter(({ boroughAgreement }) => boroughAgreement === false).length,
+      geoclientWithin100Meters: results.filter(({ coordinateDistanceMeters }) => (
+        coordinateDistanceMeters !== null && coordinateDistanceMeters <= 100
+      )).length,
+    },
   }
 }
 
@@ -123,14 +161,21 @@ export function renderSampleReport(input: readonly SampleResult[]): string {
     result.expectedClass,
     result.workflowStatus,
     result.outcome ?? 'none',
+    result.expectedAddress ?? '',
     result.address ?? '',
+    result.addressMatches,
+    result.evidenceCount,
     result.sourceDomains.join(', '),
     googleCell(result.google),
     geoclientCell(result.geoclient),
     result.searchCalls,
     result.fetchCalls,
+    result.modelSteps,
     result.inputTokens,
     result.outputTokens,
+    result.estimatedCostUsd,
+    result.boroughAgreement,
+    result.coordinateDistanceMeters,
     result.wallTimeMs,
     result.failureCode ?? '',
   ].map(cell).join(' | '))
@@ -149,13 +194,13 @@ ${JSON.stringify(aggregate, null, 2)}
 
 ## Cases
 
-Case | Expected | Workflow | Outcome | Address | Source domains | Google | Geoclient | Searches | Fetches | Input tokens | Output tokens | Wall ms | Failure
---- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---
+Case | Expected class | Workflow | Outcome | Expected address | Address | Address match | Evidence | Source domains | Google | Geoclient | Searches | Fetches | Model steps | Input tokens | Output tokens | Estimated cost USD | Borough agreement | Coordinate distance m | Wall ms | Failure
+--- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---
 ${rows.join('\n')}
 
 ## Notes
 
-- AI Gateway payload logging is disabled by the research Worker request.
+- AI Gateway payload logging must be disabled before a paid live run. This harness does not change the gateway setting.
 - Estimated cost is not reported because the local Workflow status does not expose AI Gateway billing data.
 - Missing provider credentials appear as \`missing-credential\`.
 - Raw provider responses are not included.
@@ -217,6 +262,40 @@ async function waitForWorkflow(runId: string): Promise<StatusResponse> {
   throw new Error(`Research Workflow ${runId} exceeded its bounded deadline`)
 }
 
+function normalizedAddress(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/\b(?:suite|floor|fl)\s+[a-z0-9-]+/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ')
+}
+
+function addressesAgree(actual: string | null, expected: string | undefined): boolean | null {
+  if (actual === null || expected === undefined) return null
+  const actualValue = normalizedAddress(actual)
+  const expectedValue = normalizedAddress(expected)
+  return actualValue.includes(expectedValue) || expectedValue.includes(actualValue)
+}
+
+function distanceMeters(
+  leftLatitude: number,
+  leftLongitude: number,
+  rightLatitude: number,
+  rightLongitude: number,
+): number {
+  const radians = (value: number) => value * Math.PI / 180
+  const earthRadius = 6_371_000
+  const latitudeDelta = radians(rightLatitude - leftLatitude)
+  const longitudeDelta = radians(rightLongitude - leftLongitude)
+  const left = radians(leftLatitude)
+  const right = radians(rightLatitude)
+  const a = Math.sin(latitudeDelta / 2) ** 2 + (
+    Math.cos(left) * Math.cos(right) * Math.sin(longitudeDelta / 2) ** 2
+  )
+  return 2 * earthRadius * Math.asin(Math.sqrt(a))
+}
+
 async function compareProviders(
   sample: SampleCase,
   proposal: OfficeAnchorProposal | null,
@@ -253,6 +332,14 @@ async function compareProviders(
   }
 }
 
+function harnessFailureCode(error: unknown): string {
+  if (!(error instanceof Error)) return 'unknown-harness-error'
+  if (error.message.includes('Research start returned HTTP')) return 'research-start-failed'
+  if (error.message.includes('Research status returned HTTP')) return 'research-status-failed'
+  if (error.message.includes('exceeded its bounded deadline')) return 'workflow-timeout'
+  return 'harness-error'
+}
+
 async function runCase(sample: SampleCase): Promise<SampleResult> {
   const startedAt = Date.now()
   try {
@@ -263,16 +350,36 @@ async function runCase(sample: SampleCase): Promise<SampleResult> {
       : officeAnchorProposalSchema.parse(status.output)
     const comparison = await compareProviders(sample, proposal)
     const evidence = status.evidence ?? []
+    const address = proposal?.status === 'candidate' ? proposal.address : null
+    const boroughAgreement = comparison.geoclient.status === 'matched' && sample.expectedBorough
+      ? comparison.geoclient.borough === sample.expectedBorough
+      : null
+    const coordinateDistanceMeters = (
+      comparison.geoclient.status === 'matched' &&
+      sample.expectedLatitude !== undefined &&
+      sample.expectedLongitude !== undefined
+    )
+      ? distanceMeters(
+          sample.expectedLatitude,
+          sample.expectedLongitude,
+          comparison.geoclient.latitude,
+          comparison.geoclient.longitude,
+        )
+      : null
     return {
       caseId: sample.caseId,
       expectedClass: sample.expectedClass,
+      expectedAddress: sample.expectedAddress ?? null,
       workflowStatus: status.status,
       outcome: proposal?.status ?? null,
-      address: proposal?.status === 'candidate' ? proposal.address : null,
+      address,
+      addressMatches: addressesAgree(address, sample.expectedAddress),
       evidenceCount: evidence.length,
       sourceDomains: [...new Set(evidence.map(({ sourceDomain }) => sourceDomain))].sort(),
       google: comparison.google,
       geoclient: comparison.geoclient,
+      boroughAgreement,
+      coordinateDistanceMeters,
       modelSteps: status.metrics?.modelSteps ?? null,
       searchCalls: status.metrics?.searchCalls ?? null,
       fetchCalls: status.metrics?.fetchCalls ?? null,
@@ -286,13 +393,17 @@ async function runCase(sample: SampleCase): Promise<SampleResult> {
     return {
       caseId: sample.caseId,
       expectedClass: sample.expectedClass,
+      expectedAddress: sample.expectedAddress ?? null,
       workflowStatus: 'harness-error',
       outcome: null,
       address: null,
+      addressMatches: null,
       evidenceCount: 0,
       sourceDomains: [],
       google: { status: 'skipped', reason: 'not-a-candidate' },
       geoclient: { status: 'skipped', reason: 'not-a-candidate' },
+      boroughAgreement: null,
+      coordinateDistanceMeters: null,
       modelSteps: null,
       searchCalls: null,
       fetchCalls: null,
@@ -300,7 +411,7 @@ async function runCase(sample: SampleCase): Promise<SampleResult> {
       outputTokens: null,
       estimatedCostUsd: null,
       wallTimeMs: Date.now() - startedAt,
-      failureCode: error instanceof Error ? error.message.slice(0, 200) : 'unknown-harness-error',
+      failureCode: harnessFailureCode(error),
     }
   }
 }

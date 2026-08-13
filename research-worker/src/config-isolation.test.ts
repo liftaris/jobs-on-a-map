@@ -1,0 +1,47 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+
+function text(relative: string): string {
+  return readFileSync(path.join(root, relative), 'utf8')
+}
+
+function config(relative: string): Record<string, unknown> {
+  return JSON.parse(text(relative)) as Record<string, unknown>
+}
+
+describe('research Worker isolation', () => {
+  it('has only the required AI, Web Search, Agent, and Workflow bindings', () => {
+    for (const relative of ['research-worker/wrangler.jsonc', 'research-worker/wrangler.dev.jsonc']) {
+      const value = config(relative)
+      expect(value).toHaveProperty('ai')
+      expect(value).toHaveProperty('websearch')
+      expect(value).toHaveProperty('durable_objects')
+      expect(value).toHaveProperty('workflows')
+      expect(value).not.toHaveProperty('d1_databases')
+      expect(value).not.toHaveProperty('kv_namespaces')
+      expect(value).not.toHaveProperty('queues')
+      expect(value).not.toHaveProperty('assets')
+      expect(value).not.toHaveProperty('browser')
+      expect(value).not.toHaveProperty('worker_loaders')
+    }
+  })
+
+  it('keeps manual HTTP routes out of the production entry point', () => {
+    const production = text('research-worker/src/index.ts')
+    const development = text('research-worker/src/dev.ts')
+    expect(production).not.toContain('/__dev/')
+    expect(production).not.toMatch(/\bfetch\s*\(/)
+    expect(development).toContain('/__dev/health')
+    expect(development).toContain('/__dev/address-research')
+  })
+
+  it('uses one Think prompt step and no publication binding', () => {
+    const workflow = `${text('research-worker/src/workflow.ts')}\n${text('research-worker/src/workflow-core.ts')}`
+    expect(workflow).toContain("step.prompt('research-office-anchor'")
+    expect(workflow).not.toMatch(/\b(?:DB|KV|QUEUE|publish)\b/)
+  })
+})

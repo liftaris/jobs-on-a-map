@@ -19,7 +19,7 @@ const match = {
 
 describe('compareGeoclientAddress', () => {
   it('returns a bounded exact-address comparison', async () => {
-    const fetch = vi.fn(async () => Response.json({ results: [match] }))
+    const fetch = vi.fn(async () => Response.json({ address: match.response }))
     const result = await compareGeoclientAddress(input, { fetch })
     expect(result).toEqual({
       status: 'matched',
@@ -29,7 +29,7 @@ describe('compareGeoclientAddress', () => {
       longitude: -74.0105,
     })
     expect(fetch).toHaveBeenCalledWith(
-      expect.stringContaining('https://api.nyc.gov/geo/geoclient/v2/search.json?'),
+      expect.stringContaining('https://api.nyc.gov/geo/geoclient/v2/address.json?'),
       expect.objectContaining({
         headers: expect.objectContaining({ 'Ocp-Apim-Subscription-Key': 'test-key' }),
       }),
@@ -38,8 +38,17 @@ describe('compareGeoclientAddress', () => {
 
   it('returns no-match for an empty response', async () => {
     await expect(compareGeoclientAddress(input, {
-      fetch: async () => Response.json({ results: [] }),
+      fetch: async () => Response.json({}),
     })).resolves.toEqual({ status: 'no-match' })
+  })
+
+  it('rejects an address that cannot be split into NYC address fields', async () => {
+    const fetch = vi.fn()
+    await expect(compareGeoclientAddress({
+      ...input,
+      researchedAddress: 'New York City',
+    }, { fetch })).resolves.toEqual({ status: 'failed', code: 'malformed-response' })
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('returns ambiguous for multiple usable addresses', async () => {

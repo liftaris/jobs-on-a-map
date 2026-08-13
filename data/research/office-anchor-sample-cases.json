@@ -9,7 +9,10 @@
       "canonicalJobUrls": [],
       "observedNycLocationLabels": ["New York, NY"],
       "expectedClass": "candidate",
-      "expectedAddress": "114 Crosby Street, New York, NY 10012"
+      "expectedAddress": "114 Crosby Street, New York, NY 10012",
+      "expectedBorough": "manhattan",
+      "expectedLatitude": 40.7242833,
+      "expectedLongitude": -73.9967369
     },
     {
       "caseId": "control-asana",
@@ -19,7 +22,10 @@
       "canonicalJobUrls": [],
       "observedNycLocationLabels": ["New York City"],
       "expectedClass": "candidate",
-      "expectedAddress": "175 Greenwich Street, New York, NY 10007"
+      "expectedAddress": "175 Greenwich Street, New York, NY 10007",
+      "expectedBorough": "manhattan",
+      "expectedLatitude": 40.7111628,
+      "expectedLongitude": -74.0120886
     },
     {
       "caseId": "unresolved-algolia",

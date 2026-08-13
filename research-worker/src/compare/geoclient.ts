@@ -3,8 +3,9 @@ import type {
   NycBorough,
   ProviderFailureCode,
 } from './contracts'
+import { readBoundedJson } from './provider-response'
 
-const ENDPOINT = 'https://api.nyc.gov/geo/geoclient/v2/search.json'
+const ENDPOINT = 'https://api.nyc.gov/geo/geoclient/v2/address.json'
 const MAX_RESPONSE_BYTES = 256 * 1024
 const TIMEOUT_MS = 10_000
 
@@ -38,12 +39,44 @@ function httpCode(status: number): ProviderFailureCode {
   return 'provider-error'
 }
 
-async function boundedJson(response: Response): Promise<unknown> {
-  const bytes = new Uint8Array(await response.arrayBuffer())
-  if (bytes.byteLength > MAX_RESPONSE_BYTES) throw new Error('response-too-large')
-  const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  return JSON.parse(decoded) as unknown
+function addressParameters(value: string): {
+  houseNumber: string
+  street: string
+  borough: string
+  zip?: string
+} | null {
+  const segments = value.split(',').map((segment) => segment.trim()).filter(Boolean)
+  const streetPattern = /^(\d+[A-Za-z-]*)\s+(.+)$/
+  const streetSuffixPattern = /(?:\b(?:street|st|avenue|ave|road|rd|place|pl|plaza|boulevard|blvd|lane|ln|drive|dr|way|parkway|pkwy|court|ct)|^broadway)$/i
+  let streetMatch: RegExpMatchArray | null = null
+  for (const segment of segments) {
+    const match = segment.match(streetPattern)
+    if (match?.[2] && streetSuffixPattern.test(match[2])) streetMatch = match
+  }
+  if (!streetMatch?.[1] || !streetMatch[2]) return null
+
+  const joined = segments.join(' ')
+  const borough = /staten island/i.test(joined)
+    ? 'staten island'
+    : /brooklyn/i.test(joined)
+      ? 'brooklyn'
+      : /queens/i.test(joined)
+        ? 'queens'
+        : /bronx/i.test(joined)
+          ? 'bronx'
+          : /(?:manhattan|new york)/i.test(joined)
+            ? 'manhattan'
+            : null
+  if (borough === null) return null
+  const zip = joined.match(/\b(\d{5})(?:-\d{4})?\b/)?.[1]
+  return {
+    houseNumber: streetMatch[1],
+    street: streetMatch[2],
+    borough,
+    ...(zip === undefined ? {} : { zip }),
+  }
 }
+
 
 function mappedResult(value: unknown): Extract<GeoclientComparison, { status: 'matched' }> | null {
   const item = object(value)
@@ -91,7 +124,12 @@ export async function compareGeoclientAddress(
 
   try {
     const url = new URL(ENDPOINT)
-    url.searchParams.set('input', input.researchedAddress)
+    const parameters = addressParameters(input.researchedAddress)
+    if (parameters === null) return { status: 'failed', code: 'malformed-response' }
+    url.searchParams.set('houseNumber', parameters.houseNumber)
+    url.searchParams.set('street', parameters.street)
+    url.searchParams.set('borough', parameters.borough)
+    if (parameters.zip) url.searchParams.set('zip', parameters.zip)
     let response: Response
     try {
       response = await (options.fetch ?? fetch)(url.toString(), {
@@ -109,7 +147,7 @@ export async function compareGeoclientAddress(
 
     let value: unknown
     try {
-      value = await boundedJson(response)
+      value = await readBoundedJson(response, MAX_RESPONSE_BYTES, controller)
     } catch (error) {
       return {
         status: 'failed',
@@ -119,10 +157,12 @@ export async function compareGeoclientAddress(
       }
     }
     const root = object(value)
-    if (root === null || !Array.isArray(root.results)) {
-      return { status: 'failed', code: 'malformed-response' }
-    }
-    const matches = root.results
+    if (root === null) return { status: 'failed', code: 'malformed-response' }
+    const address = object(root.address)
+    const candidates = address === null
+      ? (Array.isArray(root.results) ? root.results : [])
+      : [address]
+    const matches = candidates
       .map(mappedResult)
       .filter((result): result is NonNullable<typeof result> => result !== null)
     if (matches.length === 0) return { status: 'no-match' }

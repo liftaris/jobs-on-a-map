@@ -2,6 +2,7 @@ import type {
   GooglePlaceComparison,
   ProviderFailureCode,
 } from './contracts'
+import { readBoundedJson } from './provider-response'
 
 const ENDPOINT = 'https://places.googleapis.com/v1/places:searchText'
 const FIELD_MASK = 'places.id,places.displayName,places.formattedAddress'
@@ -40,12 +41,6 @@ function httpCode(status: number): ProviderFailureCode {
   return 'provider-error'
 }
 
-async function boundedJson(response: Response): Promise<unknown> {
-  const bytes = new Uint8Array(await response.arrayBuffer())
-  if (bytes.byteLength > MAX_RESPONSE_BYTES) throw new Error('response-too-large')
-  const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  return JSON.parse(decoded) as unknown
-}
 
 function placeMatches(
   value: unknown,
@@ -106,7 +101,7 @@ export async function compareGooglePlace(
 
     let value: unknown
     try {
-      value = await boundedJson(response)
+      value = await readBoundedJson(response, MAX_RESPONSE_BYTES, controller)
     } catch (error) {
       return {
         status: 'failed',
