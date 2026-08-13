@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
-import type { Company } from '@/data/types'
+import type { ExactAnchoredCompany } from '@/data/types'
 import { googleMapsConfig } from '@/lib/google-maps-config'
 
 import {
@@ -10,7 +10,7 @@ import {
 } from './aerial-view-client'
 
 export type AerialViewPreviewProps = {
-  company: Company
+  company: ExactAnchoredCompany
 }
 
 type PreviewResult =
@@ -48,12 +48,13 @@ function StateMessage({ children }: { children: ReactNode }) {
 }
 
 function ActivePreview({ company, result }: {
-  company: Company
+  company: ExactAnchoredCompany
   result: Extract<AerialViewLookupResult, { status: 'active' }>
 }) {
+  const address = company.location.office.address
   return (
     <video
-      aria-label={`Google Aerial View video of ${company.office.address}`}
+      aria-label={`Google Aerial View video of ${address}`}
       className="h-full w-full bg-ink object-cover"
       autoPlay
       controls
@@ -102,7 +103,7 @@ function ConfigurationError({ error }: { error: Error }) {
 
 export function AerialViewPreview({ company }: AerialViewPreviewProps) {
   const [attempt, setAttempt] = useState(0)
-  const address = company.office.kind === 'exact' ? company.office.address : null
+  const address = company.location.office.address
   const requestIdentity = JSON.stringify([company.id, address, attempt])
   const [previewState, setPreviewState] = useState<PreviewState>({
     requestIdentity,
@@ -115,7 +116,7 @@ export function AerialViewPreview({ company }: AerialViewPreviewProps) {
       : undefined
 
   useEffect(() => {
-    if (!productionApiKey || address === null) return
+    if (!productionApiKey) return
 
     const controller = new AbortController()
     setPreviewState({ requestIdentity, result: { status: 'loading' } })

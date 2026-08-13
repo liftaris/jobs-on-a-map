@@ -61,6 +61,7 @@ export function parseGreenhouseBoard(
 ): BoardSnapshot {
   const boardToken = expectString(config.boardToken, 'Greenhouse board token')
   const companyId = expectString(company.id, 'Company id')
+  const companyDomain = expectString(company.domain, 'Company domain')
   const normalizedFetchedAt = expectFullIsoTimestamp(fetchedAt, 'Greenhouse fetchedAt')
   const capturedAt = dateOnlyFromIso(normalizedFetchedAt, 'Greenhouse fetchedAt')
   const response = expectRecord(value, 'Greenhouse response')
@@ -75,7 +76,7 @@ export function parseGreenhouseBoard(
     const sourceUrl = normalizeSourceUrl(
       record.absolute_url,
       `${context} absolute_url`,
-      company.domain,
+      companyDomain,
     )
     const location = expectRecord(record.location, `${context} location`)
     const locationLabel = expectString(location.name, `${context} location.name`)

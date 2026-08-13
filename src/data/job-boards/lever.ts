@@ -41,6 +41,7 @@ export function parseLeverBoard(
 ): BoardSnapshot {
   const site = expectString(config.site, 'Lever site')
   const companyId = expectString(company.id, 'Company id')
+  const companyDomain = expectString(company.domain, 'Company domain')
   const normalizedFetchedAt = expectFullIsoTimestamp(fetchedAt, 'Lever fetchedAt')
   const capturedAt = dateOnlyFromIso(normalizedFetchedAt, 'Lever fetchedAt')
   const records = expectArray(value, 'Lever response')
@@ -54,7 +55,7 @@ export function parseLeverBoard(
     const sourceUrl = expectCanonicalJobUrl(
       record.hostedUrl,
       `${context} hostedUrl`,
-      company.domain,
+      companyDomain,
       ['jobs.lever.co'],
     )
     const categories = expectRecord(record.categories, `${context} categories`)

@@ -1,12 +1,12 @@
 import { useState, type KeyboardEventHandler } from 'react'
 
-import type { CompanyWithJobs } from '@/data/types'
+import type { AnchoredCompanyWithJobs } from '@/data/types'
 import { cn } from '@/lib/utils'
 import { companyMonogram } from './company-monogram'
 
 type CompanyStackMarkerProps = {
   nodeId: string
-  members: CompanyWithJobs[]
+  members: AnchoredCompanyWithJobs[]
   expanded: boolean
   tabIndex: 0 | -1
   onExpand: (nodeId: string) => void

@@ -35,15 +35,18 @@ function company(id: string, sequence: number): CompanyEnvelope {
       name: `${id} Incorporated`,
       domain: `${id}.example`,
       logoPath: `/logos/${id}.svg`,
-      office: {
-        kind: 'exact',
-        confidence: 'verified',
-        label: `${id} NYC`,
-        address: `${sequence} Broadway, New York, NY 10001`,
-        borough: 'manhattan',
-        latitude: 40.71 + sequence / 10_000,
-        longitude: -74.01 - sequence / 10_000,
-        evidenceDate: '2026-08-07',
+      location: {
+        state: 'anchored',
+        office: {
+          kind: 'exact',
+          confidence: 'verified',
+          label: `${id} NYC`,
+          address: `${sequence} Broadway, New York, NY 10001`,
+          borough: 'manhattan',
+          latitude: 40.71 + sequence / 10_000,
+          longitude: -74.01 - sequence / 10_000,
+          evidenceDate: '2026-08-07',
+        },
       },
     },
     jobs: [
@@ -179,6 +182,38 @@ describe('NDJSON iterator', () => {
 })
 
 describe('Worker job data source', () => {
+  it('accumulates unanchored companies normally', async () => {
+    const unanchored = company('unanchored', 1)
+    unanchored.company = {
+      id: 'unanchored',
+      name: 'Unanchored Incorporated',
+      location: { state: 'unanchored' },
+    } as typeof unanchored.company
+    unanchored.jobs = [
+      {
+        ...unanchored.jobs[0]!,
+        companyId: 'unanchored',
+      },
+    ]
+    const states: JobDataState[] = []
+    const fetchFeed = vi.fn(async () =>
+      responseFromChunks([bytes([header(), unanchored, completion(1)])]),
+    )
+
+    await createWorkerJobDataSource({ fetchFeed }).load(
+      new AbortController().signal,
+      (state) => states.push(state),
+    )
+
+    expect(readyStates(states).at(-1)).toMatchObject({
+      dataset: {
+        companies: [{ id: 'unanchored', location: { state: 'unanchored' } }],
+        jobs: [{ companyId: 'unanchored' }],
+      },
+      progress: { complete: true, companyCount: 1, jobCount: 1 },
+    })
+  })
+
   it('emits immutable append-only datasets and resumes without duplicates', async () => {
     const first = responseFromChunks(
       [bytes([header(), company('alpha', 1), continuation(1)])],

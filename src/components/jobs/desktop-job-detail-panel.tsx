@@ -10,6 +10,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { Company, Job } from '@/data/types'
+import { isAnchoredCompany } from '@/data/types'
 import {
   companyAnchorLabel,
   companyAnchorText,
@@ -79,18 +80,22 @@ export function DesktopJobDetailPanel({
             </Avatar>
             <div className="min-w-0 flex-1">
               <p className="truncate text-base font-semibold text-foreground">{company.name}</p>
-              <p className="truncate text-xs text-muted-foreground">{company.domain}</p>
+              {company.domain ? (
+                <p className="truncate text-xs text-muted-foreground">{company.domain}</p>
+              ) : null}
             </div>
           </div>
-          <Button
-            className="w-full @md/job-detail:ml-auto @md/job-detail:w-auto"
-            size="sm"
-            variant="outline"
-            onClick={() => zoomToOffice(company.id)}
-          >
-            <MapPinIcon data-icon="inline-start" aria-hidden="true" />
-            Zoom to Location
-          </Button>
+          {isAnchoredCompany(company) ? (
+            <Button
+              className="w-full @md/job-detail:ml-auto @md/job-detail:w-auto"
+              size="sm"
+              variant="outline"
+              onClick={() => zoomToOffice(company.id)}
+            >
+              <MapPinIcon data-icon="inline-start" aria-hidden="true" />
+              Zoom to Location
+            </Button>
+          ) : null}
         </header>
 
         {hasExactCompanyAnchor(company) ? <LazyOfficeMediaGallery company={company} /> : null}

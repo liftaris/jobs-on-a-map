@@ -2,7 +2,7 @@ import { render } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { Company, CompanyWithJobs } from '@/data/types'
+import type { AnchoredCompany, AnchoredCompanyWithJobs } from '@/data/types'
 
 const googleMockState = vi.hoisted(() => {
   type Position = { lat: number; lng: number }
@@ -81,21 +81,24 @@ import { MapCameraController } from './map-camera-controller'
 function makeGroup(
   id: string,
   { lat = 40.747, lng = -73.987 }: { lat?: number; lng?: number } = {},
-): CompanyWithJobs {
-  const company: Company = {
+): AnchoredCompanyWithJobs {
+  const company: AnchoredCompany = {
     id,
     name: `${id} company`,
     domain: `${id}.example`,
     logoPath: `/logos/${id}.png`,
-    office: {
-      kind: 'exact',
-      confidence: 'verified',
-      label: `${id} office`,
-      address: `${id} address`,
-      borough: 'manhattan',
-      latitude: lat,
-      longitude: lng,
-      evidenceDate: '2026-08-07',
+    location: {
+      state: 'anchored',
+      office: {
+        kind: 'exact',
+        confidence: 'verified',
+        label: `${id} office`,
+        address: `${id} address`,
+        borough: 'manhattan',
+        latitude: lat,
+        longitude: lng,
+        evidenceDate: '2026-08-07',
+      },
     },
   }
   return { company, jobs: [] }

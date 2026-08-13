@@ -1,11 +1,11 @@
 import { AerialViewPreview } from '@/components/aerial-view/aerial-view-preview'
 import { GoogleMapsProvider } from '@/components/map/google-maps-provider'
-import type { Company } from '@/data/types'
+import type { ExactAnchoredCompany } from '@/data/types'
 
 import { PlacePhotoCarousel } from './place-photo-carousel'
 
 export type OfficeMediaGalleryProps = {
-  company: Company
+  company: ExactAnchoredCompany
 }
 
 export function OfficeMediaGallery({ company }: OfficeMediaGalleryProps) {

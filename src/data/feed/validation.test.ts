@@ -8,15 +8,18 @@ function company() {
     name: 'Synthetic Labs',
     domain: 'synthetic.test',
     logoPath: '/logos/synthetic-labs.svg',
-    office: {
-      kind: 'exact',
-      confidence: 'verified',
-      label: 'Brooklyn office',
-      address: '10 Test Street, Brooklyn, NY 11201',
-      borough: 'brooklyn',
-      latitude: 40.695,
-      longitude: -73.99,
-      evidenceDate: '2026-08-07',
+    location: {
+      state: 'anchored',
+      office: {
+        kind: 'exact',
+        confidence: 'verified',
+        label: 'Brooklyn office',
+        address: '10 Test Street, Brooklyn, NY 11201',
+        borough: 'brooklyn',
+        latitude: 40.695,
+        longitude: -73.99,
+        evidenceDate: '2026-08-07',
+      },
     },
   }
 }
@@ -90,8 +93,8 @@ function errorRecord(sequence = 2) {
 }
 
 describe('NDJSON feed validation', () => {
-  it('uses feed schema version 3', () => {
-    expect(FEED_SCHEMA_VERSION).toBe(3)
+  it('uses feed schema version 4', () => {
+    expect(FEED_SCHEMA_VERSION).toBe(4)
   })
 
   it('accepts a complete self-contained stream and each standalone record', () => {
@@ -112,9 +115,46 @@ describe('NDJSON feed validation', () => {
     expect(() => assertFeedStream(records)).not.toThrow()
   })
 
+  it('accepts anchored companies with an omitted domain', () => {
+    const record = companyRecord()
+    delete (record.company as { domain?: string }).domain
+
+    expect(() => assertFeedRecord(record)).not.toThrow()
+  })
+
+  it('accepts unanchored companies without domain, logo, board, or office fields', () => {
+    const record = companyRecord()
+    record.company = {
+      id: 'unanchored-labs',
+      name: 'Unanchored Labs',
+      location: { state: 'unanchored' },
+    } as typeof record.company
+    record.jobs = [{ ...publishedJob(), companyId: 'unanchored-labs' }]
+
+    expect(() => assertFeedStream([header(), record, completion()])).not.toThrow()
+  })
+
+  it('rejects unanchored companies with coordinate or office fields', () => {
+    for (const extra of [
+      { office: company().location.office },
+      { latitude: 40.7 },
+      { longitude: -74 },
+      { location: { state: 'unanchored', office: company().location.office } },
+      { location: { state: 'unanchored', latitude: 40.7, longitude: -74 } },
+    ]) {
+      const record = companyRecord()
+      Object.assign(record.company, {
+        location: { state: 'unanchored' },
+        ...extra,
+      })
+
+      expect(() => assertFeedRecord(record)).toThrow(/undeclared key|unanchored|office|latitude|longitude/i)
+    }
+  })
+
   it('accepts centroid companies with an omitted or bounded opaque Place ID', () => {
     const centroid = companyRecord()
-    Object.assign(centroid.company.office, {
+    Object.assign(centroid.company.location.office, {
       kind: 'borough-centroid',
       confidence: 'borough',
       address: null,
@@ -132,7 +172,7 @@ describe('NDJSON feed validation', () => {
 
   it('rejects a centroid with a street address', () => {
     const centroid = companyRecord()
-    Object.assign(centroid.company.office, {
+    Object.assign(centroid.company.location.office, {
       kind: 'borough-centroid',
       confidence: 'borough',
       address: '10 Test Street, Brooklyn, NY 11201',
@@ -151,7 +191,7 @@ describe('NDJSON feed validation', () => {
   ])('rejects officePlaceId on %s', (_label, officePlaceId) => {
     const record = companyRecord()
     if (_label !== 'an exact office') {
-      Object.assign(record.company.office, {
+      Object.assign(record.company.location.office, {
         kind: 'city-centroid',
         confidence: 'city',
         address: null,
@@ -180,7 +220,7 @@ describe('NDJSON feed validation', () => {
 
   it('rejects provider detail fields nested inside CompanyOffice', () => {
     const record = companyRecord()
-    Object.assign(record.company.office, {
+    Object.assign(record.company.location.office, {
       googleDisplayName: 'Provider-derived office',
       googleFormattedAddress: 'Provider-derived address',
       googleLocation: { latitude: 40.7, longitude: -74 },

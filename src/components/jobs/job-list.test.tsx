@@ -10,15 +10,18 @@ const laterGroup: CompanyWithJobs = {
     name: 'Later Company',
     domain: 'later.example',
     logoPath: '/logos/later.svg',
-    office: {
-      kind: 'exact',
-      confidence: 'verified',
-      label: 'Later office',
-      address: '10 Broadway, New York, NY 10004',
-      borough: 'manhattan',
-      latitude: 40.704,
-      longitude: -74.012,
-      evidenceDate: '2026-08-07',
+    location: {
+      state: 'anchored',
+      office: {
+        kind: 'exact',
+        confidence: 'verified',
+        label: 'Later office',
+        address: '10 Broadway, New York, NY 10004',
+        borough: 'manhattan',
+        latitude: 40.704,
+        longitude: -74.012,
+        evidenceDate: '2026-08-07',
+      },
     },
   },
   jobs: [

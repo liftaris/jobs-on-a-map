@@ -852,11 +852,14 @@ describe('D1 refresh repository', () => {
     const companiesById = new Map(published.map((value) => [value.company.id, value.company]))
     expect(companiesById.get(current.id)).toMatchObject({
       officePlaceId: `opaque-place-${current.id}`,
-      office: {
-        kind: 'borough-centroid',
-        latitude: current.anchor.latitude,
-        longitude: current.anchor.longitude,
-        address: null,
+      location: {
+        state: 'anchored',
+        office: {
+          kind: 'borough-centroid',
+          latitude: current.anchor.latitude,
+          longitude: current.anchor.longitude,
+          address: null,
+        },
       },
     })
     for (const company of [suppressed, versionDrift, fingerprintDrift, exactAfterReview, absent]) {

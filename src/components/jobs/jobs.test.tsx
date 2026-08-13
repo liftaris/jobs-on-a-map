@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { OfficeViewProvider } from '@/components/map/office-view-context'
-import type { Company } from '@/data/types'
+import type { Company, ExactAnchoredCompany } from '@/data/types'
 import { testDataset } from '@/test/fixtures/job-dataset'
 import { companyAnchorText } from '@/data/company-anchor'
 import { SearchBar } from '@/components/search/search-bar'
@@ -14,7 +14,7 @@ import { JobDetailSheet } from './job-detail-sheet'
 import { JobList } from './job-list'
 import { RelatedJobList } from './related-job-list'
 
-const company = testDataset.companies[0]!
+const company = testDataset.companies[0]! as ExactAnchoredCompany
 const job = testDataset.jobs.find((candidate) => candidate.companyId === company.id)!
 const relatedJob = testDataset.jobs.find(
   (candidate) => candidate.companyId === company.id && candidate.id !== job.id,
@@ -22,12 +22,15 @@ const relatedJob = testDataset.jobs.find(
 const likelyCompany: Company = {
   ...company,
   id: 'likely-office-company',
-  office: {
-    ...company.office,
-    kind: 'exact',
-    confidence: 'likely',
-    address: '123 Likely Street, New York, NY 10001',
-    borough: 'manhattan',
+  location: {
+    state: 'anchored',
+    office: {
+      ...company.location.office,
+      kind: 'exact',
+      confidence: 'likely',
+      address: '123 Likely Street, New York, NY 10001',
+      borough: 'manhattan',
+    },
   },
 }
 
@@ -160,7 +163,8 @@ describe('job browsing components', () => {
 
   it('shows a centroid label as a location on job cards without an office address', () => {
     const centroidCompany = testDataset.companies.find(
-      (candidate) => candidate.office.kind !== 'exact',
+      (candidate) =>
+        candidate.location.state === 'anchored' && candidate.location.office.kind !== 'exact',
     )!
     const centroidJob = testDataset.jobs.find(
       (candidate) => candidate.companyId === centroidCompany.id,
@@ -180,6 +184,55 @@ describe('job browsing components', () => {
     expect(within(card).getByText('Location')).toBeInTheDocument()
     expect(within(card).getByText(companyAnchorText(centroidCompany))).toBeInTheDocument()
     expect(within(card).queryByText('Office Address', { exact: true })).not.toBeInTheDocument()
+  })
+
+  it('renders unanchored list and details without claiming an office', () => {
+    const unanchoredCompany: Company = {
+      id: 'unanchored-labs',
+      name: 'Unanchored Labs',
+      location: { state: 'unanchored' },
+    }
+    const unanchoredJob = {
+      ...job,
+      id: 'unanchored-labs-job',
+      companyId: unanchoredCompany.id,
+      title: 'Map Data Engineer',
+    }
+    const { container } = renderJobDetails(
+      <>
+        <JobList
+          groups={[{ company: unanchoredCompany, jobs: [unanchoredJob] }]}
+          onReset={vi.fn()}
+          onSelectJob={vi.fn()}
+          onHighlightCompany={vi.fn()}
+        />
+        <DesktopJobDetailPanel
+          job={unanchoredJob}
+          company={unanchoredCompany}
+          relatedJobs={[]}
+          onBack={vi.fn()}
+          onSelectRelatedJob={vi.fn()}
+        />
+        <JobDetailSheet
+          job={unanchoredJob}
+          company={unanchoredCompany}
+          relatedJobs={[]}
+          onSelectRelatedJob={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </>,
+    )
+    const group = container.querySelector<HTMLElement>(
+      `[data-company-group="${unanchoredCompany.id}"]`,
+    )!
+    const desktopDetail = container.querySelector<HTMLElement>('[data-job-detail-focus]')!
+    const mobileDetail = screen.getByRole('dialog')
+
+    for (const surface of [group, desktopDetail, mobileDetail]) {
+      expect(within(surface).getAllByText('Map point pending').length).toBeGreaterThan(0)
+      expect(within(surface).queryByText('Office Address')).not.toBeInTheDocument()
+      expect(within(surface).queryByText('Likely Office Address')).not.toBeInTheDocument()
+    }
   })
 
   it('opens details when the non-interactive row surface is clicked', () => {
@@ -308,7 +361,8 @@ describe('job browsing components', () => {
 
   it('omits office media for non-exact anchors on desktop and mobile details', () => {
     const nonExactCompany = testDataset.companies.find(
-      (candidate) => candidate.office.kind !== 'exact',
+      (candidate) =>
+        candidate.location.state === 'anchored' && candidate.location.office.kind !== 'exact',
     )!
     const nonExactJob = testDataset.jobs.find(
       (candidate) => candidate.companyId === nonExactCompany.id,

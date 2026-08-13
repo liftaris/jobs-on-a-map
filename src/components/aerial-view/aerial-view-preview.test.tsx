@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { Company } from '@/data/types'
+import type { ExactAnchoredCompany } from '@/data/types'
 
 import type { AerialViewLookupResult } from './aerial-view-client'
 
@@ -49,20 +49,23 @@ vi.mock('@/lib/google-maps-config', () => ({
 
 import { AerialViewPreview } from './aerial-view-preview'
 
-const company: Company = {
+const company: ExactAnchoredCompany = {
   id: 'acme-labs',
   name: 'Acme Labs',
   domain: 'acme.example',
   logoPath: '/logos/acme-labs.png',
-  office: {
-    kind: 'exact',
-    confidence: 'verified',
-    label: 'Manhattan HQ',
-    address: '123 Broadway, New York, NY',
-    borough: 'manhattan',
-    latitude: 40.747,
-    longitude: -73.987,
-    evidenceDate: '2026-08-07',
+  location: {
+    state: 'anchored',
+    office: {
+      kind: 'exact',
+      confidence: 'verified',
+      label: 'Manhattan HQ',
+      address: '123 Broadway, New York, NY',
+      borough: 'manhattan',
+      latitude: 40.747,
+      longitude: -73.987,
+      evidenceDate: '2026-08-07',
+    },
   },
 }
 
@@ -115,7 +118,7 @@ describe('AerialViewPreview', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/^Loading Aerial View…$/)
     await waitFor(() => expect(lookupAerialViewMock).toHaveBeenCalledTimes(1))
     expect(lookupAerialViewMock).toHaveBeenCalledWith({
-      address: company.office.address,
+      address: company.location.office.address,
       apiKey: 'aerial-view-test-key',
       signal: expect.any(AbortSignal),
     })
@@ -133,7 +136,7 @@ describe('AerialViewPreview', () => {
 
     await waitFor(() => expect(lookupAerialViewMock).toHaveBeenCalledTimes(1))
     expect(lookupAerialViewMock).toHaveBeenCalledWith({
-      address: company.office.address,
+      address: company.location.office.address,
       apiKey: 'aerial-view-test-key',
       signal: expect.any(AbortSignal),
     })
@@ -155,7 +158,7 @@ describe('AerialViewPreview', () => {
 
     const { container } = render(<AerialViewPreview company={company} />)
     const video = await screen.findByLabelText(
-      `Google Aerial View video of ${company.office.address}`,
+      `Google Aerial View video of ${company.location.office.address}`,
     )
 
     expect(video.tagName).toBe('VIDEO')
@@ -173,7 +176,7 @@ describe('AerialViewPreview', () => {
     expect(root.firstElementChild).toBe(video)
     expect(
       screen.queryByText(
-        `Photorealistic aerial view of ${company.office.address} provided by Google Maps.`,
+        `Photorealistic aerial view of ${company.location.office.address} provided by Google Maps.`,
       ),
     ).not.toBeInTheDocument()
     expect(screen.queryByText('Google')).not.toBeInTheDocument()
@@ -196,7 +199,7 @@ describe('AerialViewPreview', () => {
     render(<AerialViewPreview company={company} />)
 
     const video = await screen.findByLabelText(
-      `Google Aerial View video of ${company.office.address}`,
+      `Google Aerial View video of ${company.location.office.address}`,
     )
     expect(video).not.toHaveAttribute('poster')
   })
@@ -276,16 +279,19 @@ describe('AerialViewPreview', () => {
     lookupAerialViewMock
       .mockReturnValueOnce(firstLookup.promise)
       .mockReturnValueOnce(secondLookup.promise)
-    const nextCompany: Company = {
+    const nextCompany: ExactAnchoredCompany = {
       ...company,
       id: 'beta-labs',
       name: 'Beta Labs',
-      office: {
-        ...company.office,
-        kind: 'exact',
-        confidence: 'verified',
-        address: '500 Market Street, San Francisco, CA',
-        borough: 'manhattan',
+      location: {
+        state: 'anchored',
+        office: {
+          ...company.location.office,
+          kind: 'exact',
+          confidence: 'verified',
+          address: '500 Market Street, San Francisco, CA',
+          borough: 'manhattan',
+        },
       },
     }
 
@@ -297,7 +303,7 @@ describe('AerialViewPreview', () => {
 
     expect(firstSignal.aborted).toBe(true)
     await waitFor(() => expect(lookupAerialViewMock).toHaveBeenCalledTimes(2))
-    expect(lookupAerialViewMock.mock.calls[1]![0].address).toBe(nextCompany.office.address)
+    expect(lookupAerialViewMock.mock.calls[1]![0].address).toBe(nextCompany.location.office.address)
 
     secondLookup.resolve({ status: 'processing' })
     await waitFor(() =>
@@ -325,16 +331,19 @@ describe('AerialViewPreview', () => {
     lookupAerialViewMock
       .mockReturnValueOnce(firstLookup.promise)
       .mockReturnValueOnce(secondLookup.promise)
-    const nextCompany: Company = {
+    const nextCompany: ExactAnchoredCompany = {
       ...company,
       id: 'beta-labs',
       name: 'Beta Labs',
-      office: {
-        ...company.office,
-        kind: 'exact',
-        confidence: 'verified',
-        address: '500 Market Street, San Francisco, CA',
-        borough: 'manhattan',
+      location: {
+        state: 'anchored',
+        office: {
+          ...company.location.office,
+          kind: 'exact',
+          confidence: 'verified',
+          address: '500 Market Street, San Francisco, CA',
+          borough: 'manhattan',
+        },
       },
     }
 
@@ -343,7 +352,7 @@ describe('AerialViewPreview', () => {
 
     firstLookup.resolve({ status: 'active', videoUri, posterUri })
     expect(
-      await screen.findByLabelText(`Google Aerial View video of ${company.office.address}`),
+      await screen.findByLabelText(`Google Aerial View video of ${company.location.office.address}`),
     ).toHaveAttribute('src', videoUri)
 
     rerender(<AerialViewPreview company={nextCompany} />)
@@ -355,7 +364,7 @@ describe('AerialViewPreview', () => {
     await waitFor(() => expect(lookupAerialViewMock).toHaveBeenCalledTimes(2))
     secondLookup.resolve({ status: 'active', videoUri: nextVideoUri })
     expect(
-      await screen.findByLabelText(`Google Aerial View video of ${nextCompany.office.address}`),
+      await screen.findByLabelText(`Google Aerial View video of ${nextCompany.location.office.address}`),
     ).toHaveAttribute('src', nextVideoUri)
   })
 

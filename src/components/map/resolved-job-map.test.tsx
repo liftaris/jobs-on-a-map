@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import { Activity, StrictMode, type ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { CompanyWithJobs } from '@/data/types'
+import type { AnchoredCompanyWithJobs, CompanyWithJobs } from '@/data/types'
 import type { MapRuntimeContextValue } from './map-runtime-context'
 
 const mapsMock = vi.hoisted(() => ({
@@ -17,20 +17,20 @@ vi.mock('@vis.gl/react-google-maps', () => ({
 }))
 
 vi.mock('./job-map', () => ({
-  JobMap: ({ groups }: { groups: CompanyWithJobs[] }) => (
+  JobMap: ({ groups }: { groups: AnchoredCompanyWithJobs[] }) => (
     <section data-testid="job-map">
       {groups.map((group) => (
         <output
           key={group.company.id}
           data-testid={`office-${group.company.id}`}
-          data-kind={group.company.office.kind}
-          data-latitude={group.company.office.latitude}
-          data-longitude={group.company.office.longitude}
+          data-kind={group.company.location.office.kind}
+          data-latitude={group.company.location.office.latitude}
+          data-longitude={group.company.location.office.longitude}
           data-place-id={group.company.officePlaceId}
         >
-          {group.company.office.kind === 'exact'
-            ? group.company.office.address
-            : group.company.office.label}
+          {group.company.location.office.kind === 'exact'
+            ? group.company.location.office.address
+            : group.company.location.office.label}
         </output>
       ))}
     </section>
@@ -73,19 +73,33 @@ function makeGroup({
       name,
       domain,
       ...(placeId ? { officePlaceId: placeId } : {}),
-      office: {
-        kind: 'borough-centroid',
-        confidence: 'borough',
-        label: 'Manhattan',
-        address: null,
-        borough: 'manhattan',
-        latitude: 40.7831,
-        longitude: -73.9712,
-        evidenceDate: '2026-08-10',
+      location: {
+        state: 'anchored',
+        office: {
+          kind: 'borough-centroid',
+          confidence: 'borough',
+          label: 'Manhattan',
+          address: null,
+          borough: 'manhattan',
+          latitude: 40.7831,
+          longitude: -73.9712,
+          evidenceDate: '2026-08-10',
+        },
       },
     },
     jobs: [],
   }
+}
+
+function makeUnanchoredGroup(id: string): CompanyWithJobs {
+  return {
+    company: {
+      id,
+      name: `Company ${id}`,
+      location: { state: 'unanchored' },
+    },
+    jobs: [],
+  } as CompanyWithJobs
 }
 
 function validPlace(
@@ -180,6 +194,19 @@ beforeEach(() => {
 })
 
 describe('ResolvedJobMap', () => {
+  it('passes only anchored companies to map rendering and Place resolution', async () => {
+    const anchored = makeGroup({ id: 'anchored' })
+    const unanchored = makeUnanchoredGroup('unanchored')
+    installPlacesLibrary(() => Promise.reject(new Error('provider unavailable')))
+
+    render(resolvedMap([unanchored, anchored]))
+
+    expect(screen.queryByTestId('office-unanchored')).not.toBeInTheDocument()
+    expect(screen.getByTestId('office-anchored')).toHaveAttribute('data-kind', 'borough-centroid')
+    await waitFor(() => expect(mapsMock.fetchFields).toHaveBeenCalledOnce())
+    expect(mapsMock.constructPlace).toHaveBeenCalledWith('place-anchored')
+  })
+
   it('renders the centroid immediately, then immutably refines it and exposes safe attribution', async () => {
     const group = makeGroup({ id: 'acme', name: 'Acme Labs', domain: 'acme.example' })
     const original = structuredClone(group)

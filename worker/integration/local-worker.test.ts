@@ -381,25 +381,31 @@ describe('local Worker pipeline integration', () => {
     const alphaRecord = companyRecord(warmRecords, 'alpha')
     const betaRecord = companyRecord(warmRecords, 'beta')
     expect(warm.status).toBe(200)
-    expect(warm.headers.get('X-Job-Feed-Schema')).toBe('3')
+    expect(warm.headers.get('X-Job-Feed-Schema')).toBe('4')
     expect(warmRecords.at(0)).toMatchObject({ type: 'feed', schemaVersion: FEED_SCHEMA_VERSION })
     expect(alphaRecord.company).toMatchObject({
       officePlaceId: SELECTED_PLACE_ID,
-      office: {
-        kind: 'borough-centroid',
-        label: 'alpha checked-in Manhattan centroid',
-        latitude: 40.7831,
-        longitude: -73.9712,
-        address: null,
+      location: {
+        state: 'anchored',
+        office: {
+          kind: 'borough-centroid',
+          label: 'alpha checked-in Manhattan centroid',
+          latitude: 40.7831,
+          longitude: -73.9712,
+          address: null,
+        },
       },
     })
     expect(betaRecord.company).toMatchObject({
-      office: {
-        kind: 'exact',
-        label: 'beta NYC',
-        latitude: 40.712,
-        longitude: -74.012,
-        address: '20 Broadway, New York, NY 10001',
+      location: {
+        state: 'anchored',
+        office: {
+          kind: 'exact',
+          label: 'beta NYC',
+          latitude: 40.712,
+          longitude: -74.012,
+          address: '20 Broadway, New York, NY 10001',
+        },
       },
     })
     expect(betaRecord.company).not.toHaveProperty('officePlaceId')

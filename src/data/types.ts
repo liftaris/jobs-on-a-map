@@ -53,15 +53,42 @@ export type CompanyOffice = CompanyAnchorBase &
       }
   )
 
-export type Company = {
+export type CompanyLocation =
+  | { state: 'unanchored' }
+  | { state: 'anchored'; office: CompanyOffice }
+
+type CompanyBase = {
   id: string
   name: string
-  domain: string
+  domain?: string
   logoPath?: string
   officePlaceId?: string
-  office: CompanyOffice
+  location: CompanyLocation
 }
 
+export type Company = CompanyBase
+
+export type AnchoredCompany = CompanyBase & {
+  location: { state: 'anchored'; office: CompanyOffice }
+}
+
+export type ExactCompanyOffice = Extract<CompanyOffice, { kind: 'exact' }>
+
+export type ExactAnchoredCompany = CompanyBase & {
+  location: { state: 'anchored'; office: ExactCompanyOffice }
+}
+
+export function isAnchoredCompany(company: Company): company is AnchoredCompany {
+  return company.location.state === 'anchored'
+}
+
+export function isExactAnchoredCompany(company: Company): company is ExactAnchoredCompany {
+  return isAnchoredCompany(company) && company.location.office.kind === 'exact'
+}
+
+export function companyOffice(company: AnchoredCompany): CompanyOffice {
+  return company.location.office
+}
 
 export type Salary = {
   min: number
@@ -109,4 +136,15 @@ export type Dataset = {
 export type CompanyWithJobs = {
   company: Company
   jobs: Job[]
+}
+
+export type AnchoredCompanyWithJobs = {
+  company: AnchoredCompany
+  jobs: Job[]
+}
+
+export function isAnchoredCompanyWithJobs(
+  group: CompanyWithJobs,
+): group is AnchoredCompanyWithJobs {
+  return isAnchoredCompany(group.company)
 }

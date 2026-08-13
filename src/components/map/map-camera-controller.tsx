@@ -1,6 +1,6 @@
 import { useMap } from '@vis.gl/react-google-maps'
 import { useEffect, useRef } from 'react'
-import type { CompanyWithJobs } from '@/data/types'
+import type { AnchoredCompanyWithJobs } from '@/data/types'
 import type { MapCameraRequest } from './office-view-context'
 
 export const DEFAULT_MAP_ZOOM = 10.8
@@ -11,16 +11,16 @@ const DETAIL_MAP_TILT = 45
 const STACK_FIT_PADDING = 72
 
 export type MapCameraControllerProps = {
-  groups: CompanyWithJobs[]
+  groups: AnchoredCompanyWithJobs[]
   request?: MapCameraRequest
 }
 
 type MapCenter = { lat: number; lng: number }
 
-function officeCenter(group: CompanyWithJobs): MapCenter {
+function officeCenter(group: AnchoredCompanyWithJobs): MapCenter {
   return {
-    lat: group.company.office.latitude,
-    lng: group.company.office.longitude,
+    lat: group.company.location.office.latitude,
+    lng: group.company.location.office.longitude,
   }
 }
 

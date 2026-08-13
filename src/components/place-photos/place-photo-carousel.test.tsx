@@ -4,7 +4,7 @@ import { StrictMode, useLayoutEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MapRuntimeContextValue } from '@/components/map/map-runtime-context'
-import type { Company } from '@/data/types'
+import type { ExactAnchoredCompany } from '@/data/types'
 
 import type { PlacePhotoLookupResult } from './place-photo-client'
 
@@ -48,19 +48,22 @@ import { PlacePhotoCarousel } from './place-photo-carousel'
 
 const officeAddress = '123 Broadway, New York, NY'
 
-const company: Company = {
+const company: ExactAnchoredCompany = {
   id: 'acme-labs',
   name: 'Acme Labs',
   domain: 'acme.example',
-  office: {
-    kind: 'exact',
-    confidence: 'verified',
-    label: 'Manhattan HQ',
-    address: '123 Broadway, New York, NY',
-    borough: 'manhattan',
-    latitude: 40.747,
-    longitude: -73.987,
-    evidenceDate: '2026-08-07',
+  location: {
+    state: 'anchored',
+    office: {
+      kind: 'exact',
+      confidence: 'verified',
+      label: 'Manhattan HQ',
+      address: '123 Broadway, New York, NY',
+      borough: 'manhattan',
+      latitude: 40.747,
+      longitude: -73.987,
+      evidenceDate: '2026-08-07',
+    },
   },
 }
 
@@ -113,7 +116,7 @@ function CarouselWithCommitProbe({
   company: currentCompany,
   onCommit,
 }: {
-  company: Company
+  company: ExactAnchoredCompany
   onCommit: (photoUri: string | null) => void
 }) {
   useLayoutEffect(() => {
@@ -175,8 +178,8 @@ describe('PlacePhotoCarousel', () => {
     expect(lookupPlacePhotosMock).toHaveBeenCalledWith({
       companyName: company.name,
       address: officeAddress,
-      latitude: company.office.latitude,
-      longitude: company.office.longitude,
+      latitude: company.location.office.latitude,
+      longitude: company.location.office.longitude,
       places: placesLibrary,
     })
     expect(image).toHaveAttribute('src', photoUris[0])

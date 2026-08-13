@@ -3,7 +3,12 @@
 import { useMapsLibrary } from '@vis.gl/react-google-maps'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import type { CompanyOffice, CompanyWithJobs } from '@/data/types'
+import {
+  isAnchoredCompanyWithJobs,
+  type AnchoredCompanyWithJobs,
+  type CompanyOffice,
+  type CompanyWithJobs,
+} from '@/data/types'
 
 import { JobMap, type JobMapProps } from './job-map'
 import { useMapRuntime } from './map-runtime-context'
@@ -27,6 +32,10 @@ const PLACE_OFFICE_FIELDS = [
 ] as const
 
 const MAX_CONCURRENT_PLACE_REQUESTS = 4
+
+export type ResolvedJobMapProps = Omit<JobMapProps, 'groups'> & {
+  groups: CompanyWithJobs[]
+}
 
 class PlaceRequestPool {
   private active = 0
@@ -102,37 +111,39 @@ function emptyResolverState(requestIdentity: string): ResolverState {
   }
 }
 
-function normalizedPlaceId(group: CompanyWithJobs): string | undefined {
+function normalizedPlaceId(group: AnchoredCompanyWithJobs): string | undefined {
   const placeId = group.company.officePlaceId?.trim()
   return placeId ? placeId : undefined
 }
 
-function placeRequestIdentity(groups: readonly CompanyWithJobs[]): string {
+function placeRequestIdentity(groups: readonly AnchoredCompanyWithJobs[]): string {
   return JSON.stringify(
     groups
       .flatMap((group) => {
         const placeId = normalizedPlaceId(group)
-        if (!placeId) return []
+        const domain = group.company.domain?.trim()
+        if (!placeId || !domain) return []
         const { company } = group
-        return [[company.id, company.name, company.domain, placeId]]
+        return [[company.id, company.name, domain, placeId]]
       })
       .toSorted((left, right) => left[0]!.localeCompare(right[0]!)),
   )
 }
 
 function targetsByPlaceId(
-  groups: readonly CompanyWithJobs[],
+  groups: readonly AnchoredCompanyWithJobs[],
 ): ReadonlyMap<string, readonly PlaceTarget[]> {
   const targets = new Map<string, PlaceTarget[]>()
   for (const group of groups) {
     const placeId = normalizedPlaceId(group)
-    if (!placeId) continue
+    const domain = group.company.domain?.trim()
+    if (!placeId || !domain) continue
 
     const companyTargets = targets.get(placeId) ?? []
     companyTargets.push({
       companyId: group.company.id,
       companyName: group.company.name,
-      companyDomain: group.company.domain,
+      companyDomain: domain,
     })
     targets.set(placeId, companyTargets)
   }
@@ -327,7 +338,7 @@ function ProductionResolvedJobMap(props: JobMapProps) {
           ...group,
           company: {
             ...group.company,
-            office,
+            location: { state: 'anchored' as const, office },
           },
         }
       }),
@@ -342,13 +353,18 @@ function ProductionResolvedJobMap(props: JobMapProps) {
   )
 }
 
-export function ResolvedJobMap(props: JobMapProps) {
+export function ResolvedJobMap(props: ResolvedJobMapProps) {
   const runtime = useMapRuntime()
-  const hasPlaceIds = props.groups.some((group) => normalizedPlaceId(group) !== undefined)
+  const anchoredGroups = useMemo(
+    () => props.groups.filter(isAnchoredCompanyWithJobs),
+    [props.groups],
+  )
+  const anchoredProps = { ...props, groups: anchoredGroups }
+  const hasPlaceIds = anchoredGroups.some((group) => normalizedPlaceId(group) !== undefined)
 
   if (runtime.status === 'error' || runtime.testMode || !hasPlaceIds) {
-    return <JobMap {...props} />
+    return <JobMap {...anchoredProps} />
   }
 
-  return <ProductionResolvedJobMap {...props} />
+  return <ProductionResolvedJobMap {...anchoredProps} />
 }

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { Company, CompanyWithJobs, Job } from '@/data/types'
+import type { AnchoredCompany, AnchoredCompanyWithJobs, Job } from '@/data/types'
 import type { MapRuntimeContextValue } from './map-runtime-context'
 
 const googleMockState = vi.hoisted(() => {
@@ -178,21 +178,28 @@ function makeJob(id: string, companyId: string): Job {
   }
 }
 
-function makeGroup(id: string, name: string, coordinates = [-73.987, 40.747]): CompanyWithJobs {
-  const company: Company = {
+function makeGroup(
+  id: string,
+  name: string,
+  coordinates = [-73.987, 40.747],
+): AnchoredCompanyWithJobs {
+  const company: AnchoredCompany = {
     id,
     name,
     domain: `${id}.example`,
     logoPath: `/logos/${id}.png`,
-    office: {
-      kind: 'exact',
-      confidence: 'verified',
-      label: 'Manhattan office',
-      address: '123 Broadway, New York, NY',
-      borough: 'manhattan',
-      longitude: coordinates[0] as number,
-      latitude: coordinates[1] as number,
-      evidenceDate: '2026-08-07',
+    location: {
+      state: 'anchored',
+      office: {
+        kind: 'exact',
+        confidence: 'verified',
+        label: 'Manhattan office',
+        address: '123 Broadway, New York, NY',
+        borough: 'manhattan',
+        longitude: coordinates[0] as number,
+        latitude: coordinates[1] as number,
+        evidenceDate: '2026-08-07',
+      },
     },
   }
 
@@ -318,7 +325,7 @@ describe('JobMap', () => {
 
   it('keeps a missing office request pending until its group is available', async () => {
     const user = userEvent.setup()
-    const renderMap = (groups: CompanyWithJobs[]) => (
+    const renderMap = (groups: AnchoredCompanyWithJobs[]) => (
       <OfficeViewProvider>
         <ExternalPendingCameraControls />
         <JobMap {...defaultProps} groups={groups} />
@@ -346,7 +353,7 @@ describe('JobMap', () => {
 
   it('keeps a zero-resolution stack pending and records only resolved IDs', async () => {
     const user = userEvent.setup()
-    const renderMap = (groups: CompanyWithJobs[]) => (
+    const renderMap = (groups: AnchoredCompanyWithJobs[]) => (
       <OfficeViewProvider>
         <ExternalPendingCameraControls />
         <JobMap {...defaultProps} groups={groups} />
@@ -396,7 +403,7 @@ describe('JobMap', () => {
   it('omits the exact point for a centroid anchor while keeping its identity marker', async () => {
     const exact = makeGroup('exact-company', 'Exact Company')
     const centroid = makeGroup('centroid-company', 'Centroid Company')
-    centroid.company.office = {
+    centroid.company.location.office = {
       kind: 'borough-centroid',
       confidence: 'borough',
       label: 'Brooklyn',

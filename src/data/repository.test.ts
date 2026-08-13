@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { testDataset } from '@/test/fixtures/job-dataset'
 import { createJobRepository, normalizeQuery } from './repository'
+import type { Dataset } from './types'
 
 const repository = createJobRepository(testDataset)
 
@@ -50,5 +51,47 @@ describe('job repository', () => {
       const titles = group.jobs.map((job) => job.title)
       expect(titles).toEqual([...titles].sort((a, b) => a.localeCompare(b)))
     }
+  })
+
+  it('includes unanchored companies in search, counts, and grouping', () => {
+    const dataset: Dataset = {
+      ...testDataset,
+      companies: [
+        ...testDataset.companies,
+        {
+          id: 'unanchored-labs',
+          name: 'Unanchored Labs',
+          location: { state: 'unanchored' },
+        },
+      ],
+      jobs: [
+        ...testDataset.jobs,
+        {
+          id: 'unanchored-labs-engineer',
+          companyId: 'unanchored-labs',
+          title: 'Map Data Engineer',
+          locationLabel: 'New York, NY',
+          workplaceType: 'hybrid',
+          source: 'company',
+          sourceUrl: 'https://jobs.example.test/unanchored-labs-engineer',
+          capturedAt: '2026-01-15',
+        },
+      ],
+    }
+    const indexedRepository = createJobRepository(dataset)
+    const results = indexedRepository.search({ query: 'Unanchored' })
+    const groups = indexedRepository.groupByCompany(results)
+
+    expect(results).toEqual([expect.objectContaining({ companyId: 'unanchored-labs' })])
+    expect(indexedRepository.countByCompany(results).get('unanchored-labs')).toBe(1)
+    expect(groups).toEqual([
+      {
+        company: expect.objectContaining({
+          id: 'unanchored-labs',
+          location: { state: 'unanchored' },
+        }),
+        jobs: [expect.objectContaining({ id: 'unanchored-labs-engineer' })],
+      },
+    ])
   })
 })

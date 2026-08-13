@@ -5,7 +5,7 @@ import { Fragment, useEffect, useState, type ReactNode } from 'react'
 
 import { useMapRuntime } from '@/components/map/map-runtime-context'
 import { Button } from '@/components/ui/button'
-import type { Company } from '@/data/types'
+import type { ExactAnchoredCompany, ExactCompanyOffice } from '@/data/types'
 
 import {
   lookupPlacePhotos,
@@ -13,11 +13,10 @@ import {
 } from './place-photo-client'
 
 export type PlacePhotoCarouselProps = {
-  company: Company
+  company: ExactAnchoredCompany
 }
 
 type ActivePlacePhotoResult = Extract<PlacePhotoLookupResult, { status: 'active' }>
-type ExactCompanyOffice = Extract<Company['office'], { kind: 'exact' }>
 
 type CarouselResult =
   | { status: 'library-loading' }
@@ -185,7 +184,7 @@ function ProductionPlacePhotoCarousel({
   company,
   office,
 }: {
-  company: Company
+  company: ExactAnchoredCompany
   office: ExactCompanyOffice
 }) {
   const apiIsLoaded = useApiIsLoaded()
@@ -316,10 +315,10 @@ export function PlacePhotoCarousel({ company }: PlacePhotoCarouselProps) {
         Google Places photo test preview for {company.name}
       </div>
     )
-  } else if (company.office.kind !== 'exact') {
-    content = <StateMessage>Google Places photos require an exact office address.</StateMessage>
   } else {
-    content = <ProductionPlacePhotoCarousel company={company} office={company.office} />
+    content = (
+      <ProductionPlacePhotoCarousel company={company} office={company.location.office} />
+    )
   }
 
   return (

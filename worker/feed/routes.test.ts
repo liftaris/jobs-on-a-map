@@ -6,7 +6,7 @@ import { FEED_MEDIA_TYPE, FEED_SCHEMA_VERSION } from '../../src/data/feed/protoc
 import type { BoardSnapshot } from '../../src/data/job-boards/types'
 import type { ApprovedEmployer } from '../../src/data/registry/types'
 import { classifyRole } from '../../src/data/roles/classifier'
-import type { Job } from '../../src/data/types'
+import { isAnchoredCompany, type CompanyOffice, type Job } from '../../src/data/types'
 import {
   applySuccessfulBoard,
   claimBoardRun,
@@ -48,15 +48,18 @@ function publishedCompany(id: string, sequence: number): PublishedCompanyData {
       name: `${id} Incorporated`,
       domain: `${id}.example`,
       logoPath: `/logos/${id}.svg`,
-      office: {
-        kind: 'exact',
-        confidence: 'verified',
-        label: `${id} NYC`,
-        address: `${sequence} Broadway, New York, NY 10001`,
-        borough: 'manhattan',
-        latitude: 40.71 + sequence / 10_000,
-        longitude: -74.01 - sequence / 10_000,
-        evidenceDate: '2026-08-07',
+      location: {
+        state: 'anchored',
+        office: {
+          kind: 'exact',
+          confidence: 'verified',
+          label: `${id} NYC`,
+          address: `${sequence} Broadway, New York, NY 10001`,
+          borough: 'manhattan',
+          latitude: 40.71 + sequence / 10_000,
+          longitude: -74.01 - sequence / 10_000,
+          evidenceDate: '2026-08-07',
+        },
       },
     },
     source: {
@@ -88,6 +91,11 @@ function publishedCompany(id: string, sequence: number): PublishedCompanyData {
       },
     ],
   }
+}
+
+function publishedOffice(value: PublishedCompanyData): CompanyOffice {
+  if (!isAnchoredCompany(value.company)) throw new Error('Expected anchored test company')
+  return value.company.location.office
 }
 
 function runState(overrides: Partial<FeedRunState> = {}): FeedRunState {
@@ -213,8 +221,8 @@ async function prepareFinalizingRun(runId: string): Promise<RefreshRun> {
 }
 
 describe('published Worker feeds', () => {
-  it('publishes schema version 3', () => {
-    expect(FEED_SCHEMA_VERSION).toBe(3)
+  it('publishes schema version 4', () => {
+    expect(FEED_SCHEMA_VERSION).toBe(4)
   })
 
   it('encodes deterministic bytes for shuffled company rows', () => {
@@ -238,7 +246,7 @@ describe('published Worker feeds', () => {
 
   it('encodes only a Place ID alongside unchanged checked-in centroid fields', () => {
     const centroid = publishedCompany('alpha', 1)
-    Object.assign(centroid.company.office, {
+    Object.assign(publishedOffice(centroid), {
       kind: 'borough-centroid',
       confidence: 'borough',
       address: null,
@@ -259,10 +267,13 @@ describe('published Worker feeds', () => {
 
     expect(companyLine?.company).toMatchObject({
       officePlaceId: 'opaque-place-alpha',
-      office: {
-        latitude: centroid.company.office.latitude,
-        longitude: centroid.company.office.longitude,
-        address: null,
+      location: {
+        state: 'anchored',
+        office: {
+          latitude: publishedOffice(centroid).latitude,
+          longitude: publishedOffice(centroid).longitude,
+          address: null,
+        },
       },
     })
     for (const forbidden of [
@@ -345,12 +356,12 @@ describe('published Worker feeds', () => {
     ).run()
     const staleCompany = publishedCompany('alpha', 1)
     const currentCompany = publishedCompany('alpha', 1)
-    Object.assign(staleCompany.company.office, {
+    Object.assign(publishedOffice(staleCompany), {
       kind: 'borough-centroid',
       confidence: 'borough',
       address: null,
     })
-    Object.assign(currentCompany.company.office, {
+    Object.assign(publishedOffice(currentCompany), {
       kind: 'borough-centroid',
       confidence: 'borough',
       address: null,
@@ -775,12 +786,12 @@ describe('feed routes', () => {
     )
 
     expect(response.status).toBe(202)
-    expect(response.headers.get('X-Job-Feed-Schema')).toBe('3')
+    expect(response.headers.get('X-Job-Feed-Schema')).toBe('4')
     expect(get).not.toHaveBeenCalled()
     expect(startRun).toHaveBeenCalledOnce()
     expect(streamCold).toHaveBeenCalledOnce()
     expect(new TextDecoder().decode(await response.arrayBuffer())).toContain(
-      '"schemaVersion":3',
+      '"schemaVersion":4',
     )
   })
 
@@ -789,7 +800,7 @@ describe('feed routes', () => {
     const get = vi.fn()
     const response = await handleFeedRequest(
       new Request('https://joam.test/api/jobs/feed', {
-        headers: { 'If-None-Match': '"feed-3-run-v3"' },
+        headers: { 'If-None-Match': '"feed-4-run-v3"' },
       }),
       { DB: env.DB, JOB_REFRESH_QUEUE: queueBinding(), JOB_FEED: { get } },
       {
@@ -806,7 +817,7 @@ describe('feed routes', () => {
     )
 
     expect(response.status).toBe(304)
-    expect(response.headers.get('ETag')).toBe('"feed-3-run-v3"')
+    expect(response.headers.get('ETag')).toBe('"feed-4-run-v3"')
     expect(get).not.toHaveBeenCalled()
     expect(startRun).not.toHaveBeenCalled()
   })

@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useState } from 'react'
 
 import { LazyImportErrorBoundary } from '@/components/lazy-import-error-boundary'
 import { Button } from '@/components/ui/button'
-import type { Company } from '@/data/types'
+import type { ExactAnchoredCompany } from '@/data/types'
 import { loadOfficeMediaGallery } from './office-media-gallery-loader'
 
 function renderOfficeMediaLoadError(error: Error, onRetry: () => void) {
@@ -19,7 +19,7 @@ function renderOfficeMediaLoadError(error: Error, onRetry: () => void) {
   )
 }
 
-export function LazyOfficeMediaGallery({ company }: { company: Company }) {
+export function LazyOfficeMediaGallery({ company }: { company: ExactAnchoredCompany }) {
   const [attempt, setAttempt] = useState(0)
   const [OfficeMediaGallery, setOfficeMediaGallery] = useState(() =>
     lazy(loadOfficeMediaGallery),

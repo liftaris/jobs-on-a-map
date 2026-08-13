@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { companyAnchorLabel } from './company-anchor'
 import type { Company, CompanyOffice } from './types'
 
-const company: Omit<Company, 'office'> = {
+const company: Omit<Company, 'location'> = {
   id: 'example',
   name: 'Example',
   domain: 'example.com',
@@ -50,6 +50,10 @@ describe('companyAnchorLabel', () => {
     [boroughCentroid, 'Location'],
     [cityCentroid, 'Location'],
   ])('labels $kind / $confidence as %s', (office, expected) => {
-    expect(companyAnchorLabel({ ...company, office })).toBe(expected)
+    expect(companyAnchorLabel({ ...company, location: { state: 'anchored', office } })).toBe(expected)
+  })
+
+  it('labels an unanchored company as a location without claiming an office', () => {
+    expect(companyAnchorLabel({ ...company, location: { state: 'unanchored' } })).toBe('Location')
   })
 })

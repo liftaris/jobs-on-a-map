@@ -1646,7 +1646,7 @@ export async function listPublishedCompanies(
           ? {}
           : { logoPath: stringField(row, 'logo_path') }),
         ...(officePlaceId === undefined ? {} : { officePlaceId }),
-        office,
+        location: { state: 'anchored', office },
       },
       source: {
         provider: enumValue(row, 'last_good_provider', BOARD_PROVIDERS),

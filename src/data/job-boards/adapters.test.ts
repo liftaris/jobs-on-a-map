@@ -11,15 +11,18 @@ const company: Company = {
   name: 'Fixture Company',
   domain: 'fixture.test',
   logoPath: '/logos/fixture-company.png',
-  office: {
-    kind: 'exact',
-    confidence: 'verified',
-    label: 'NYC office',
-    address: '123 Test Street, New York, NY 10001',
-    borough: 'manhattan',
-    latitude: 40.75,
-    longitude: -73.99,
-    evidenceDate: '2026-08-07',
+  location: {
+    state: 'anchored',
+    office: {
+      kind: 'exact',
+      confidence: 'verified',
+      label: 'NYC office',
+      address: '123 Test Street, New York, NY 10001',
+      borough: 'manhattan',
+      latitude: 40.75,
+      longitude: -73.99,
+      evidenceDate: '2026-08-07',
+    },
   },
 }
 

@@ -41,6 +41,7 @@ export function parseAshbyBoard(
 ): BoardSnapshot {
   const boardName = expectString(config.boardName, 'Ashby board name')
   const companyId = expectString(company.id, 'Company id')
+  const companyDomain = expectString(company.domain, 'Company domain')
   const normalizedFetchedAt = expectFullIsoTimestamp(fetchedAt, 'Ashby fetchedAt')
   const capturedAt = dateOnlyFromIso(normalizedFetchedAt, 'Ashby fetchedAt')
   const response = expectRecord(value, 'Ashby response')
@@ -55,7 +56,7 @@ export function parseAshbyBoard(
     const sourceUrl = expectCanonicalJobUrl(
       record.jobUrl,
       `${context} jobUrl`,
-      company.domain,
+      companyDomain,
       ['jobs.ashbyhq.com'],
     )
     const primaryLocation = expectString(record.location, `${context} location`)

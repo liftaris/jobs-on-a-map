@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { Company } from '@/data/types'
+import type { ExactAnchoredCompany } from '@/data/types'
 
 const loader = vi.hoisted(() => vi.fn())
 
@@ -12,19 +12,22 @@ vi.mock('./office-media-gallery-loader', () => ({
 
 import { LazyOfficeMediaGallery } from './lazy-office-media-gallery'
 
-const company: Company = {
+const company: ExactAnchoredCompany = {
   id: 'acme',
   name: 'Acme',
   domain: 'acme.example',
-  office: {
-    kind: 'exact',
-    confidence: 'verified',
-    label: 'Acme office',
-    address: '123 Broadway, New York, NY',
-    borough: 'manhattan',
-    latitude: 40.71,
-    longitude: -74,
-    evidenceDate: '2026-08-09',
+  location: {
+    state: 'anchored',
+    office: {
+      kind: 'exact',
+      confidence: 'verified',
+      label: 'Acme office',
+      address: '123 Broadway, New York, NY',
+      borough: 'manhattan',
+      latitude: 40.71,
+      longitude: -74,
+      evidenceDate: '2026-08-09',
+    },
   },
 }
 

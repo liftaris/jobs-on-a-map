@@ -22,7 +22,7 @@ import MinusIcon from 'lucide-react/dist/esm/icons/minus.mjs'
 import PlusIcon from 'lucide-react/dist/esm/icons/plus.mjs'
 
 import { Button } from '@/components/ui/button'
-import type { CompanyOffice, CompanyWithJobs } from '@/data/types'
+import type { CompanyOffice, AnchoredCompanyWithJobs } from '@/data/types'
 import {
   buildIdentityMapNodes,
   type IdentityMapNode,
@@ -64,7 +64,7 @@ const MARKER_POINT_GAP = 6
 const LOW_ZOOM_THRESHOLD = 12.5
 
 type JobMapProps = {
-  groups: CompanyWithJobs[]
+  groups: AnchoredCompanyWithJobs[]
   selectedCompanyId?: string
   detailCompanyId?: string
   highlightedCompanyId?: string
@@ -94,10 +94,10 @@ type MarkerSurfaceProps = JobMapProps & {
   rootRef: RefObject<HTMLElement | null>
 }
 
-function markerPosition(group: CompanyWithJobs): LatLngLiteral {
+function markerPosition(group: AnchoredCompanyWithJobs): LatLngLiteral {
   return {
-    lat: group.company.office.latitude,
-    lng: group.company.office.longitude,
+    lat: group.company.location.office.latitude,
+    lng: group.company.location.office.longitude,
   }
 }
 
@@ -134,7 +134,7 @@ function calculateIdentityMarkerLayouts({
 }: {
   enabled: boolean
   expandedStack?: IdentityStackNode
-  groups: CompanyWithJobs[]
+  groups: AnchoredCompanyWithJobs[]
   lowZoom: boolean
   project: ProjectPosition
   selectedCompanyId?: string
@@ -225,7 +225,7 @@ function useIdentityMarkerLayouts({
 }: {
   enabled: boolean
   expandedStack?: IdentityStackNode
-  groups: CompanyWithJobs[]
+  groups: AnchoredCompanyWithJobs[]
   lowZoom: boolean
   onError?: (error: Error) => void
   onHighlightCompany: (companyId?: string) => void
@@ -412,7 +412,7 @@ function MarkerControl({
   xCorrection = 0,
   yCorrection = 0,
 }: {
-  group: CompanyWithJobs
+  group: AnchoredCompanyWithJobs
   highlightedCompanyId?: string
   layout: MarkerLayout
   onHighlightCompany: (companyId?: string) => void
@@ -468,7 +468,7 @@ function StackControl({
   yCorrection = 0,
 }: {
   expandedStack?: IdentityStackNode
-  groupsById: globalThis.Map<string, CompanyWithJobs>
+  groupsById: globalThis.Map<string, AnchoredCompanyWithJobs>
   layout: MarkerLayout
   node: IdentityStackNode
   onExpand: (node: IdentityStackNode) => void
@@ -632,7 +632,7 @@ function TestJobMap({
         </Button>
       </div>
       {props.groups.map((group) => {
-        if (group.company.office.kind !== 'exact') return null
+        if (group.company.location.office.kind !== 'exact') return null
         const anchor = markerSnapshot.pointsByCompanyId.get(group.company.id)
         if (!anchor) return null
         const active =
@@ -707,7 +707,7 @@ function TestJobMap({
   )
 }
 
-function TestStreetView({ group }: { group: CompanyWithJobs }) {
+function TestStreetView({ group }: { group: AnchoredCompanyWithJobs }) {
   return (
     <div
       data-testid="test-street-view"
@@ -718,7 +718,7 @@ function TestStreetView({ group }: { group: CompanyWithJobs }) {
       <div className="max-w-sm rounded-xl border border-border/80 bg-card/95 p-5 text-card-foreground shadow-xl">
         <CameraIcon className="mx-auto mb-3 size-7 text-primary" aria-hidden="true" />
         <p className="font-semibold">Street View preview for {group.company.name}</p>
-        <p className="mt-1 text-sm text-muted-foreground">{group.company.office.address}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{group.company.location.office.address}</p>
         <p className="mt-3 font-mono text-[10px] tracking-wide uppercase text-muted-foreground">
           Deterministic test mode
         </p>
@@ -830,7 +830,7 @@ function GoogleMarkerLayer({
     rootRef,
   })
   const exactMarkers = props.groups.map((group) => {
-    if (group.company.office.kind !== 'exact') return null
+    if (group.company.location.office.kind !== 'exact') return null
     if (!markerSnapshot.pointsByCompanyId.has(group.company.id)) return null
     const selected = group.company.id === props.selectedCompanyId
     const highlighted = group.company.id === props.highlightedCompanyId
@@ -919,7 +919,7 @@ function GoogleJobMap({
   mapId: string
   onStreetViewError: (error?: Error) => void
   streetViewActive: boolean
-  streetViewGroup?: CompanyWithJobs
+  streetViewGroup?: AnchoredCompanyWithJobs
 }) {
   const [settledRevision, setSettledRevision] = useState(0)
   const [mapError, setMapError] = useState<Error>()
@@ -995,7 +995,7 @@ export function JobMap(props: JobMapProps) {
   const requestedStreetViewGroup =
     mode === 'street-view' ? streetViewGroup : (detailGroup ?? selectedGroup)
   const streetViewControlGroup =
-    requestedStreetViewGroup?.company.office.kind === 'exact'
+    requestedStreetViewGroup?.company.location.office.kind === 'exact'
       ? requestedStreetViewGroup
       : undefined
   const streetViewActive = mode === 'street-view' && Boolean(streetViewControlGroup)

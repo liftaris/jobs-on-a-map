@@ -2,25 +2,28 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { CompanyWithJobs } from '@/data/types'
+import type { AnchoredCompanyWithJobs } from '@/data/types'
 import { CompanyStackMarker } from './company-stack-marker'
 
-function member(id: string, name: string, jobs: number): CompanyWithJobs {
+function member(id: string, name: string, jobs: number): AnchoredCompanyWithJobs {
   return {
     company: {
       id,
       name,
       domain: `${id}.example`,
       logoPath: `/logos/${id}.svg`,
-      office: {
-        kind: 'exact',
-        confidence: 'verified',
-        label: `${name} office`,
-        address: `${id} Broadway, New York, NY`,
-        borough: 'manhattan',
-        latitude: 40.72,
-        longitude: -73.99,
-        evidenceDate: '2026-08-07',
+      location: {
+        state: 'anchored',
+        office: {
+          kind: 'exact',
+          confidence: 'verified',
+          label: `${name} office`,
+          address: `${id} Broadway, New York, NY`,
+          borough: 'manhattan',
+          latitude: 40.72,
+          longitude: -73.99,
+          evidenceDate: '2026-08-07',
+        },
       },
     },
     jobs: Array.from({ length: jobs }, (_, index) => ({

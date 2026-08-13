@@ -159,17 +159,31 @@ function expectCoordinate(
 
 function validateCompany(value: unknown, path: string): string {
   const company = expectRecord(value, path)
-  expectOnlyKeys(company, ['id', 'name', 'domain', 'logoPath', 'officePlaceId', 'office'], path)
+  expectOnlyKeys(company, ['id', 'name', 'domain', 'logoPath', 'officePlaceId', 'location'], path)
   const companyId = expectString(company.id, `${path}.id`)
   expectString(company.name, `${path}.name`)
-  expectDomain(company.domain, `${path}.domain`)
+  if ('domain' in company) expectDomain(company.domain, `${path}.domain`)
   if ('logoPath' in company) expectLogoPath(company.logoPath, `${path}.logoPath`)
   if ('officePlaceId' in company) {
     expectOfficePlaceId(company.officePlaceId, `${path}.officePlaceId`)
   }
 
-  const officePath = `${path}.office`
-  const office = expectRecord(company.office, officePath)
+  const locationPath = `${path}.location`
+  const location = expectRecord(company.location, locationPath)
+  if (location.state === 'unanchored') {
+    expectOnlyKeys(location, ['state'], locationPath)
+    if ('officePlaceId' in company) {
+      fail(`${path}.officePlaceId`, 'must be omitted for an unanchored location')
+    }
+    return companyId
+  }
+  if (location.state !== 'anchored') {
+    fail(`${locationPath}.state`, 'must be anchored or unanchored')
+  }
+  expectOnlyKeys(location, ['state', 'office'], locationPath)
+
+  const officePath = `${locationPath}.office`
+  const office = expectRecord(location.office, officePath)
   expectOnlyKeys(
     office,
     ['kind', 'confidence', 'label', 'address', 'borough', 'latitude', 'longitude', 'evidenceDate'],

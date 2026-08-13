@@ -7,7 +7,7 @@ import { MobileWorkspace } from '@/components/layout/mobile-workspace'
 import { useOfficeViewActions } from '@/components/map/office-view-context'
 import { SearchBar } from '@/components/search/search-bar'
 import type { JobDataSource } from '@/data/job-boards/data-source'
-import type { Company, CompanyOffice, Job } from '@/data/types'
+import { isAnchoredCompany, type Company, type CompanyOffice, type Job } from '@/data/types'
 import { useJobData } from '@/hooks/use-job-data'
 import { useJobSearch } from '@/hooks/use-job-search'
 import { useMediaQuery } from '@/hooks/use-media-query'
@@ -38,11 +38,15 @@ function companyWithResolvedOffice(
   company: Company,
   resolvedOffices: ReadonlyMap<string, ResolvedOfficeEntry>,
 ): Company {
-  if (company.office.kind === 'exact') return company
+  if (!isAnchoredCompany(company)) return company
+  if (company.location.office.kind === 'exact') return company
   const placeId = company.officePlaceId?.trim()
   const resolved = resolvedOffices.get(company.id)
   if (!placeId || resolved?.placeId !== placeId) return company
-  return { ...company, office: resolved.office }
+  return {
+    ...company,
+    location: { state: 'anchored', office: resolved.office },
+  }
 }
 
 function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
