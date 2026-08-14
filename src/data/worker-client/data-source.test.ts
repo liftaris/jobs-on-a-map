@@ -39,7 +39,7 @@ function company(id: string, sequence: number): CompanyEnvelope {
         state: 'anchored',
         office: {
           kind: 'exact',
-          confidence: 'verified',
+          confidenceLevel: 3,
           label: `${id} NYC`,
           address: `${sequence} Broadway, New York, NY 10001`,
           borough: 'manhattan',

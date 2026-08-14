@@ -1,5 +1,4 @@
 import ArrowUpRightIcon from 'lucide-react/dist/esm/icons/arrow-up-right.mjs'
-import Building2Icon from 'lucide-react/dist/esm/icons/building-2.mjs'
 import CalendarDaysIcon from 'lucide-react/dist/esm/icons/calendar-days.mjs'
 import { LazyOfficeMediaGallery } from '@/components/place-photos/lazy-office-media-gallery'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -12,11 +11,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import type { Company, Job } from '@/data/types'
-import {
-  companyAnchorLabel,
-  companyAnchorText,
-  hasExactCompanyAnchor,
-} from '@/data/company-anchor'
+import { hasExactCompanyAnchor } from '@/data/company-anchor'
 import { RelatedJobList } from './related-job-list'
 
 function initials(value: string): string {
@@ -75,13 +70,6 @@ export function JobDetailSheet({
             >
               {hasExactCompanyAnchor(company) ? <LazyOfficeMediaGallery company={company} /> : null}
               <dl className="grid gap-4 text-sm">
-                <div className="grid grid-cols-[24px_1fr] gap-2">
-                  <dt className="contents">
-                    <Building2Icon aria-hidden="true" className="text-paper-subtle" />
-                    <span className="font-mono text-[9px] tracking-[0.1em] uppercase text-paper-subtle">{companyAnchorLabel(company)}</span>
-                  </dt>
-                  <dd className="col-start-2">{companyAnchorText(company)}</dd>
-                </div>
                 <div className="grid grid-cols-[24px_1fr] gap-2">
                   <dt className="contents">
                     <CalendarDaysIcon aria-hidden="true" className="text-paper-subtle" />

@@ -1,6 +1,6 @@
 # D1 Office Anchor Research Hookup Implementation Plan
 
-**Goal:** Connect normalized D1 companies and jobs to the private Cloudflare Think Workflow, keep the research Worker isolated from JOAM data bindings, and store only bounded pending office-address proposals after verified evidence fetch and Agent cleanup.
+**Goal:** Connect normalized D1 companies and jobs to the private Cloudflare Think Workflow, activate evidence-backed office addresses in the company record after verified Agent cleanup, and publish coordinates later when the free Census Geocoder can place the same address.
 
 **Base:** `remove-legacy-registry` worktree after the normalized D1 cutover.
 
@@ -17,12 +17,15 @@ Included:
 - Accept only current-run evidence that the Agent fetched successfully.
 - Store one bounded append-only proposal or one closed terminal outcome.
 - Purge run-specific Agent storage before the D1 run can become complete.
-- Keep proposals pending for review.
+- Derive address confidence as level 1, 2, or 3 from the model claim and fetched-source provenance.
+- Activate and publish the address without waiting for a geocode result.
+- Keep address-only companies in the unmapped rail. Add a marker only after placement exists.
+- Retry transient Census placement failures independently from address publication.
+- Persist and recover pending feed publication through content and published generations.
 - Add a token-gated local HTTP driver and local multi-Worker Vite setup.
 
 Excluded:
 
-- Automatic insertion into `company_anchors`.
 - Fabricated coordinates or boroughs.
 - Google Place ID persistence or Google-derived coordinate persistence.
 - Geoclient persistence before storage and display rights are approved.
@@ -30,7 +33,7 @@ Excluded:
 - Automatic admission of new paid research from the six-hour ATS cron.
 - Deployment, provisioning, push, or pull request.
 
-The pending-review boundary is required because the Think result contains an address but the current map anchor contract also requires a borough and coordinates. JOAM must not infer those fields.
+Address acceptance and map placement are separate. A fetched-evidence proposal can become the company's office address with no coordinates. Census-derived borough and coordinates are optional placement data and never serve as office evidence.
 
 ## Task 1: Harden the private research service contract
 
@@ -68,16 +71,23 @@ Tables:
 - token-fenced `office_anchor_research_dispatch`;
 - append-only `office_anchor_research_proposals`;
 - normalized proposal evidence references.
+- per-company research-input generation;
+- append-only research activation provenance;
+- bounded Census geocode retry debt;
+- content and published feed generations.
 
 Required behavior:
 
 1. Candidate query requires active company, no exact anchor, and at least one active eligible job.
 2. Input uses bounded deterministic aliases, job URLs, and NYC location labels.
-3. Reservation rechecks eligibility, company revision, lease, suppression, and daily admission budget.
+3. Reservation rechecks eligibility, company revision, complete research-input generation, lease, suppression, and daily admission budget.
 4. A stable run ID owns the D1 run, Workflow instance, and Agent identity.
 5. Every terminal path releases only its matching company lease.
-6. A stale company revision, merge, suppression, or new exact anchor rejects a late proposal.
-7. The schema has no raw page, provider response, model reasoning, prompt, token, coordinate, Place ID, or free-form error column.
+6. A stale company revision or input generation, merge, suppression, or new office address rejects a late proposal.
+7. The schema has no raw page, provider response, model reasoning, prompt, token, Place ID, or free-form error column.
+8. Cleanup-verified evidence activates the address with confidence level 1-3 even when Census has no match.
+9. Census may later fill the nullable all-or-none borough and coordinate group for the same research address.
+10. Address activation and placement updates increment durable feed content generation.
 
 ## Task 3: Connect the application Worker
 
@@ -97,9 +107,11 @@ Steps:
 2. Run the research Worker as a Vite auxiliary Worker for local multi-Worker development.
 3. Add token-gated local start and status routes. Return 404 when the token binding is absent or wrong.
 4. Start by reserving D1 state, then drain the durable dispatch state through the Service Binding.
-5. Reconciliation pulls Workflow status, stores only a strict pending proposal or terminal code, performs cleanup, and releases the matching lease.
+5. Reconciliation pulls Workflow status, stores only a strict proposal or terminal code, performs cleanup, and conditionally activates the company address.
 6. The existing scheduled handler may reconcile already-admitted runs. It must not admit new paid work.
-7. Keep Agent output out of `company_anchors` and feed publication.
+7. Keep Agent output out of D1 mutation tools. Application code alone derives confidence, writes the company record, and requests feed publication.
+8. Attempt Census placement after address activation. A reject leaves the published address unmapped; a transient failure creates bounded retry debt.
+9. Retry `content_generation > published_generation` through the normal refresh path after activation, publication, scheduled reconciliation, and terminal Queue redelivery.
 
 ## Task 4: Add the local D1 driver
 
@@ -137,7 +149,13 @@ Required deterministic proof:
 - duplicate and uncertain Workflow start reconciliation;
 - candidate evidence must be fetched successfully;
 - stale proposal rejection after company change or exact-anchor insertion;
+- company/alias/source/job input-generation races;
 - cleanup failure blocks completion;
+- valid address activation when Census rejects or is unavailable;
+- deterministic confidence capping for one public source, two independent sources, employer-owned evidence, and a lower model claim;
+- later Census placement for the same address without making geocoding an acceptance gate;
+- generation-fenced address and coordinate publication;
+- exact confidence icon colors and address-only company-header placement;
 - no forbidden retained fields in all application D1 cells, KV output, or logs;
 - research Worker isolation and production route absence;
 - local token rejection;
@@ -149,8 +167,10 @@ Required live proof:
 2. Run the real ATS refresh to a final HTTP 200 feed.
 3. Start the Vite app with the private research auxiliary Worker.
 4. Run one unanchored D1 company through `research:d1:local`.
-5. Verify the D1 run and pending proposal or closed terminal outcome.
-6. Verify the public feed and map remain unchanged until a separately approved exact-anchor activation path exists.
+5. Verify the address enters the D1 company record and the run reaches `activated` after final feed publication.
+6. Verify the public feed contains the address even when placement is absent.
+7. When Census places the address, verify a later feed contains coordinates and the company moves from the unmapped rail to a map marker.
+8. Verify the confidence icon appears only next to the address in the company header.
 
 Final gates:
 

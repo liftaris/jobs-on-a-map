@@ -44,7 +44,7 @@ function matchingJobText(jobCount: number): string {
 }
 
 function railButtonName(company: Company, jobCount: number): string {
-  return `${company.name}, ${matchingJobText(jobCount)}, office address pending`
+  return `${company.name}, ${matchingJobText(jobCount)}`
 }
 
 function visibleRailButtons(root: HTMLElement | null): HTMLButtonElement[] {

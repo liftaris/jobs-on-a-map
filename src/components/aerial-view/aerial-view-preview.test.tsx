@@ -58,7 +58,7 @@ const company: ExactAnchoredCompany = {
     state: 'anchored',
     office: {
       kind: 'exact',
-      confidence: 'verified',
+      confidenceLevel: 3,
       label: 'Manhattan HQ',
       address: '123 Broadway, New York, NY',
       borough: 'manhattan',
@@ -158,7 +158,7 @@ describe('AerialViewPreview', () => {
 
     const { container } = render(<AerialViewPreview company={company} />)
     const video = await screen.findByLabelText(
-      `Google Aerial View video of ${company.location.office.address}`,
+      `Google Aerial View video for ${company.name}`,
     )
 
     expect(video.tagName).toBe('VIDEO')
@@ -199,7 +199,7 @@ describe('AerialViewPreview', () => {
     render(<AerialViewPreview company={company} />)
 
     const video = await screen.findByLabelText(
-      `Google Aerial View video of ${company.location.office.address}`,
+      `Google Aerial View video for ${company.name}`,
     )
     expect(video).not.toHaveAttribute('poster')
   })
@@ -288,7 +288,7 @@ describe('AerialViewPreview', () => {
         office: {
           ...company.location.office,
           kind: 'exact',
-          confidence: 'verified',
+          confidenceLevel: 3,
           address: '500 Market Street, San Francisco, CA',
           borough: 'manhattan',
         },
@@ -340,7 +340,7 @@ describe('AerialViewPreview', () => {
         office: {
           ...company.location.office,
           kind: 'exact',
-          confidence: 'verified',
+          confidenceLevel: 3,
           address: '500 Market Street, San Francisco, CA',
           borough: 'manhattan',
         },
@@ -352,7 +352,7 @@ describe('AerialViewPreview', () => {
 
     firstLookup.resolve({ status: 'active', videoUri, posterUri })
     expect(
-      await screen.findByLabelText(`Google Aerial View video of ${company.location.office.address}`),
+      await screen.findByLabelText(`Google Aerial View video for ${company.name}`),
     ).toHaveAttribute('src', videoUri)
 
     rerender(<AerialViewPreview company={nextCompany} />)
@@ -364,7 +364,7 @@ describe('AerialViewPreview', () => {
     await waitFor(() => expect(lookupAerialViewMock).toHaveBeenCalledTimes(2))
     secondLookup.resolve({ status: 'active', videoUri: nextVideoUri })
     expect(
-      await screen.findByLabelText(`Google Aerial View video of ${nextCompany.location.office.address}`),
+      await screen.findByLabelText(`Google Aerial View video for ${nextCompany.name}`),
     ).toHaveAttribute('src', nextVideoUri)
   })
 

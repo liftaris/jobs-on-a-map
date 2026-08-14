@@ -15,7 +15,7 @@ const company: Company = {
     state: 'anchored',
     office: {
       kind: 'exact',
-      confidence: 'verified',
+      confidenceLevel: 3,
       label: 'NYC office',
       address: '123 Test Street, New York, NY 10001',
       borough: 'manhattan',

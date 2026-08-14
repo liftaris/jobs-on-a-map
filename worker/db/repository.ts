@@ -1,6 +1,7 @@
 import type { BoardSnapshot } from '../../src/data/job-boards/types'
 import { assertBoardSnapshot } from '../../src/data/job-boards/validation'
 import type {
+  CompanyOfficeAddress,
   CompanyOffice,
   Job,
   JobSource,
@@ -123,6 +124,14 @@ function nullableIntegerField(row: Record<string, unknown>, name: string): numbe
   return value
 }
 
+function confidenceLevelField(row: Record<string, unknown>, name: string): 1 | 2 | 3 {
+  const value = integerField(row, name)
+  if (value !== 1 && value !== 2 && value !== 3) {
+    throw new Error(`Expected ${name} to be 1, 2, or 3`)
+  }
+  return value
+}
+
 function enumValue<T extends string>(
   row: Record<string, unknown>,
   name: string,
@@ -161,6 +170,8 @@ function mapPublicationState(row: Record<string, unknown>): PublicationState {
     generatedAt: nullableStringField(row, 'generated_at'),
     totalCompanies: integerField(row, 'total_companies'),
     totalJobs: integerField(row, 'total_jobs'),
+    contentGeneration: integerField(row, 'content_generation'),
+    publishedGeneration: integerField(row, 'published_generation'),
   }
 }
 
@@ -187,11 +198,10 @@ function mapPublishableJob(row: Record<string, unknown>): PublishableJobRow {
   }
 }
 
-function mapCompanyOffice(row: Record<string, unknown>): CompanyOffice {
+function mapCompanyOfficeAddress(row: Record<string, unknown>): CompanyOfficeAddress {
   const base = {
     label: stringField(row, 'anchor_label'),
-    latitude: numberField(row, 'anchor_latitude'),
-    longitude: numberField(row, 'anchor_longitude'),
+    confidenceLevel: confidenceLevelField(row, 'anchor_confidence_level'),
     evidenceDate: stringField(row, 'anchor_reviewed_at'),
   }
   if (stringField(row, 'anchor_kind') !== 'exact') {
@@ -200,9 +210,16 @@ function mapCompanyOffice(row: Record<string, unknown>): CompanyOffice {
   return {
     ...base,
     kind: 'exact',
-    confidence: enumValue(row, 'anchor_confidence', ['verified', 'corroborated', 'likely'] as const),
     address: stringField(row, 'anchor_address'),
+  }
+}
+
+function mapCompanyOffice(row: Record<string, unknown>): CompanyOffice {
+  return {
+    ...mapCompanyOfficeAddress(row),
     borough: enumValue<NycBorough>(row, 'anchor_borough', BOROUGHS),
+    latitude: numberField(row, 'anchor_latitude'),
+    longitude: numberField(row, 'anchor_longitude'),
   }
 }
 
@@ -1549,7 +1566,7 @@ export async function listPublishedCompanies(
            company.canonical_domain AS company_domain,
            json_extract(company.logo_json, '$.path') AS logo_path,
            anchor.kind AS anchor_kind,
-           anchor.confidence AS anchor_confidence,
+           anchor.confidence_level AS anchor_confidence_level,
            anchor.label AS anchor_label,
            anchor.address AS anchor_address,
            anchor.borough AS anchor_borough,
@@ -1591,7 +1608,9 @@ export async function listPublishedCompanies(
           : { logoPath: stringField(row, 'logo_path') }),
         location: anchorKind === null
           ? { state: 'unanchored' }
-          : { state: 'anchored', office: mapCompanyOffice(row) },
+          : nullableStringField(row, 'anchor_borough') === null
+            ? { state: 'unanchored', office: mapCompanyOfficeAddress(row) }
+            : { state: 'anchored', office: mapCompanyOffice(row) },
       },
       source: {
         provider: enumValue(row, 'last_good_provider', BOARD_PROVIDERS),
@@ -1649,7 +1668,8 @@ export async function readPublicationState(db: D1Database): Promise<PublicationS
   const row = await db
     .prepare(
       `SELECT current_kv_key, current_schema_version, current_run_id,
-              generated_at, total_companies, total_jobs
+              generated_at, total_companies, total_jobs,
+              content_generation, published_generation
        FROM publication_state
        WHERE singleton_id = 1`,
     )
@@ -1662,9 +1682,21 @@ export async function readPublicationState(db: D1Database): Promise<PublicationS
       generatedAt: null,
       totalCompanies: 0,
       totalJobs: 0,
+      contentGeneration: 0,
+      publishedGeneration: 0,
     }
   }
   return mapPublicationState(row)
+}
+
+export async function readPublicationGenerations(
+  db: D1Database,
+): Promise<{ contentGeneration: number; publishedGeneration: number }> {
+  const state = await readPublicationState(db)
+  return {
+    contentGeneration: state.contentGeneration,
+    publishedGeneration: state.publishedGeneration,
+  }
 }
 
 export async function commitPublication(
@@ -1675,6 +1707,7 @@ export async function commitPublication(
   assertText(metadata.key, 'metadata.key')
   assertNonNegativeInteger(metadata.totalCompanies, 'metadata.totalCompanies')
   assertNonNegativeInteger(metadata.totalJobs, 'metadata.totalJobs')
+  assertNonNegativeInteger(metadata.contentGeneration, 'metadata.contentGeneration')
   if (!Number.isInteger(metadata.schemaVersion) || metadata.schemaVersion < 1) {
     throw new Error('metadata.schemaVersion must be a positive integer')
   }
@@ -1685,9 +1718,10 @@ export async function commitPublication(
       .prepare(
         `INSERT INTO publication_state (
            singleton_id, current_kv_key, current_schema_version, current_run_id,
-           generated_at, total_companies, total_jobs
+           generated_at, total_companies, total_jobs,
+           content_generation, published_generation
          )
-         SELECT 1, ?, ?, ?, ?, ?, ?
+         SELECT 1, ?, ?, ?, ?, ?, ?, ?, ?
          WHERE EXISTS (
            SELECT 1
            FROM refresh_runs AS refresh
@@ -1702,7 +1736,13 @@ export async function commitPublication(
            current_run_id = excluded.current_run_id,
            generated_at = excluded.generated_at,
            total_companies = excluded.total_companies,
-           total_jobs = excluded.total_jobs`,
+           total_jobs = excluded.total_jobs,
+           content_generation = MAX(publication_state.content_generation, excluded.content_generation),
+           published_generation = CASE
+             WHEN publication_state.published_generation < excluded.published_generation
+             THEN excluded.published_generation
+             ELSE publication_state.published_generation
+           END`,
       )
       .bind(
         metadata.key,
@@ -1711,6 +1751,8 @@ export async function commitPublication(
         metadata.generatedAt,
         metadata.totalCompanies,
         metadata.totalJobs,
+        metadata.contentGeneration,
+        metadata.contentGeneration,
         metadata.runId,
       ),
     db

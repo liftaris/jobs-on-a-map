@@ -192,7 +192,7 @@ function makeGroup(
       state: 'anchored',
       office: {
         kind: 'exact',
-        confidence: 'verified',
+        confidenceLevel: 3,
         label: 'Manhattan office',
         address: '123 Broadway, New York, NY',
         borough: 'manhattan',
@@ -263,7 +263,7 @@ describe('JobMap', () => {
     expect(googleMockState.mapRenderCount).toBe(0)
     expect(
       await screen.findByRole('button', {
-        name: 'Acme Labs, 2 open jobs, 123 Broadway, New York, NY',
+        name: 'Acme Labs, 2 open jobs',
       }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('complementary', { name: 'Map legend' })).not.toBeInTheDocument()

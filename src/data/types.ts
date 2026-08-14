@@ -6,7 +6,7 @@ export type NycBorough = 'manhattan' | 'brooklyn' | 'queens' | 'bronx' | 'staten
 
 export type AnchorKind = 'exact'
 
-export type AnchorConfidence = 'verified' | 'corroborated' | 'likely'
+export type AnchorConfidenceLevel = 1 | 2 | 3
 
 export type RoleFamily =
   | 'engineering'
@@ -26,21 +26,23 @@ export type BoardConfig =
 
 type CompanyAnchorBase = {
   label: string
-  latitude: number
-  longitude: number
+  confidenceLevel: AnchorConfidenceLevel
   evidenceDate: string
 }
 
-export type CompanyOffice = CompanyAnchorBase &
-  {
-    kind: 'exact'
-    confidence: 'verified' | 'corroborated' | 'likely'
-    address: string
-    borough: NycBorough
-  }
+export type CompanyOfficeAddress = CompanyAnchorBase & {
+  kind: 'exact'
+  address: string
+}
+
+export type CompanyOffice = CompanyOfficeAddress & {
+  borough: NycBorough
+  latitude: number
+  longitude: number
+}
 
 export type CompanyLocation =
-  | { state: 'unanchored' }
+  | { state: 'unanchored'; office?: CompanyOfficeAddress }
   | { state: 'anchored'; office: CompanyOffice }
 
 type CompanyBase = {

@@ -12,7 +12,7 @@ function company() {
       state: 'anchored',
       office: {
         kind: 'exact',
-        confidence: 'verified',
+        confidenceLevel: 3,
         label: 'Brooklyn office',
         address: '10 Test Street, Brooklyn, NY 11201',
         borough: 'brooklyn',
@@ -93,8 +93,8 @@ function errorRecord(sequence = 2) {
 }
 
 describe('NDJSON feed validation', () => {
-  it('uses feed schema version 4', () => {
-    expect(FEED_SCHEMA_VERSION).toBe(4)
+  it('uses feed schema version 5', () => {
+    expect(FEED_SCHEMA_VERSION).toBe(5)
   })
 
   it('accepts a complete self-contained stream and each standalone record', () => {
@@ -134,12 +134,26 @@ describe('NDJSON feed validation', () => {
     expect(() => assertFeedStream([header(), record, completion()])).not.toThrow()
   })
 
-  it('rejects unanchored companies with coordinate or office fields', () => {
+  it('accepts addressed unanchored companies without placement', () => {
+    const record = companyRecord()
+    ;(record.company as { location: unknown }).location = {
+      state: 'unanchored',
+      office: {
+        kind: 'exact',
+        confidenceLevel: 2,
+        label: 'New York office',
+        address: '10 Test Street, Brooklyn, NY 11201',
+        evidenceDate: '2026-08-07',
+      },
+    }
+
+    expect(() => assertFeedRecord(record)).not.toThrow()
+  })
+
+  it('rejects unanchored companies with coordinate fields', () => {
     for (const extra of [
-      { office: company().location.office },
       { latitude: 40.7 },
       { longitude: -74 },
-      { location: { state: 'unanchored', office: company().location.office } },
       { location: { state: 'unanchored', latitude: 40.7, longitude: -74 } },
     ]) {
       const record = companyRecord()
@@ -156,7 +170,6 @@ describe('NDJSON feed validation', () => {
     const centroid = companyRecord()
     Object.assign(centroid.company.location.office, {
       kind: 'borough-centroid',
-      confidence: 'borough',
       address: null,
     })
     expect(() => assertFeedStream([header(), centroid, completion()])).toThrow(/kind must be exact/i)
@@ -166,7 +179,6 @@ describe('NDJSON feed validation', () => {
     const centroid = companyRecord()
     Object.assign(centroid.company.location.office, {
       kind: 'city-centroid',
-      confidence: 'city',
       address: null,
       borough: null,
     })
@@ -186,7 +198,6 @@ describe('NDJSON feed validation', () => {
     if (_label !== 'an exact office') {
       Object.assign(record.company.location.office, {
         kind: 'city-centroid',
-        confidence: 'city',
         address: null,
         borough: null,
       })

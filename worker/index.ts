@@ -1,4 +1,5 @@
 import { publishFinalizedRunOnly } from './feed/finalize'
+import { startRefreshForPublicationDebt } from './feed/publication-debt'
 import {
   handleFeedRequest,
   handleHealthRequest,
@@ -45,12 +46,19 @@ export default {
 
   async queue(batch, env) {
     await consumeRefreshBatch(batch, env, {
-      publishFinalizedRun: (runId) => publishFinalizedRunOnly(env, runId),
+      publishFinalizedRun: async (runId) => {
+        await publishFinalizedRunOnly(env, runId)
+        await startRefreshForPublicationDebt(env, 'request')
+      },
+      resumeTerminalRun: async () => {
+        await startRefreshForPublicationDebt(env, 'request')
+      },
     })
   },
 
   scheduled(_controller, env, context) {
     context.waitUntil(startRefreshRun(env, 'scheduled').then(() => undefined))
+    context.waitUntil(startRefreshForPublicationDebt(env, 'scheduled').then(() => undefined))
     context.waitUntil(
       reconcileOfficeAnchorResearchRuns(env as Env & OfficeAnchorResearchEnvironment).then(() => undefined),
     )

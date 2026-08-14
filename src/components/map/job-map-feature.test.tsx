@@ -30,7 +30,7 @@ const groups: CompanyWithJobs[] = [
         state: 'anchored',
         office: {
           kind: 'exact',
-          confidence: 'verified',
+          confidenceLevel: 3,
           label: 'Anchored office',
           address: '10 Broadway, New York, NY',
           borough: 'manhattan',

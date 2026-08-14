@@ -17,21 +17,21 @@ const base = {
 }
 
 const exact = (
-  confidence: 'verified' | 'corroborated' | 'likely',
+  confidenceLevel: 1 | 2 | 3,
 ): CompanyOffice => ({
   ...base,
   kind: 'exact',
-  confidence,
+  confidenceLevel,
   address: '1 Main Street, New York, NY 10001',
   borough: 'manhattan',
 })
 
 describe('companyAnchorLabel', () => {
   it.each<[CompanyOffice, string]>([
-    [exact('verified'), 'Office Address'],
-    [exact('corroborated'), 'Office Address'],
-    [exact('likely'), 'Likely Office Address'],
-  ])('labels $kind / $confidence as %s', (office, expected) => {
+    [exact(3), 'Office Address'],
+    [exact(2), 'Office Address'],
+    [exact(1), 'Likely Office Address'],
+  ])('labels $kind / $confidenceLevel as %s', (office, expected) => {
     expect(companyAnchorLabel({ ...company, location: { state: 'anchored', office } })).toBe(expected)
   })
 

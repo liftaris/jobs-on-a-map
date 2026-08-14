@@ -1,13 +1,11 @@
 import { Activity, memo, useRef, useState } from 'react'
 import ListIcon from 'lucide-react/dist/esm/icons/list.mjs'
 import MapIcon from 'lucide-react/dist/esm/icons/map.mjs'
-import MapPinIcon from 'lucide-react/dist/esm/icons/map-pin.mjs'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
   Drawer,
   DrawerContent,
-  DrawerDescription,
   DrawerFooter,
   DrawerHeader,
   DrawerTitle,
@@ -19,7 +17,6 @@ import {
 } from '@/components/map/job-map-feature-loader'
 import { JobMapFeatureBoundary } from '@/components/map/lazy-job-map-feature'
 import type { CompanyWithJobs, Job } from '@/data/types'
-import { companyAnchorText } from '@/data/company-anchor'
 import type { MobileView } from '@/lib/url-state'
 
 function initials(value: string): string {
@@ -127,10 +124,6 @@ export const MobileWorkspace = memo(function MobileWorkspace(props: MobileWorksp
                   </Avatar>
                   <div className="min-w-0">
                     <DrawerTitle>{selectedGroup.company.name}</DrawerTitle>
-                    <DrawerDescription className="flex items-start gap-1">
-                      <MapPinIcon aria-hidden="true" />
-                      {companyAnchorText(selectedGroup.company)}
-                    </DrawerDescription>
                   </div>
                 </div>
               </DrawerHeader>

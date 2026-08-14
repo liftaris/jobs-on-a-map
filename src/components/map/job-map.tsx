@@ -720,7 +720,6 @@ function TestStreetView({ group }: { group: AnchoredCompanyWithJobs }) {
       <div className="max-w-sm rounded-xl border border-border/80 bg-card/95 p-5 text-card-foreground shadow-xl">
         <CameraIcon className="mx-auto mb-3 size-7 text-primary" aria-hidden="true" />
         <p className="font-semibold">Street View preview for {group.company.name}</p>
-        <p className="mt-1 text-sm text-muted-foreground">{group.company.location.office.address}</p>
         <p className="mt-3 font-mono text-[10px] tracking-wide uppercase text-muted-foreground">
           Deterministic test mode
         </p>

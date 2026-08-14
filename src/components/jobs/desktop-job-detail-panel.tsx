@@ -1,6 +1,5 @@
 import ArrowLeftIcon from 'lucide-react/dist/esm/icons/arrow-left.mjs'
 import ArrowUpRightIcon from 'lucide-react/dist/esm/icons/arrow-up-right.mjs'
-import Building2Icon from 'lucide-react/dist/esm/icons/building-2.mjs'
 import CalendarDaysIcon from 'lucide-react/dist/esm/icons/calendar-days.mjs'
 import MapPinIcon from 'lucide-react/dist/esm/icons/map-pin.mjs'
 import { useEffect, useRef } from 'react'
@@ -11,11 +10,7 @@ import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { Company, Job } from '@/data/types'
 import { isAnchoredCompany } from '@/data/types'
-import {
-  companyAnchorLabel,
-  companyAnchorText,
-  hasExactCompanyAnchor,
-} from '@/data/company-anchor'
+import { hasExactCompanyAnchor } from '@/data/company-anchor'
 import { RelatedJobList } from './related-job-list'
 
 function initials(value: string): string {
@@ -110,15 +105,6 @@ export function DesktopJobDetailPanel({
         </header>
 
         <dl className="grid gap-4 border-y border-border/70 py-4 text-sm text-foreground">
-          <div className="grid grid-cols-[24px_1fr] gap-2">
-            <dt className="contents">
-              <Building2Icon aria-hidden="true" className="text-muted-foreground" />
-              <span className="font-mono text-[9px] tracking-[0.1em] uppercase text-muted-foreground">
-                {companyAnchorLabel(company)}
-              </span>
-            </dt>
-            <dd className="col-start-2">{companyAnchorText(company)}</dd>
-          </div>
           <div className="grid grid-cols-[24px_1fr] gap-2">
             <dt className="contents">
               <CalendarDaysIcon aria-hidden="true" className="text-muted-foreground" />

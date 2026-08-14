@@ -16,7 +16,7 @@ function member(id: string, name: string, jobs: number): AnchoredCompanyWithJobs
         state: 'anchored',
         office: {
           kind: 'exact',
-          confidence: 'verified',
+          confidenceLevel: 3,
           label: `${name} office`,
           address: `${id} Broadway, New York, NY`,
           borough: 'manhattan',

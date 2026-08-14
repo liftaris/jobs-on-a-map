@@ -96,9 +96,19 @@ describe('refresh repository with normalized company sources', () => {
     })
   })
 
-  it('publishes exact anchored and unanchored companies without centroid or Place-ID state', async () => {
+  it('publishes placed and addressed-unmapped companies without centroid or Place-ID state', async () => {
     const anchored = await seedCompany(env.DB, { id: 'anchored', sequence: 1 })
     const unanchored = await seedCompany(env.DB, { id: 'unanchored', sequence: 2, anchor: false })
+    await env.DB
+      .prepare(
+        `INSERT INTO company_anchors (
+           company_id, kind, confidence_level, label, address, borough, latitude,
+           longitude, evidence_json, source, reviewed_at
+         ) VALUES (?, 'exact', 2, 'New York office', '120 Broadway, New York, NY 10271',
+           NULL, NULL, NULL, '[]', 'research', '2026-08-13')`,
+      )
+      .bind(unanchored.id)
+      .run()
     const run = await createOrReuseRefreshRun(
       env.DB,
       'test',
@@ -125,6 +135,10 @@ describe('refresh repository with normalized company sources', () => {
     }
 
     expect(await claimRunFinalization(env.DB, run.id, T3)).toBe(true)
+    // The feed projection captured generation 2. A later address mutation must remain pending.
+    await env.DB
+      .prepare("UPDATE company_anchors SET confidence_level = 1 WHERE company_id = 'unanchored'")
+      .run()
     expect(
       await commitPublication(env.DB, {
         runId: run.id,
@@ -133,8 +147,17 @@ describe('refresh repository with normalized company sources', () => {
         generatedAt: T3,
         totalCompanies: 2,
         totalJobs: 2,
+        contentGeneration: 2,
       }),
     ).toBe(true)
+    await expect(
+      env.DB
+        .prepare(
+          `SELECT content_generation, published_generation
+           FROM publication_state WHERE singleton_id = 1`,
+        )
+        .first(),
+    ).resolves.toEqual({ content_generation: 3, published_generation: 2 })
 
     const companies = await listPublishedCompanies(env.DB, run.id)
     expect(companies).toHaveLength(2)
@@ -142,7 +165,16 @@ describe('refresh repository with normalized company sources', () => {
       state: 'anchored',
       office: { kind: 'exact' },
     })
-    expect(companies[1]?.company.location).toEqual({ state: 'unanchored' })
+    expect(companies[1]?.company.location).toEqual({
+      state: 'unanchored',
+      office: {
+        kind: 'exact',
+        confidenceLevel: 1,
+        label: 'New York office',
+        address: '120 Broadway, New York, NY 10271',
+        evidenceDate: '2026-08-13',
+      },
+    })
     expect(JSON.stringify(companies)).not.toMatch(/borough-centroid|city-centroid|officePlaceId/)
   })
 
@@ -208,6 +240,7 @@ describe('refresh repository with normalized company sources', () => {
         generatedAt: T3,
         totalCompanies: 0,
         totalJobs: 0,
+        contentGeneration: 1,
       }),
     ).toBe(true)
     await expect(env.DB.prepare('SELECT state FROM refresh_runs WHERE id = ?').bind(run.id).first()).resolves.toEqual({

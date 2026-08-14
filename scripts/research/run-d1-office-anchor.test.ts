@@ -15,7 +15,7 @@ describe('D1 office anchor research local driver', () => {
         })
       }
       return Response.json({
-        run: { id: 'run-1', companyId: 'company-1', state: 'pending-review', terminalCode: null },
+        run: { id: 'run-1', companyId: 'company-1', state: 'closed', terminalCode: 'activated' },
         proposal: {
           address: '120 Broadway, New York, NY 10271',
           claimedConfidence: 'likely',

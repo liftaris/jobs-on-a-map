@@ -27,7 +27,7 @@ const likelyCompany: Company = {
     office: {
       ...company.location.office,
       kind: 'exact',
-      confidence: 'likely',
+      confidenceLevel: 1,
       address: '123 Likely Street, New York, NY 10001',
       borough: 'manhattan',
     },
@@ -75,8 +75,15 @@ describe('job browsing components', () => {
     expect(group).toHaveAttribute('aria-labelledby', `company-${company.id}`)
     expect(within(group).getByRole('button', { name: new RegExp(company.name) })).toBeInTheDocument()
     expect(within(group).getByText('2 jobs')).toBeInTheDocument()
+    expect(within(group).getByText(companyAnchorText(company))).toBeInTheDocument()
+    expect(
+      within(group).getByRole('img', {
+        name: `Office address confidence: ${company.location.office.confidenceLevel} of 3`,
+      }),
+    ).toBeInTheDocument()
     expect(group.querySelectorAll('header[data-company-header]')).toHaveLength(1)
     expect(group.querySelectorAll('[data-job-row]')).toHaveLength(2)
+    expect(within(jobRow).queryByText(companyAnchorText(company))).not.toBeInTheDocument()
     expect(jobRow.tagName).toBe('ARTICLE')
   })
 
@@ -100,7 +107,7 @@ describe('job browsing components', () => {
     )
   })
 
-  it('shows a verified office address without a source-location row on job cards', () => {
+  it('does not render address or source-location metadata on job cards', () => {
     render(
       <JobCard
         job={job}
@@ -110,13 +117,13 @@ describe('job browsing components', () => {
       />,
     )
 
-    expect(screen.getByText('Office Address')).toBeInTheDocument()
-    expect(screen.getByText(companyAnchorText(company))).toBeInTheDocument()
+    expect(screen.queryByText('Office Address')).not.toBeInTheDocument()
+    expect(screen.queryByText(companyAnchorText(company))).not.toBeInTheDocument()
     expect(screen.queryByText('Source location')).not.toBeInTheDocument()
     expect(screen.queryByText(job.locationLabel)).not.toBeInTheDocument()
   })
 
-  it('labels likely exact anchors honestly on cards and desktop and mobile details', async () => {
+  it('keeps likely exact anchor media but no address rows on cards or details', async () => {
     const { container } = renderJobDetails(
       <>
         <JobCard
@@ -150,8 +157,8 @@ describe('job browsing components', () => {
     ])
 
     for (const surface of [card, desktopDetail, mobileDetail]) {
-      expect(within(surface).getByText('Likely Office Address')).toBeInTheDocument()
-      expect(within(surface).getByText(companyAnchorText(likelyCompany))).toBeInTheDocument()
+      expect(within(surface).queryByText('Likely Office Address')).not.toBeInTheDocument()
+      expect(within(surface).queryByText(companyAnchorText(likelyCompany))).not.toBeInTheDocument()
       expect(within(surface).queryByText('Office Address', { exact: true })).not.toBeInTheDocument()
     }
     for (const detail of [desktopDetail, mobileDetail]) {
@@ -161,7 +168,7 @@ describe('job browsing components', () => {
     }
   })
 
-  it('shows an unanchored label as a location on job cards without an office address', () => {
+  it('does not render unanchored location labels on job cards', () => {
     const unanchoredCompany = testDataset.companies.find(
       (candidate) => candidate.location.state === 'unanchored',
     )!
@@ -180,8 +187,8 @@ describe('job browsing components', () => {
       `[data-job-row="${unanchoredJob.id}"]`,
     )!
 
-    expect(within(card).getByText('Location')).toBeInTheDocument()
-    expect(within(card).getByText(companyAnchorText(unanchoredCompany))).toBeInTheDocument()
+    expect(within(card).queryByText('Location')).not.toBeInTheDocument()
+    expect(within(card).queryByText(companyAnchorText(unanchoredCompany))).not.toBeInTheDocument()
     expect(within(card).queryByText('Office Address', { exact: true })).not.toBeInTheDocument()
   })
 
@@ -227,8 +234,9 @@ describe('job browsing components', () => {
     const desktopDetail = container.querySelector<HTMLElement>('[data-job-detail-focus]')!
     const mobileDetail = screen.getByRole('dialog')
 
-    for (const surface of [group, desktopDetail, mobileDetail]) {
-      expect(within(surface).getAllByText('Map point pending').length).toBeGreaterThan(0)
+    expect(within(group).getAllByText('Map point pending').length).toBeGreaterThan(0)
+    for (const surface of [desktopDetail, mobileDetail]) {
+      expect(within(surface).queryByText('Map point pending')).not.toBeInTheDocument()
       expect(within(surface).queryByText('Office Address')).not.toBeInTheDocument()
       expect(within(surface).queryByText('Likely Office Address')).not.toBeInTheDocument()
     }
@@ -300,8 +308,8 @@ describe('job browsing components', () => {
     const dialog = screen.getByRole('dialog')
 
     expect(within(dialog).getAllByText(company.name, { exact: true })).toHaveLength(1)
-    expect(within(dialog).getByText('Office Address')).toBeInTheDocument()
-    expect(within(dialog).getByText(companyAnchorText(company))).toBeInTheDocument()
+    expect(within(dialog).queryByText('Office Address')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(companyAnchorText(company))).not.toBeInTheDocument()
     expect(within(dialog).getByText('Published')).toBeInTheDocument()
     expect(
       within(dialog).queryByText(
@@ -319,7 +327,7 @@ describe('job browsing components', () => {
     )
   })
 
-  it('stacks deterministic office media before mobile office metadata', async () => {
+  it('stacks deterministic office media before mobile metadata', async () => {
     renderJobDetails(
       <JobDetailSheet
         job={job}
@@ -336,7 +344,7 @@ describe('job browsing components', () => {
     const galleryGrid = scroll.querySelector<HTMLElement>('[data-office-media-grid]')!
     const aerial = scroll.querySelector<HTMLElement>('[data-aerial-view-root]')!
     const places = scroll.querySelector<HTMLElement>('[data-place-photo-root]')!
-    const officeAddress = within(scroll).getByText('Office Address')
+    const published = within(scroll).getByText('Published')
 
     expect(scroll.querySelectorAll('[data-office-media-root]')).toHaveLength(1)
     expect(scroll.querySelectorAll('[data-aerial-view-root]')).toHaveLength(1)
@@ -354,7 +362,7 @@ describe('job browsing components', () => {
     )
     expect(aerial.compareDocumentPosition(places) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(
-      places.compareDocumentPosition(officeAddress) & Node.DOCUMENT_POSITION_FOLLOWING,
+      places.compareDocumentPosition(published) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
   })
 
@@ -508,8 +516,8 @@ describe('job browsing components', () => {
     const detail = container.querySelector<HTMLElement>('[data-job-detail-focus]')!
 
     expect(within(detail).getAllByText(company.name, { exact: true })).toHaveLength(1)
-    expect(within(detail).getByText('Office Address')).toBeInTheDocument()
-    expect(within(detail).getByText(companyAnchorText(company))).toBeInTheDocument()
+    expect(within(detail).queryByText('Office Address')).not.toBeInTheDocument()
+    expect(within(detail).queryByText(companyAnchorText(company))).not.toBeInTheDocument()
     expect(within(detail).getByText('Published')).toBeInTheDocument()
     expect(
       within(detail).queryByText(/^(Greenhouse|Ashby|Lever|Company site)$/),

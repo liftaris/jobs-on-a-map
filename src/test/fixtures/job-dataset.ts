@@ -13,7 +13,7 @@ const companies: Company[] = [
       state: 'anchored',
       office: {
         kind: 'exact',
-        confidence: 'verified',
+        confidenceLevel: 3,
         label: 'Fixture office A',
         address: '225 Varick Street, New York, NY 10014',
         borough: 'manhattan',
@@ -32,7 +32,7 @@ const companies: Company[] = [
       state: 'anchored',
       office: {
         kind: 'exact',
-        confidence: 'verified',
+        confidenceLevel: 3,
         label: 'Fixture office B',
         address: '79 Fifth Avenue, New York, NY 10003',
         borough: 'manhattan',
@@ -51,7 +51,7 @@ const companies: Company[] = [
       state: 'anchored',
       office: {
         kind: 'exact',
-        confidence: 'verified',
+        confidenceLevel: 3,
         label: 'Fixture office C',
         address: '1251 Avenue of the Americas, New York, NY 10020',
         borough: 'manhattan',

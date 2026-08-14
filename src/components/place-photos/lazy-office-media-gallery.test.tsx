@@ -20,7 +20,7 @@ const company: ExactAnchoredCompany = {
     state: 'anchored',
     office: {
       kind: 'exact',
-      confidence: 'verified',
+      confidenceLevel: 3,
       label: 'Acme office',
       address: '123 Broadway, New York, NY',
       borough: 'manhattan',

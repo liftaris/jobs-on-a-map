@@ -12,7 +12,7 @@ export type EvidenceMetadata = {
 
 function publisherIdentity(sourceDomain: string): string {
   const hostname = sourceDomain.toLowerCase().replace(/\.+$/, '')
-  return getDomain(hostname) ?? hostname
+  return getDomain(hostname, { allowPrivateDomains: true }) ?? hostname
 }
 
 export function validateCompletedResearchResult(

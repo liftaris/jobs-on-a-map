@@ -55,4 +55,4 @@ Optional arguments:
 bun run research:d1:local -- --company-id company-id --origin http://127.0.0.1:5173
 ```
 
-The command prints the run ID, company ID, state, terminal code, pending proposal, and canonical evidence references only.
+The command prints the run ID, company ID, state, terminal code, bounded address proposal, and canonical evidence references only. A valid proposal is activated in the company record after Agent cleanup. Feed publication is required before the run closes as `activated`; Census placement can complete later and does not gate the address.

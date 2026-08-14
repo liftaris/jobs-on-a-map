@@ -2,14 +2,25 @@ import {
   researchServiceStatusSchema,
   type ResearchServiceStatus,
 } from '../../research-worker/src/contracts'
+import { startRefreshForPublicationDebt } from '../feed/publication-debt'
+import type { RefreshRunEnvironment } from '../refresh/run'
+import { geocodeOfficeAddressWithCensus } from './census-geocoder'
 import {
+  activateOfficeAnchorResearchRun,
   buildOfficeAnchorResearchCandidate,
   cancelOfficeAnchorResearchDispatch,
+  clearOfficeAnchorGeocodeDebt,
   claimOfficeAnchorResearchDispatch,
   claimOfficeAnchorResearchDispatchForRun,
+  closeOfficeAnchorResearchActivationRun,
+  completeOfficeAnchorResearchPublication,
   completeOfficeAnchorResearchDispatch,
+  enrichOfficeAnchorResearchPlacement,
   finalizeOfficeAnchorResearchCleanup,
+  listDueOfficeAnchorGeocodeDebt,
   readOfficeAnchorResearchRun,
+  readStoredOfficeAnchorProposal,
+  recordOfficeAnchorGeocodeRetryDebt,
   releaseOfficeAnchorResearchDispatch,
   reserveOfficeAnchorResearchRun,
   stageOfficeAnchorResearchTerminal,
@@ -24,7 +35,7 @@ import type {
 export type OfficeAnchorResearchEnvironment = {
   DB: D1Database
   OFFICE_ANCHOR_RESEARCH: OfficeAnchorResearchService
-}
+} & Partial<RefreshRunEnvironment>
 
 type StartOptions = {
   companyId?: string
@@ -88,8 +99,70 @@ async function applyTerminalStatus(
   }
   const cleanupVerified = await cleanupForTerminal(environment, status.runId)
   if (cleanupVerified) {
-    await finalizeOfficeAnchorResearchCleanup(environment.DB, status.runId, now)
+    if (await finalizeOfficeAnchorResearchCleanup(environment.DB, status.runId, now)) {
+      await advanceActivatedOfficeAnchorResearch(environment, status.runId, now)
+    }
   }
+}
+
+async function advanceActivatedOfficeAnchorResearch(
+  environment: OfficeAnchorResearchEnvironment,
+  runId: string,
+  now: string,
+): Promise<boolean> {
+  const run = await readOfficeAnchorResearchRun(environment.DB, runId)
+  if (run === null) return false
+  if (run.state === 'activation-pending') {
+    const proposal = await readStoredOfficeAnchorProposal(environment.DB, runId)
+    if (proposal === null) {
+      return closeOfficeAnchorResearchActivationRun(environment.DB, runId, 'stale-company', now)
+    }
+    const activation = await activateOfficeAnchorResearchRun(environment.DB, runId, now)
+    if (activation.status === 'stale-company' || activation.status === 'missing-run') return true
+    if (activation.status === 'missing-proposal') {
+      return closeOfficeAnchorResearchActivationRun(environment.DB, runId, 'stale-company', now)
+    }
+    if (environment.JOB_REFRESH_QUEUE !== undefined) {
+      await startRefreshForPublicationDebt(environment as RefreshRunEnvironment, 'request')
+    }
+    await tryGeocodeOfficeAnchor(environment, runId, proposal.address, now)
+    return true
+  }
+  if (run.state === 'publication-pending') {
+    const completion = await completeOfficeAnchorResearchPublication(environment.DB, runId, now)
+    if (completion === 'completed') return true
+    if (environment.JOB_REFRESH_QUEUE !== undefined) {
+      await startRefreshForPublicationDebt(environment as RefreshRunEnvironment, 'request')
+    }
+    return false
+  }
+  return false
+}
+
+async function tryGeocodeOfficeAnchor(
+  environment: OfficeAnchorResearchEnvironment,
+  runId: string,
+  address: string,
+  now: string,
+): Promise<boolean> {
+  const geocode = await geocodeOfficeAddressWithCensus(address)
+  if (geocode.status === 'retryable') {
+    await recordOfficeAnchorGeocodeRetryDebt(environment.DB, runId, geocode.code, now)
+    return false
+  }
+  if (geocode.status === 'rejected') {
+    await clearOfficeAnchorGeocodeDebt(environment.DB, runId)
+    return true
+  }
+
+  const placement = await enrichOfficeAnchorResearchPlacement(environment.DB, runId, {
+    ...geocode.placement,
+    audit: geocode.audit,
+  }, now)
+  if (placement.status === 'placed' && environment.JOB_REFRESH_QUEUE !== undefined) {
+    await startRefreshForPublicationDebt(environment as RefreshRunEnvironment, 'request')
+  }
+  return placement.status === 'placed' || placement.status === 'already-placed'
 }
 
 export async function reconcileOfficeAnchorResearchRun(
@@ -104,9 +177,13 @@ export async function reconcileOfficeAnchorResearchRun(
   }
   if (run.state === 'cleanup-pending') {
     if (await cleanupForTerminal(environment, runId)) {
-      return finalizeOfficeAnchorResearchCleanup(environment.DB, runId, now)
+      if (!(await finalizeOfficeAnchorResearchCleanup(environment.DB, runId, now))) return false
+      return advanceActivatedOfficeAnchorResearch(environment, runId, now)
     }
     return false
+  }
+  if (run.state === 'activation-pending' || run.state === 'publication-pending') {
+    return advanceActivatedOfficeAnchorResearch(environment, runId, now)
   }
   if (run.state !== 'running') return false
   const status = await readResearchServiceStatus(environment, runId)
@@ -166,6 +243,7 @@ async function dispatchClaimedOfficeAnchorResearchRun(
   if (
     candidate === null ||
     candidate.companyRevision !== run.companyRevision ||
+    candidate.inputGeneration !== run.inputGeneration ||
     candidate.inputFingerprint !== run.inputFingerprint ||
     input === null
   ) {
@@ -244,14 +322,29 @@ export async function reconcileOfficeAnchorResearchRuns(
     .prepare(
       `SELECT id
        FROM office_anchor_research_runs
-       WHERE state IN ('admitted', 'dispatching', 'running', 'cleanup-pending')
+       WHERE state IN (
+         'admitted', 'dispatching', 'running', 'cleanup-pending',
+         'activation-pending', 'publication-pending'
+       )
        ORDER BY created_at, id
        LIMIT 10`,
     )
     .all<{ id: string }>()
   let reconciled = 0
   for (const row of rows.results) {
-    if (await reconcileOfficeAnchorResearchRun(environment, row.id, now)) reconciled += 1
+    try {
+      if (await reconcileOfficeAnchorResearchRun(environment, row.id, now)) reconciled += 1
+    } catch {
+      console.error(JSON.stringify({ event: 'office-research-reconcile-failed', runId: row.id }))
+    }
+  }
+  const geocodeDebts = await listDueOfficeAnchorGeocodeDebt(environment.DB, now)
+  for (const debt of geocodeDebts) {
+    try {
+      if (await tryGeocodeOfficeAnchor(environment, debt.runId, debt.address, now)) reconciled += 1
+    } catch {
+      console.error(JSON.stringify({ event: 'office-geocode-reconcile-failed', runId: debt.runId }))
+    }
   }
   return reconciled
 }

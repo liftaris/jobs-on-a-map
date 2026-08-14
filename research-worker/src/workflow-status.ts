@@ -3,7 +3,7 @@ export type WorkflowInstanceStatus = {
   output?: unknown
 }
 
-function isMissingWorkflowInstance(error: unknown): boolean {
+export function isMissingWorkflowInstance(error: unknown): boolean {
   if (error instanceof Error && error.message === 'instance.not_found') return true
   if (typeof error !== 'object' || error === null) return false
   const value = error as { code?: unknown; message?: unknown }

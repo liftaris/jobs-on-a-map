@@ -1,21 +1,21 @@
 # Job on a Map
 
-A responsive map-first browser for technology jobs tied to reviewed NYC company anchors. The app pairs a searchable listing rail with company-level map markers while keeping provider job facts separate from application-owned office anchors.
+A responsive map-first browser for technology jobs tied to reviewed NYC company office records. The app pairs a searchable listing rail with company-level map markers while keeping provider job facts separate from application-owned office addresses and placement.
 
 ## What Is Included
 
 - 37 checked-in companies in `data/companies.json`.
 - 37 active direct ATS sources across Greenhouse, Ashby, and Lever.
-- 29 optional exact anchors in `company_anchors`; eight companies intentionally publish unanchored.
+- 29 seeded office records with map placement; companies can also publish a sourced address before coordinates are available.
 - Current NYC-eligible listings refreshed server-side from documented anonymous board APIs.
 - Cloudflare Worker APIs backed by D1 for normalized source/run/job state, Queues for isolated board refreshes, and KV for deterministic published feeds.
 - Progressive same-origin NDJSON loading with resumable cold starts, retained last-good data, and explicit loading/partial/error states.
-- Company-logo or deterministic monogram markers, exact office points, low-zoom identity stacks, and an unanchored company rail.
+- Company-logo or deterministic monogram markers, placed office points, low-zoom identity stacks, and an unmapped-company rail.
 - Google vector maps with selected-office Street View.
 - Google Aerial View flyovers and attributed Google Places photos for exact anchors only; media is runtime-only and never persisted.
 - Complete desktop and mobile flows with canonical provider posting links.
 
-Coordinates are application-owned company anchors, not evidence that a posting or team is assigned there. If a company has no exact anchor, it is published unanchored. Provider location labels determine NYC eligibility, while the canonical posting remains authoritative. See [docs/data-sources.md](docs/data-sources.md).
+Office-address evidence is independent from placement. An evidence-backed address publishes even when the Census Geocoder has no match; the company remains in the unmapped rail until coordinates exist. Coordinates are application-owned placement data, not evidence that a posting or team is assigned there. Provider location labels determine NYC eligibility, while the canonical posting remains authoritative. See [docs/data-sources.md](docs/data-sources.md).
 
 ## Stack
 
@@ -92,8 +92,8 @@ bun run test:google-live
 - `src/data/worker-client/`: bounded streaming NDJSON parser and incremental same-origin data source.
 - `src/hooks/use-job-data.ts`: asynchronous job-data lifecycle and retry state.
 - `src/hooks/use-job-search.ts`: dataset-backed search, selection, and URL product state.
-- `src/components/map/`: Google map, exact-anchor markers, unanchored rail, selected-office Street View, and accessible marker controls.
-- `src/components/aerial-view/` and `src/components/place-photos/`: runtime-only exact-anchor media surfaces.
+- `src/components/map/`: Google map, placed-office markers, unmapped-company rail, selected-office Street View, and accessible marker controls.
+- `src/components/aerial-view/` and `src/components/place-photos/`: runtime-only placed-office media surfaces.
 
 ## Cloudflare Boundary
 

@@ -56,7 +56,7 @@ const company: ExactAnchoredCompany = {
     state: 'anchored',
     office: {
       kind: 'exact',
-      confidence: 'verified',
+      confidenceLevel: 3,
       label: 'Manhattan HQ',
       address: '123 Broadway, New York, NY',
       borough: 'manhattan',
@@ -167,7 +167,7 @@ describe('PlacePhotoCarousel', () => {
     )
 
     const image = await screen.findByRole('img', {
-      name: `Google Places photo of Acme Labs at ${officeAddress}, photo 1 of 3`,
+      name: 'Google Places photo of Acme Labs, photo 1 of 3',
     })
     expect(getRoot(container)).toHaveClass('w-full', 'aspect-video')
     expect(screen.getByRole('region', { name: `Google Places photos for ${company.name}` }))

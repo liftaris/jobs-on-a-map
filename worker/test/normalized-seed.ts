@@ -94,9 +94,9 @@ export async function seedCompany(
     await db
       .prepare(
         `INSERT INTO company_anchors (
-           company_id, kind, confidence, label, address, borough, latitude,
+           company_id, kind, confidence_level, label, address, borough, latitude,
            longitude, evidence_json, source, reviewed_at
-         ) VALUES (?, 'exact', 'verified', ?, ?, ?, ?, ?, ?, 'seed', '2026-08-13')`,
+         ) VALUES (?, 'exact', 3, ?, ?, ?, ?, ?, ?, 'seed', '2026-08-13')`,
       )
       .bind(
         options.id,

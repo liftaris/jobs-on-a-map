@@ -9,7 +9,7 @@ import type { RoleDecision } from '../../src/data/roles/classifier'
 import type {
   JobSource,
   Company,
-  ExactCompanyOffice,
+  CompanyOfficeAddress,
   NycBorough,
   RoleFamily,
   WorkplaceType,
@@ -56,14 +56,14 @@ export type CompanySource = {
 export type CompanyAnchor = {
   companyId: string
   kind: 'exact'
-  confidence: 'verified' | 'corroborated' | 'likely'
+  confidenceLevel: 1 | 2 | 3
   label: string
   address: string
-  borough: NycBorough
-  latitude: number
-  longitude: number
+  borough: NycBorough | null
+  latitude: number | null
+  longitude: number | null
   evidence: unknown
-  source: 'seed' | 'manual'
+  source: 'seed' | 'manual' | 'research'
   reviewedAt: string
 }
 
@@ -144,6 +144,7 @@ export type PublicationMetadata = {
   generatedAt: string
   totalCompanies: number
   totalJobs: number
+  contentGeneration: number
 }
 
 export type PublicationState = {
@@ -153,6 +154,8 @@ export type PublicationState = {
   generatedAt: string | null
   totalCompanies: number
   totalJobs: number
+  contentGeneration: number
+  publishedGeneration: number
 }
 
 export type PublishableJobRow = {
@@ -223,5 +226,5 @@ export type CompanySourceSnapshot = {
   representativeRole?: RepresentativeRole
   locationOverrides: LocationOverride[]
   roleOverrides: RoleOverride[]
-  anchor?: ExactCompanyOffice
+  anchor?: CompanyOfficeAddress
 }

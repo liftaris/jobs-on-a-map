@@ -1,9 +1,7 @@
 import ArrowUpRightIcon from 'lucide-react/dist/esm/icons/arrow-up-right.mjs'
-import Building2Icon from 'lucide-react/dist/esm/icons/building-2.mjs'
 import ChevronRightIcon from 'lucide-react/dist/esm/icons/chevron-right.mjs'
 import Clock3Icon from 'lucide-react/dist/esm/icons/clock-3.mjs'
 import { Button } from '@/components/ui/button'
-import { companyAnchorLabel, companyAnchorText } from '@/data/company-anchor'
 import type { Company, Job } from '@/data/types'
 
 type PostingAge = {
@@ -84,16 +82,6 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
           </span>
         )}
       </div>
-
-      <dl className="mt-2 grid min-w-0 gap-1 text-xs text-muted-foreground">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <dt className="flex shrink-0 items-center gap-1.5 font-medium text-foreground/80">
-            <Building2Icon aria-hidden="true" className="size-3.5 shrink-0" />
-            {companyAnchorLabel(company)}
-          </dt>
-          <dd className="truncate">{companyAnchorText(company)}</dd>
-        </div>
-      </dl>
 
       <div
         data-job-row-actions

@@ -113,12 +113,10 @@ function PhotoAttribution({ photo }: {
 
 function ActiveCarousel({
   activeIndex,
-  officeAddress,
   onActiveIndexChange,
   result,
 }: {
   activeIndex: number
-  officeAddress: string
   onActiveIndexChange: (index: number) => void
   result: ActivePlacePhotoResult
 }) {
@@ -130,7 +128,6 @@ function ActiveCarousel({
     return <StateMessage>Google Places photos unavailable for this office address.</StateMessage>
   }
 
-  const matchedAddress = result.formattedAddress ?? officeAddress
   const position = boundedIndex + 1
 
   return (
@@ -138,7 +135,7 @@ function ActiveCarousel({
       <img
         className="h-full w-full object-cover"
         src={photo.uri}
-        alt={`Google Places photo of ${result.placeName} at ${matchedAddress}, photo ${position} of ${photoCount}`}
+        alt={`Google Places photo of ${result.placeName}, photo ${position} of ${photoCount}`}
         loading="lazy"
         decoding="async"
       />
@@ -281,7 +278,6 @@ function ProductionPlacePhotoCarousel({
     return (
       <ActiveCarousel
         activeIndex={activeIndex}
-        officeAddress={address}
         onActiveIndexChange={setActiveIndex}
         result={result.result}
       />

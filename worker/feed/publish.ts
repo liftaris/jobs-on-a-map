@@ -12,6 +12,7 @@ import type { PublishedJob } from '../../src/data/types'
 import {
   commitPublication,
   listPublishedCompanies,
+  readPublicationGenerations,
   readPublicationState,
 } from '../db/repository'
 import type {
@@ -66,6 +67,7 @@ type PublishDependencies = {
   listCompanies?: typeof listPublishedCompanies
   readRunState?: typeof readFeedRunState
   readFailures?: typeof readFeedBoardFailures
+  readGenerations?: typeof readPublicationGenerations
   putFeed?: (environment: FeedPublicationEnvironment, key: string, body: string) => Promise<void>
   commit?: (db: D1Database, metadata: PublicationMetadata) => Promise<boolean>
 }
@@ -266,9 +268,11 @@ export async function publishFinalizedRun(
   const readRun = dependencies.readRunState ?? readFeedRunState
   const listCompanies = dependencies.listCompanies ?? listPublishedCompanies
   const readFailures = dependencies.readFailures ?? readFeedBoardFailures
+  const readGenerations = dependencies.readGenerations ?? readPublicationGenerations
   const putFeed = dependencies.putFeed ?? defaultPut
   const commit = dependencies.commit ?? commitPublication
 
+  const { contentGeneration } = await readGenerations(environment.DB)
   const [run, companies, failures] = await Promise.all([
     readRun(environment.DB, runId),
     listCompanies(environment.DB, runId),
@@ -294,6 +298,7 @@ export async function publishFinalizedRun(
     generatedAt: run.generatedAt,
     totalCompanies: companyCount,
     totalJobs: jobCount,
+    contentGeneration,
   })
   if (!committed) {
     const current = await readPublicationState(environment.DB)

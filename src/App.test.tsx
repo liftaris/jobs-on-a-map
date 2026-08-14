@@ -335,7 +335,7 @@ describe('App', () => {
 
     const rail = screen.getByRole('region', { name: 'Companies without mapped offices' })
     const railButton = within(rail).getByRole('button', {
-      name: 'Pending Works, 2 matching jobs, office address pending',
+      name: 'Pending Works, 2 matching jobs',
     })
     await user.click(railButton)
     await flushAnimationFrame()
@@ -372,7 +372,7 @@ describe('App', () => {
     const rail = screen.getByRole('region', { name: 'Companies without mapped offices' })
     await user.click(
       within(rail).getByRole('button', {
-        name: 'Pending Works, 2 matching jobs, office address pending',
+        name: 'Pending Works, 2 matching jobs',
       }),
     )
     await flushAnimationFrame()
@@ -394,7 +394,7 @@ describe('App', () => {
     await user.click(companyHeader)
     await user.click(screen.getByRole('radio', { name: 'Show office map' }))
     const railButton = await screen.findByRole('button', {
-      name: 'Pending Works, 2 matching jobs, office address pending',
+      name: 'Pending Works, 2 matching jobs',
     })
     await user.click(railButton)
     await flushAnimationFrame()

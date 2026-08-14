@@ -51,10 +51,9 @@ function ActivePreview({ company, result }: {
   company: ExactAnchoredCompany
   result: Extract<AerialViewLookupResult, { status: 'active' }>
 }) {
-  const address = company.location.office.address
   return (
     <video
-      aria-label={`Google Aerial View video of ${address}`}
+      aria-label={`Google Aerial View video for ${company.name}`}
       className="h-full w-full bg-ink object-cover"
       autoPlay
       controls

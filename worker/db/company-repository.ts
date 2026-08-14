@@ -14,11 +14,6 @@ const BLOCKED_FINAL_LABELS = new Set(['internal', 'invalid', 'local', 'localhost
 const COMPANY_STATUSES = new Set<RuntimeCompanyStatus>(['active', 'merged', 'suppressed'])
 const SOURCE_STATUSES = new Set<CompanySourceStatus>(['active', 'disabled'])
 const ANCHOR_KINDS = new Set<CompanyAnchor['kind']>(['exact'])
-const ANCHOR_CONFIDENCES = new Set<CompanyAnchor['confidence']>([
-  'verified',
-  'corroborated',
-  'likely',
-])
 const BOROUGHS = new Set<NonNullable<CompanyAnchor['borough']>>([
   'manhattan',
   'brooklyn',
@@ -106,6 +101,18 @@ function nullableInteger(value: unknown, label: string): number | null {
 function number(value: unknown, label: string): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw new Error(`${label} must be finite`)
+  }
+  return value
+}
+
+function nullableNumber(value: unknown, label: string): number | null {
+  if (value === null) return null
+  return number(value, label)
+}
+
+function confidenceLevel(value: unknown, label: string): 1 | 2 | 3 {
+  if (value !== 1 && value !== 2 && value !== 3) {
+    throw new Error(`${label} must be 1, 2, or 3`)
   }
   return value
 }
@@ -228,18 +235,16 @@ function mapAnchor(value: Record<string, unknown>): CompanyAnchor {
   return {
     companyId: text(value.company_id, 'company_anchors.company_id'),
     kind: enumValue(value.kind, 'company_anchors.kind', ANCHOR_KINDS),
-    confidence: enumValue(
-      value.confidence,
-      'company_anchors.confidence',
-      ANCHOR_CONFIDENCES,
-    ),
+    confidenceLevel: confidenceLevel(value.confidence_level, 'company_anchors.confidence_level'),
     label: text(value.label, 'company_anchors.label'),
     address: text(value.address, 'company_anchors.address'),
-    borough: enumValue(text(value.borough, 'company_anchors.borough'), 'company_anchors.borough', BOROUGHS),
-    latitude: number(value.latitude, 'company_anchors.latitude'),
-    longitude: number(value.longitude, 'company_anchors.longitude'),
+    borough: value.borough === null
+      ? null
+      : enumValue(text(value.borough, 'company_anchors.borough'), 'company_anchors.borough', BOROUGHS),
+    latitude: nullableNumber(value.latitude, 'company_anchors.latitude'),
+    longitude: nullableNumber(value.longitude, 'company_anchors.longitude'),
     evidence: json(value.evidence_json, 'company_anchors.evidence_json'),
-    source: enumValue(value.source, 'company_anchors.source', new Set(['seed', 'manual'])),
+    source: enumValue(value.source, 'company_anchors.source', new Set(['seed', 'manual', 'research'])),
     reviewedAt: text(value.reviewed_at, 'company_anchors.reviewed_at'),
   }
 }
@@ -342,7 +347,7 @@ async function updateAliasObservation(
   const aliasUpdate = results[0]
   if (
     aliasUpdate?.success &&
-    aliasUpdate.meta.changes === 1 &&
+    aliasUpdate.meta.changes >= 1 &&
     resolvedOwner.company.id === company.id
   ) {
     return resolvedOwner.company
@@ -417,7 +422,7 @@ async function attachAlias(
     throw error
   }
   const aliasInsert = results[0]
-  if (!aliasInsert?.success || aliasInsert.meta.changes !== 1) return retryMergeTarget()
+  if (!aliasInsert?.success || aliasInsert.meta.changes < 1) return retryMergeTarget()
   const current = await getRuntimeCompany(db, company.id)
   if (current === null) throw new Error('Resolved company disappeared while adding its alias')
   if (current.status === 'merged') return retryMergeTarget()
@@ -634,7 +639,7 @@ export async function setRuntimeCompanySuppressed(
     )
     .bind(nextStatus, changedAt, changedAt, companyId, expectedRevision, previousStatus)
     .run()
-  if (!result.success || result.meta.changes !== 1) {
+  if (!result.success || result.meta.changes < 1) {
     return { status: 'rejected', reason: 'stale-or-invalid' }
   }
   const company = await getRuntimeCompany(db, companyId)
@@ -731,7 +736,7 @@ export async function mergeRuntimeCompanies(
   ])
 
   const sourceUpdate = results[0]
-  if (!sourceUpdate?.success || sourceUpdate.meta.changes !== 1) {
+  if (!sourceUpdate?.success || sourceUpdate.meta.changes < 1) {
     return { status: 'rejected', reason: 'stale-or-invalid' }
   }
   const company = await getRuntimeCompany(db, input.sourceCompanyId)

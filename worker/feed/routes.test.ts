@@ -27,6 +27,8 @@ describe('feed routes', () => {
       generatedAt: '2026-08-13T12:00:00.000Z',
       totalCompanies: 1,
       totalJobs: 1,
+      contentGeneration: 1,
+      publishedGeneration: 1,
     }
     const get = vi.fn(async () => stream('feed\n'))
 
@@ -77,6 +79,8 @@ describe('feed routes', () => {
           generatedAt: null,
           totalCompanies: 0,
           totalJobs: 0,
+          contentGeneration: 0,
+          publishedGeneration: 0,
         })),
         startRun,
         streamCold,
@@ -110,6 +114,8 @@ describe('feed routes', () => {
           generatedAt: null,
           totalCompanies: 0,
           totalJobs: 0,
+          contentGeneration: 0,
+          publishedGeneration: 0,
         })),
         startRun: vi.fn(async () => ({
           status: 'empty-source-snapshot' as const,

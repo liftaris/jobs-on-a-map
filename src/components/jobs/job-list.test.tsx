@@ -14,7 +14,7 @@ const laterGroup: CompanyWithJobs = {
       state: 'anchored',
       office: {
         kind: 'exact',
-        confidence: 'verified',
+        confidenceLevel: 3,
         label: 'Later office',
         address: '10 Broadway, New York, NY 10004',
         borough: 'manhattan',

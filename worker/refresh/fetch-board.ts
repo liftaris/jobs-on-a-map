@@ -6,7 +6,7 @@ import { classifyNycLocation } from '../../src/data/job-boards/location'
 import type { BoardSnapshot } from '../../src/data/job-boards/types'
 import { assertBoardSnapshot } from '../../src/data/job-boards/validation'
 import { classifyRole } from '../../src/data/roles/classifier'
-import type { BoardConfig, Company } from '../../src/data/types'
+import type { BoardConfig, Company, CompanyOffice, CompanyOfficeAddress } from '../../src/data/types'
 import type { LocationOverride } from '../../src/data/company-seed/types'
 import type { ClassifiedJob, CompanySourceSnapshot, SanitizedBoardError } from '../db/types'
 
@@ -63,15 +63,22 @@ const defaultScheduler: OperationScheduler = {
 }
 
 export function companyFromCompanySourceSnapshot(employer: CompanySourceSnapshot): Company {
+  const anchor = employer.anchor
   return {
     id: employer.id,
     name: employer.name,
     domain: employer.domain,
     logoPath: employer.logo?.path,
-    location: employer.anchor
-      ? { state: 'anchored', office: employer.anchor }
-      : { state: 'unanchored' },
+    location: anchor === undefined
+      ? { state: 'unanchored' }
+      : hasPlacement(anchor)
+        ? { state: 'anchored', office: anchor }
+        : { state: 'unanchored', office: anchor },
   }
+}
+
+function hasPlacement(anchor: CompanyOfficeAddress): anchor is CompanyOffice {
+  return 'borough' in anchor && 'latitude' in anchor && 'longitude' in anchor
 }
 
 export function boardConfigFromCompanySourceSnapshot(employer: CompanySourceSnapshot): BoardConfig {

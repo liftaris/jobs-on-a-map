@@ -61,8 +61,15 @@ export type ResearchSearchDiagnostic = {
   resultCount: number
 }
 
+const EMPTY_AGENT_BASELINE_KEYS = new Set([
+  '__ps_name',
+  'cf_think_action_ledger:last_swept_at',
+  'cf_think_action_pending_approvals:last_swept_at',
+])
+
 export class OfficeAnchorResearchAgent extends Think<Env> {
   private readonly researchEnv: Env
+  private readonly durableState: DurableObjectState
 
   workspaceBash = false
   includeMcpTools = false
@@ -72,6 +79,7 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
   constructor(state: DurableObjectState, env: Env) {
     super(state, env)
     this.researchEnv = env
+    this.durableState = state
   }
 
   getModel() {
@@ -172,17 +180,27 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
     return this.getSuccessfulEvidenceReferences(evidenceIds)
   }
 
-  verifyResearchCleanup(): boolean {
+  async verifyResearchCleanup(): Promise<boolean> {
     const rows = this.sql<{ name: string }>`
       SELECT name
       FROM sqlite_master
       WHERE type = 'table' AND name LIKE 'office_research_%'
       LIMIT 1
     `
-    return rows.length === 0
+    if (rows.length !== 0) return false
+    const [keyValues, alarm] = await Promise.all([
+      this.durableState.storage.list(),
+      this.durableState.storage.getAlarm(),
+    ])
+    return alarm === null && [...keyValues.keys()].every((key) => EMPTY_AGENT_BASELINE_KEYS.has(key))
   }
 
   async cleanupResearchStore(): Promise<void> {
+    const [pending, alarm] = await Promise.all([
+      this.durableState.storage.get('cf_agents_destroy_pending'),
+      this.durableState.storage.getAlarm(),
+    ])
+    if (pending === true && alarm !== null) return
     await this._cf_scheduleDestroy()
   }
 

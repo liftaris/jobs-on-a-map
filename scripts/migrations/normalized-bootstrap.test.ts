@@ -43,6 +43,7 @@ describe('normalized company bootstrap schema', () => {
       expect(db.prepare('SELECT COUNT(*) AS count FROM companies').get()).toEqual({ count: 37 })
       expect(db.prepare('SELECT COUNT(*) AS count FROM company_sources WHERE status = \'active\'').get()).toEqual({ count: 37 })
       expect(db.prepare('SELECT COUNT(*) AS count FROM company_anchors').get()).toEqual({ count: 29 })
+      expect(db.prepare('SELECT COUNT(*) AS count FROM office_anchor_research_input_state').get()).toEqual({ count: 37 })
       expect(
         db
           .prepare(
@@ -82,6 +83,19 @@ describe('normalized company bootstrap schema', () => {
           '2026-08-14T00:00:00.000Z', '2026-08-14T00:00:00.000Z', 1
         );
       `)
+      db.exec(`
+        UPDATE company_anchors
+        SET source = 'manual',
+            confidence_level = 3,
+            label = 'Manual New York office',
+            address = '999 Manual Street, New York, NY 10001',
+            borough = NULL,
+            latitude = NULL,
+            longitude = NULL,
+            evidence_json = '[{"url":"https://runtime.example/manual","kind":"office-address","verifiedAt":"2026-08-14"}]',
+            reviewed_at = '2026-08-14'
+        WHERE company_id = 'airtable';
+      `)
 
       db.exec(bootstrapSql)
 
@@ -92,8 +106,16 @@ describe('normalized company bootstrap schema', () => {
       expect(
         db.prepare("SELECT status FROM company_sources WHERE company_id = 'runtime-only'").get(),
       ).toEqual({ status: 'active' })
+      expect(
+        db.prepare("SELECT source, address, borough FROM company_anchors WHERE company_id = 'airtable'").get(),
+      ).toEqual({
+        source: 'manual',
+        address: '999 Manual Street, New York, NY 10001',
+        borough: null,
+      })
       expect(db.prepare('SELECT COUNT(*) AS count FROM companies').get()).toEqual({ count: 38 })
       expect(db.prepare('SELECT COUNT(*) AS count FROM company_anchors').get()).toEqual({ count: 29 })
+      expect(db.prepare('SELECT COUNT(*) AS count FROM office_anchor_research_input_state').get()).toEqual({ count: 38 })
       expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     } finally {
       db.close()

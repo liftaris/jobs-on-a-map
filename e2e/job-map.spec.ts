@@ -42,7 +42,7 @@ test.describe('job map workflow', () => {
         .filter((id): id is string => Boolean(id))
         .toSorted(),
     )
-    expect(representedIds).toEqual(['algolia', 'klaviyo', 'mixpanel', 'squarespace'])
+    expect(representedIds).toEqual(['algolia', 'klaviyo', 'squarespace'])
     expect(exactIds).toEqual(['algolia', 'klaviyo', 'squarespace'])
 
     const firstStack = page.locator('[data-stack-marker-id]').first()
@@ -110,33 +110,35 @@ test.describe('job map workflow', () => {
 
     const rail = page.getByRole('region', { name: 'Companies without mapped offices' })
     const axiom = rail.getByRole('button', {
-      name: 'Axiom Systems, 2 matching jobs, office address pending',
+      name: 'Axiom Systems, 2 matching jobs',
     })
     const boreal = rail.getByRole('button', {
-      name: 'Boreal Studio, 1 matching job, office address pending',
+      name: 'Boreal Studio, 1 matching job',
     })
-    await expect(rail.getByRole('button')).toHaveCount(10)
+    await expect(rail.getByRole('button')).toHaveCount(11)
     await expect(axiom).toBeVisible()
 
-    const reservedGeometry = await page.evaluate(() => {
-      const workspace = document.querySelector<HTMLElement>('[data-map-workspace]')!
-      const canvas = workspace.querySelector<HTMLElement>('[data-map-canvas-slot]')!
-      const rail = workspace.querySelector<HTMLElement>('[data-unanchored-company-rail]')!
-      const zoomIn = workspace.querySelector<HTMLElement>('[aria-label="Zoom in"]')!
-      const workspaceRect = workspace.getBoundingClientRect()
-      const canvasRect = canvas.getBoundingClientRect()
-      const railRect = rail.getBoundingClientRect()
-      const zoomRect = zoomIn.getBoundingClientRect()
-      return {
-        canvasRight: canvasRect.right,
-        railLeft: railRect.left,
-        railRight: railRect.right,
-        workspaceRight: workspaceRect.right,
-        railWidth: railRect.width,
-        zoomRight: zoomRect.right,
-      }
-    })
-    expect(Math.abs(reservedGeometry.canvasRight - reservedGeometry.railLeft)).toBeLessThan(1)
+    const workspace = rail.locator('..')
+    const canvas = workspace.locator('section[aria-label="Job locations map"]')
+    const zoomIn = page.getByRole('button', { name: 'Zoom in' })
+    const [workspaceRect, canvasRect, railRect, zoomRect] = await Promise.all([
+      workspace.boundingBox(),
+      canvas.boundingBox(),
+      rail.boundingBox(),
+      zoomIn.boundingBox(),
+    ])
+    if (!workspaceRect || !canvasRect || !railRect || !zoomRect) {
+      throw new Error('Missing visible map workspace geometry')
+    }
+    const reservedGeometry = {
+      canvasRight: canvasRect.x + canvasRect.width,
+      railLeft: railRect.x,
+      railRight: railRect.x + railRect.width,
+      workspaceRight: workspaceRect.x + workspaceRect.width,
+      railWidth: railRect.width,
+      zoomRight: zoomRect.x + zoomRect.width,
+    }
+    expect(reservedGeometry.railLeft - reservedGeometry.canvasRight).toBeGreaterThanOrEqual(88)
     expect(Math.abs(reservedGeometry.railRight - reservedGeometry.workspaceRight)).toBeLessThan(1)
     expect(reservedGeometry.railWidth).toBeGreaterThanOrEqual(44)
     expect(reservedGeometry.zoomRight).toBeLessThanOrEqual(reservedGeometry.canvasRight)
@@ -194,7 +196,7 @@ test.describe('job map workflow', () => {
     const unanchoredButton = page
       .getByRole('region', { name: 'Companies without mapped offices' })
       .getByRole('button', {
-        name: 'Axiom Systems, 2 matching jobs, office address pending',
+        name: 'Axiom Systems, 2 matching jobs',
       })
     await unanchoredButton.click()
 
@@ -220,7 +222,7 @@ test.describe('job map workflow', () => {
 
     const rail = page.getByRole('region', { name: 'Companies without mapped offices' })
     const buttons = rail.getByRole('button')
-    await expect(buttons).toHaveCount(10)
+    await expect(buttons).toHaveCount(11)
     const railElement = page.locator('[data-unanchored-company-rail]')
     const buttonIds = await buttons.evaluateAll((elements) =>
       elements.map((element) =>
@@ -260,7 +262,7 @@ test.describe('job map workflow', () => {
 
       const label = page.locator(`[data-unanchored-company-name="${selectedId}"]`)
       await expect(label).toBeVisible()
-      const geometry = await page.evaluate(() => {
+      const geometry = await railElement.evaluate((rail) => {
         const rectOf = (element: Element) => {
           const rect = element.getBoundingClientRect()
           return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
@@ -274,9 +276,8 @@ test.describe('job map workflow', () => {
           left.bottom <= right.top + 0.5 ||
           right.bottom <= left.top + 0.5
         )
-        const workspace = document.querySelector<HTMLElement>('[data-map-workspace]')!
-        const canvas = workspace.querySelector<HTMLElement>('[data-map-canvas-slot]')!
-        const rail = workspace.querySelector<HTMLElement>('[data-unanchored-company-rail]')!
+        const workspace = rail.parentElement as HTMLElement
+        const canvas = workspace.querySelector<HTMLElement>('section[aria-label="Job locations map"]')!
         const label = workspace.querySelector<HTMLElement>('[data-unanchored-company-name]')!
         const selectedButton = workspace.querySelector<HTMLElement>(
           '[data-unanchored-company-rail-button][aria-pressed="true"]',
@@ -351,7 +352,7 @@ test.describe('job map workflow', () => {
 
     const markers = page.locator('[data-company-marker-id]')
     await expect.poll(() => markers.count()).toBeGreaterThan(1)
-    expect(await markers.count()).toBeLessThan(initialIdentityCount)
+    expect(await markers.count()).toBeLessThanOrEqual(initialIdentityCount)
     const visibleIds = await markers.evaluateAll((elements) =>
       elements.map((element) => (element as HTMLElement).dataset.companyMarkerId),
     )
@@ -387,12 +388,11 @@ test.describe('job map workflow', () => {
       .poll(() => renderedFlexDirection(jobRow.locator('[data-job-row-actions]')))
       .toBe('column')
 
-    const geometry = await page.evaluate(() => {
+    const geometry = await unanchoredRail.evaluate((unanchoredRail) => {
       const rail = document.querySelector<HTMLElement>('aside[aria-label="Job results"]')!
-      const map = document.querySelector<HTMLElement>('section[aria-label="Company office map"]')!
-      const mapWorkspace = map.querySelector<HTMLElement>('[data-map-workspace]')!
-      const mapCanvas = map.querySelector<HTMLElement>('[data-map-canvas-slot]')!
-      const unanchoredRail = map.querySelector<HTMLElement>('[data-unanchored-company-rail]')!
+      const mapWorkspace = unanchoredRail.parentElement as HTMLElement
+      const map = mapWorkspace.closest<HTMLElement>('[aria-label="Company office map"]')!
+      const mapCanvas = mapWorkspace.querySelector<HTMLElement>('section[aria-label="Job locations map"]')!
       const railRect = rail.getBoundingClientRect()
       const mapRect = map.getBoundingClientRect()
       const mapWorkspaceRect = mapWorkspace.getBoundingClientRect()
@@ -412,7 +412,7 @@ test.describe('job map workflow', () => {
       }
     })
     expect(Math.abs(geometry.railRight - geometry.mapLeft)).toBeLessThan(1)
-    expect(Math.abs(geometry.mapCanvasRight - geometry.unanchoredRailLeft)).toBeLessThan(1)
+    expect(geometry.unanchoredRailLeft - geometry.mapCanvasRight).toBeGreaterThanOrEqual(88)
     expect(Math.abs(geometry.unanchoredRailRight - geometry.mapWorkspaceRight)).toBeLessThan(1)
     expect(geometry.overflow).toBe(false)
   })
@@ -442,7 +442,7 @@ test.describe('job map workflow', () => {
     await expect(page.getByLabel('Company office map')).toBeVisible()
     await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
 
-    const marker = page.getByRole('button', { name: /^Klaviyo, \d+ open jobs,/i })
+    const marker = page.getByRole('button', { name: /^Klaviyo, \d+ open jobs$/i })
     await expect(marker).toBeVisible({ timeout: 20_000 })
     await marker.click()
     const focusedGroup = page.locator('[data-company-group="klaviyo"]')
@@ -555,9 +555,10 @@ test.describe('job map workflow', () => {
     await page.getByRole('radio', { name: 'Show office map' }).click()
     await expect(page.getByLabel('Company office map')).toBeVisible()
     await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
-    await page.getByRole('button', { name: /^Klaviyo, \d+ open jobs,/i }).click()
+    await page.getByRole('button', { name: /^Klaviyo, \d+ open jobs$/i }).click()
     const drawer = page.getByRole('dialog')
-    await expect(drawer.getByText('1251 Avenue of the Americas')).toBeVisible()
+    await expect(drawer.getByText('Klaviyo', { exact: true })).toBeVisible()
+    await expect(drawer.getByText('1251 Avenue of the Americas')).toHaveCount(0)
     await expect
       .poll(() =>
         page.locator('[data-slot="drawer-header"]').evaluate(
@@ -600,10 +601,9 @@ test.describe('job map workflow', () => {
     await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
     const mapRail = page.getByRole('region', { name: 'Companies without mapped offices' })
     await expect(mapRail).toBeVisible()
-    const narrowMapGeometry = await page.evaluate(() => {
-      const workspace = document.querySelector<HTMLElement>('[data-map-workspace]')!
-      const canvas = workspace.querySelector<HTMLElement>('[data-map-canvas-slot]')!
-      const rail = workspace.querySelector<HTMLElement>('[data-unanchored-company-rail]')!
+    const narrowMapGeometry = await mapRail.evaluate((rail) => {
+      const workspace = rail.parentElement as HTMLElement
+      const canvas = workspace.querySelector<HTMLElement>('section[aria-label="Job locations map"]')!
       const workspaceRect = workspace.getBoundingClientRect()
       const canvasRect = canvas.getBoundingClientRect()
       const railRect = rail.getBoundingClientRect()
@@ -619,7 +619,7 @@ test.describe('job map workflow', () => {
     })
     expect(narrowMapGeometry.body).toBeLessThanOrEqual(narrowMapGeometry.viewport)
     expect(narrowMapGeometry.root).toBeLessThanOrEqual(narrowMapGeometry.viewport)
-    expect(Math.abs(narrowMapGeometry.canvasRight - narrowMapGeometry.railLeft)).toBeLessThan(1)
+    expect(narrowMapGeometry.railLeft - narrowMapGeometry.canvasRight).toBeGreaterThanOrEqual(88)
     expect(Math.abs(narrowMapGeometry.railRight - narrowMapGeometry.workspaceRight)).toBeLessThan(1)
 
     await page.getByRole('radio', { name: 'Show job list' }).click()

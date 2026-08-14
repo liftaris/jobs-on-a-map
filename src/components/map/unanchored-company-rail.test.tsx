@@ -13,12 +13,14 @@ function group({
   jobCount,
   logoPath,
   name,
+  officeAddress,
 }: {
   anchored?: boolean
   id: string
   jobCount: number
   logoPath?: string
   name: string
+  officeAddress?: string
 }): CompanyWithJobs {
   return {
     company: {
@@ -30,7 +32,7 @@ function group({
             state: 'anchored',
             office: {
               kind: 'exact',
-              confidence: 'verified',
+              confidenceLevel: 3,
               label: `${name} office`,
               address: '123 Broadway, New York, NY',
               borough: 'manhattan',
@@ -39,7 +41,18 @@ function group({
               evidenceDate: '2026-08-13',
             },
           }
-        : { state: 'unanchored' },
+        : officeAddress === undefined
+          ? { state: 'unanchored' }
+          : {
+              state: 'unanchored',
+              office: {
+                kind: 'exact',
+                confidenceLevel: 2,
+                label: `${name} office`,
+                address: officeAddress,
+                evidenceDate: '2026-08-13',
+              },
+            },
     },
     jobs: Array.from({ length: jobCount }, (_, index) => ({
       id: `${id}-${index}`,
@@ -60,7 +73,12 @@ const alpha = group({
   logoPath: '/logos/alpha-labs.svg',
   name: 'Alpha Labs',
 })
-const beta = group({ id: 'beta-works', jobCount: 1, name: 'Beta Works' })
+const beta = group({
+  id: 'beta-works',
+  jobCount: 1,
+  name: 'Beta Works',
+  officeAddress: '44 West 28th Street, New York, NY 10001',
+})
 const anchored = group({ anchored: true, id: 'mapped', jobCount: 3, name: 'Mapped Company' })
 
 function renderRail({
@@ -98,7 +116,7 @@ afterEach(() => {
 })
 
 describe('UnanchoredCompanyRail', () => {
-  it('is a labelled region that renders only filtered unanchored companies with complete button names', () => {
+  it('is a labelled region that renders only filtered unanchored companies without address labels', () => {
     const { container } = renderRail()
 
     expect(
@@ -106,15 +124,17 @@ describe('UnanchoredCompanyRail', () => {
     ).toBeInTheDocument()
     expect(
       screen.getByRole('button', {
-        name: 'Alpha Labs, 2 matching jobs, office address pending',
+        name: 'Alpha Labs, 2 matching jobs',
       }),
     ).toHaveAttribute('aria-pressed', 'false')
     expect(
       screen.getByRole('button', {
-        name: 'Beta Works, 1 matching job, office address pending',
+        name: 'Beta Works, 1 matching job',
       }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Mapped Company/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: /Office address confidence/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /office address/i })).not.toBeInTheDocument()
     expect(container.querySelector('img[src="/logos/alpha-labs.svg"]')).toHaveAttribute('alt', '')
     expect(screen.getByText('BW')).toBeVisible()
   })
@@ -133,8 +153,8 @@ describe('UnanchoredCompanyRail', () => {
     const user = userEvent.setup()
     const onSelectCompany = vi.fn()
     renderRail({ onSelectCompany })
-    const alphaButton = screen.getByRole('button', { name: /^Alpha Labs,/ })
-    const betaButton = screen.getByRole('button', { name: /^Beta Works,/ })
+    const alphaButton = screen.getByRole('button', { name: 'Alpha Labs, 2 matching jobs' })
+    const betaButton = screen.getByRole('button', { name: 'Beta Works, 1 matching job' })
 
     alphaButton.focus()
     await user.keyboard('{ArrowDown}')
@@ -150,7 +170,7 @@ describe('UnanchoredCompanyRail', () => {
   it('preserves keyboard-owned highlighting when the pointer leaves', () => {
     const onHighlightCompany = vi.fn()
     renderRail({ onHighlightCompany })
-    const button = screen.getByRole('button', { name: /^Alpha Labs,/ })
+    const button = screen.getByRole('button', { name: 'Alpha Labs, 2 matching jobs' })
 
     button.focus()
     fireEvent.pointerEnter(button)
@@ -164,8 +184,8 @@ describe('UnanchoredCompanyRail', () => {
   it('restores a different keyboard-focused company after pointer ownership leaves', () => {
     const onHighlightCompany = vi.fn()
     renderRail({ onHighlightCompany })
-    const alphaButton = screen.getByRole('button', { name: /^Alpha Labs,/ })
-    const betaButton = screen.getByRole('button', { name: /^Beta Works,/ })
+    const alphaButton = screen.getByRole('button', { name: 'Alpha Labs, 2 matching jobs' })
+    const betaButton = screen.getByRole('button', { name: 'Beta Works, 1 matching job' })
 
     alphaButton.focus()
     fireEvent.pointerEnter(betaButton)
@@ -180,7 +200,7 @@ describe('UnanchoredCompanyRail', () => {
   it('clears keyboard highlight ownership when blur has no next target', () => {
     const onHighlightCompany = vi.fn()
     renderRail({ onHighlightCompany })
-    const alphaButton = screen.getByRole('button', { name: /^Alpha Labs,/ })
+    const alphaButton = screen.getByRole('button', { name: 'Alpha Labs, 2 matching jobs' })
 
     alphaButton.focus()
     fireEvent.blur(alphaButton, { relatedTarget: null })
@@ -191,7 +211,7 @@ describe('UnanchoredCompanyRail', () => {
   it('clears keyboard highlight ownership when focus moves outside the rail', () => {
     const onHighlightCompany = vi.fn()
     renderRail({ onHighlightCompany })
-    const alphaButton = screen.getByRole('button', { name: /^Alpha Labs,/ })
+    const alphaButton = screen.getByRole('button', { name: 'Alpha Labs, 2 matching jobs' })
     const outsideButton = document.createElement('button')
     document.body.append(outsideButton)
 
@@ -246,7 +266,7 @@ describe('UnanchoredCompanyRail', () => {
     expect(selectedName).toHaveAttribute('data-reduced-motion', 'true')
     expect(
       screen.getByRole('button', {
-        name: 'Alpha Labs, 2 matching jobs, office address pending',
+        name: 'Alpha Labs, 2 matching jobs',
       }),
     ).toBeInTheDocument()
   })

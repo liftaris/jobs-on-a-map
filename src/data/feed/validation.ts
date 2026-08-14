@@ -117,6 +117,13 @@ function expectCount(value: unknown, path: string): number {
   return value
 }
 
+function expectConfidenceLevel(value: unknown, path: string): 1 | 2 | 3 {
+  if (value !== 1 && value !== 2 && value !== 3) {
+    fail(path, 'must be 1, 2, or 3')
+  }
+  return value
+}
+
 function expectDomain(value: unknown, path: string): string {
   const domain = expectString(value, path)
   if (domain !== domain.toLowerCase() || domain.includes('/') || !domain.includes('.')) {
@@ -162,7 +169,21 @@ function validateCompany(value: unknown, path: string): string {
   const locationPath = `${path}.location`
   const location = expectRecord(company.location, locationPath)
   if (location.state === 'unanchored') {
-    expectOnlyKeys(location, ['state'], locationPath)
+    expectOnlyKeys(location, ['state', 'office'], locationPath)
+    if ('office' in location) {
+      const officePath = `${locationPath}.office`
+      const office = expectRecord(location.office, officePath)
+      expectOnlyKeys(
+        office,
+        ['kind', 'confidenceLevel', 'label', 'address', 'evidenceDate'],
+        officePath,
+      )
+      if (office.kind !== 'exact') fail(`${officePath}.kind`, 'must be exact')
+      expectConfidenceLevel(office.confidenceLevel, `${officePath}.confidenceLevel`)
+      expectString(office.label, `${officePath}.label`)
+      expectString(office.address, `${officePath}.address`)
+      expectDateOnly(office.evidenceDate, `${officePath}.evidenceDate`)
+    }
     return companyId
   }
   if (location.state !== 'anchored') {
@@ -174,15 +195,13 @@ function validateCompany(value: unknown, path: string): string {
   const office = expectRecord(location.office, officePath)
   expectOnlyKeys(
     office,
-    ['kind', 'confidence', 'label', 'address', 'borough', 'latitude', 'longitude', 'evidenceDate'],
+    ['kind', 'confidenceLevel', 'label', 'address', 'borough', 'latitude', 'longitude', 'evidenceDate'],
     officePath,
   )
   if (office.kind !== 'exact') {
     fail(`${officePath}.kind`, 'must be exact')
   }
-  if (!['verified', 'corroborated', 'likely'].includes(String(office.confidence))) {
-    fail(`${officePath}.confidence`, 'must be a supported anchor confidence')
-  }
+  expectConfidenceLevel(office.confidenceLevel, `${officePath}.confidenceLevel`)
   expectString(office.label, `${officePath}.label`)
   expectString(office.address, `${officePath}.address`)
   if (typeof office.borough !== 'string' || !BOROUGHS.has(office.borough as NycBorough)) {

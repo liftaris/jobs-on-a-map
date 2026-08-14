@@ -12,7 +12,8 @@ export type OfficeAnchorResearchRunState =
   | 'dispatching'
   | 'running'
   | 'cleanup-pending'
-  | 'pending-review'
+  | 'activation-pending'
+  | 'publication-pending'
   | 'closed'
 
 export type OfficeAnchorResearchTerminalCode =
@@ -23,11 +24,13 @@ export type OfficeAnchorResearchTerminalCode =
   | 'workflow-failed'
   | 'invalid-result'
   | 'stale-company'
+  | 'activated'
 
 export type OfficeAnchorResearchRun = {
   id: string
   companyId: string
   companyRevision: number
+  inputGeneration: number
   inputFingerprint: string
   state: OfficeAnchorResearchRunState
   terminalCode: OfficeAnchorResearchTerminalCode | null
@@ -41,6 +44,7 @@ export type OfficeAnchorResearchRun = {
 export type OfficeAnchorResearchCandidate = {
   companyId: string
   companyRevision: number
+  inputGeneration: number
   input: OfficeAnchorInput
   inputFingerprint: string
 }

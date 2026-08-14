@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ROLE_RULE_VERSION } from '../../src/data/roles/classifier'
 import { boardId, seedCompany, T0, T1, T2, T3 } from '../test/normalized-seed'
@@ -7,9 +7,14 @@ import type { OfficeAnchorResearchService } from './contracts'
 import {
   drainReservedOfficeAnchorResearchDispatch,
   reconcileOfficeAnchorResearchRun,
+  reconcileOfficeAnchorResearchRuns,
   startOfficeAnchorResearchRun,
 } from './run'
 import { readOfficeAnchorResearchRun, reserveOfficeAnchorResearchRun } from './repository'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 async function seedEligibleCompany(id: string) {
   const company = await seedCompany(env.DB, { id, sequence: null, anchor: false })
@@ -46,6 +51,34 @@ function service(overrides: Partial<OfficeAnchorResearchService> = {}): OfficeAn
     cleanupResearch: vi.fn(async (runId) => ({ runId, state: 'cleaned' as const, verified: true })),
     ...overrides,
   }
+}
+
+function candidateService(runId: string): OfficeAnchorResearchService {
+  return service({
+    getResearchStatus: vi.fn(async () => ({
+      runId,
+      state: 'candidate' as const,
+      proposal: {
+        status: 'candidate' as const,
+        address: '120 Broadway, New York, NY 10271',
+        evidenceIds: ['ev_one'],
+        claimedConfidence: 'verified' as const,
+      },
+      evidence: [{ evidenceId: 'ev_one', sourceDomain: 'example.com', url: 'https://example.com/office' }],
+    })),
+  })
+}
+
+function censusMatchResponse(): Response {
+  return Response.json({
+    result: {
+      addressMatches: [{
+        matchedAddress: '120 BROADWAY, NEW YORK, NY, 10271',
+        coordinates: { x: -74.0, y: 40.7 },
+        geographies: { Counties: [{ STATE: '36', COUNTY: '061' }] },
+      }],
+    },
+  })
 }
 
 describe('office anchor research run orchestration', () => {
@@ -138,11 +171,107 @@ describe('office anchor research run orchestration', () => {
 
     await reconcileOfficeAnchorResearchRun({ DB: env.DB, OFFICE_ANCHOR_RESEARCH: port }, 'run-cleanup-retry', T2)
     await expect(readOfficeAnchorResearchRun(env.DB, 'run-cleanup-retry')).resolves.toMatchObject({ state: 'cleanup-pending' })
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ result: { addressMatches: [] } })))
     await reconcileOfficeAnchorResearchRun({ DB: env.DB, OFFICE_ANCHOR_RESEARCH: port }, 'run-cleanup-retry', T3)
     await expect(readOfficeAnchorResearchRun(env.DB, 'run-cleanup-retry')).resolves.toMatchObject({
-      state: 'pending-review',
+      state: 'publication-pending',
       cleanupVerifiedAt: T3,
     })
+    await expect(
+      env.DB
+        .prepare('SELECT address, borough, latitude, longitude FROM company_anchors WHERE company_id = ?')
+        .bind('cleanup-retry')
+        .first(),
+    ).resolves.toEqual({
+      address: '120 Broadway, New York, NY 10271',
+      borough: null,
+      latitude: null,
+      longitude: null,
+    })
+  })
+
+  it('publishes address and records geocode debt when Census has a retryable failure', async () => {
+    await seedEligibleCompany('retryable-geocode')
+    await reserveOfficeAnchorResearchRun(env.DB, {
+      companyId: 'retryable-geocode',
+      now: T1,
+      createRunId: () => 'run-retryable-geocode',
+    })
+    const port = candidateService('run-retryable-geocode')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('try later', { status: 503 })))
+    await drainReservedOfficeAnchorResearchDispatch({
+      DB: env.DB,
+      OFFICE_ANCHOR_RESEARCH: port,
+    }, 'run-retryable-geocode', { now: T2, createDispatchToken: () => 'dispatch-token' })
+
+    await expect(reconcileOfficeAnchorResearchRun({
+      DB: env.DB,
+      OFFICE_ANCHOR_RESEARCH: port,
+    }, 'run-retryable-geocode', T3)).resolves.toBe(true)
+
+    await expect(
+      env.DB
+        .prepare('SELECT address, borough, latitude, longitude FROM company_anchors WHERE company_id = ?')
+        .bind('retryable-geocode')
+        .first(),
+    ).resolves.toEqual({
+      address: '120 Broadway, New York, NY 10271',
+      borough: null,
+      latitude: null,
+      longitude: null,
+    })
+    await expect(
+      env.DB
+        .prepare('SELECT last_error_code, retry_count FROM office_anchor_geocode_debt WHERE run_id = ?')
+        .bind('run-retryable-geocode')
+        .first(),
+    ).resolves.toEqual({ last_error_code: 'http-error', retry_count: 0 })
+  })
+
+  it('later successful geocode fills coordinates after input drift and creates another publication generation', async () => {
+    await seedEligibleCompany('geocode-later')
+    await reserveOfficeAnchorResearchRun(env.DB, {
+      companyId: 'geocode-later',
+      now: T1,
+      createRunId: () => 'run-geocode-later',
+    })
+    const port = candidateService('run-geocode-later')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('try later', { status: 503 })))
+    await drainReservedOfficeAnchorResearchDispatch({
+      DB: env.DB,
+      OFFICE_ANCHOR_RESEARCH: port,
+    }, 'run-geocode-later', { now: T2, createDispatchToken: () => 'dispatch-token' })
+    await reconcileOfficeAnchorResearchRun({
+      DB: env.DB,
+      OFFICE_ANCHOR_RESEARCH: port,
+    }, 'run-geocode-later', T3)
+    const before = await env.DB
+      .prepare('SELECT content_generation FROM publication_state WHERE singleton_id = 1')
+      .first<{ content_generation: number }>()
+    await env.DB
+      .prepare('UPDATE office_anchor_geocode_debt SET next_retry_at = ? WHERE run_id = ?')
+      .bind(T3, 'run-geocode-later')
+      .run()
+    await env.DB
+      .prepare("UPDATE jobs SET source_url = source_url || '?revision=2' WHERE company_id = 'geocode-later'")
+      .run()
+
+    vi.stubGlobal('fetch', vi.fn(async () => censusMatchResponse()))
+
+    await expect(reconcileOfficeAnchorResearchRuns({
+      DB: env.DB,
+      OFFICE_ANCHOR_RESEARCH: service(),
+    }, T3)).resolves.toBeGreaterThan(0)
+    await expect(
+      env.DB
+        .prepare('SELECT borough, latitude, longitude FROM company_anchors WHERE company_id = ?')
+        .bind('geocode-later')
+        .first(),
+    ).resolves.toEqual({ borough: 'manhattan', latitude: 40.7, longitude: -74.0 })
+    const after = await env.DB
+      .prepare('SELECT content_generation FROM publication_state WHERE singleton_id = 1')
+      .first<{ content_generation: number }>()
+    expect(after?.content_generation).toBe((before?.content_generation ?? 0) + 1)
   })
 
   it('reconciles uncertain start errors by run status and clears sending dispatch debt', async () => {

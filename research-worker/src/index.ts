@@ -9,7 +9,10 @@ import {
   type ResearchStartResult,
 } from './contracts'
 import { validateCompletedResearchResult } from './dev-contract'
-import { readWorkflowInstanceStatus } from './workflow-status'
+import {
+  isMissingWorkflowInstance,
+  readWorkflowInstanceStatus,
+} from './workflow-status'
 export { OfficeAnchorResearchAgent } from './agent'
 export { OfficeAnchorResearchWorkflow } from './workflow'
 
@@ -90,7 +93,15 @@ export default class OfficeAnchorResearchService extends WorkerEntrypoint<Env> {
         terminalCode: completed.output.status,
         reasonCode: completed.output.reasonCode,
       }
-    } catch {
+    } catch (error) {
+      console.warn(JSON.stringify({
+        event: 'office-research-invalid-result',
+        runId,
+        outputStatus: typeof candidate?.status === 'string' ? candidate.status : 'invalid',
+        requestedEvidenceCount: evidenceIds.length,
+        fetchedEvidenceCount: evidence.length,
+        code: error instanceof Error ? error.message : 'invalid-workflow-result',
+      }))
       return { runId, state: 'closed', terminalCode: 'invalid-result' }
     }
   }
@@ -99,16 +110,33 @@ export default class OfficeAnchorResearchService extends WorkerEntrypoint<Env> {
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(runId)) {
       throw new Error('invalid-run-id')
     }
-    const agent = await getAgentByName(this.env.OfficeAnchorResearchAgent, runId)
-    await agent.cleanupResearchStore()
-
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const verifier = await getAgentByName(this.env.OfficeAnchorResearchAgent, runId)
-      if (await verifier.verifyResearchCleanup()) {
-        return { runId, state: 'cleaned', verified: true }
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10))
+    const workflowStatus = await this.workflowStatus(runId)
+    if (
+      workflowStatus.status !== 'complete' &&
+      workflowStatus.status !== 'errored' &&
+      workflowStatus.status !== 'terminated' &&
+      workflowStatus.status !== 'unknown'
+    ) {
+      return { runId, state: 'cleaned', verified: false }
     }
-    return { runId, state: 'cleaned', verified: false }
+
+    const agent = await getAgentByName(this.env.OfficeAnchorResearchAgent, runId)
+    if (!(await agent.verifyResearchCleanup())) {
+      await agent.cleanupResearchStore()
+      return { runId, state: 'cleaned', verified: false }
+    }
+
+    if (workflowStatus.status !== 'unknown') {
+      const instance = await this.env.OFFICE_ANCHOR_WORKFLOW.get(runId)
+      const deleteInstance = (instance as { delete?: () => Promise<void> }).delete
+      if (typeof deleteInstance === 'function') {
+        try {
+          await deleteInstance.call(instance)
+        } catch (error) {
+          if (!isMissingWorkflowInstance(error)) throw error
+        }
+      }
+    }
+    return { runId, state: 'cleaned', verified: true }
   }
 }

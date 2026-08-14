@@ -93,16 +93,22 @@ END;
 CREATE TABLE company_anchors (
   company_id TEXT PRIMARY KEY NOT NULL,
   kind TEXT NOT NULL CHECK (kind = 'exact'),
-  confidence TEXT NOT NULL CHECK (confidence IN ('verified', 'corroborated', 'likely')),
+  confidence_level INTEGER NOT NULL CHECK (
+    typeof(confidence_level) = 'integer' AND confidence_level BETWEEN 1 AND 3
+  ),
   label TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 255),
   address TEXT NOT NULL CHECK (length(address) BETWEEN 1 AND 500),
-  borough TEXT NOT NULL CHECK (borough IN ('manhattan', 'brooklyn', 'queens', 'bronx', 'staten-island')),
-  latitude REAL NOT NULL CHECK (latitude BETWEEN 40.49 AND 40.93),
-  longitude REAL NOT NULL CHECK (longitude BETWEEN -74.27 AND -73.68),
+  borough TEXT CHECK (borough IS NULL OR borough IN ('manhattan', 'brooklyn', 'queens', 'bronx', 'staten-island')),
+  latitude REAL CHECK (latitude IS NULL OR latitude BETWEEN 40.49 AND 40.93),
+  longitude REAL CHECK (longitude IS NULL OR longitude BETWEEN -74.27 AND -73.68),
   evidence_json TEXT NOT NULL CHECK (json_valid(evidence_json)),
-  source TEXT NOT NULL CHECK (source IN ('seed', 'manual')),
+  source TEXT NOT NULL CHECK (source IN ('seed', 'manual', 'research')),
   reviewed_at TEXT NOT NULL CHECK (reviewed_at GLOB '????-??-??'),
-  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE RESTRICT
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE RESTRICT,
+  CHECK (
+    (borough IS NULL AND latitude IS NULL AND longitude IS NULL) OR
+    (borough IS NOT NULL AND latitude IS NOT NULL AND longitude IS NOT NULL)
+  )
 ) WITHOUT ROWID;
 
 CREATE TABLE refresh_runs (
@@ -312,6 +318,12 @@ CREATE TABLE publication_state (
   generated_at TEXT CHECK (generated_at IS NULL OR generated_at GLOB '????-??-??T??:??:??*Z'),
   total_companies INTEGER NOT NULL DEFAULT 0 CHECK (total_companies >= 0),
   total_jobs INTEGER NOT NULL DEFAULT 0 CHECK (total_jobs >= 0),
+  content_generation INTEGER NOT NULL DEFAULT 0 CHECK (
+    typeof(content_generation) = 'integer' AND content_generation >= 0
+  ),
+  published_generation INTEGER NOT NULL DEFAULT 0 CHECK (
+    typeof(published_generation) = 'integer' AND published_generation >= 0 AND published_generation <= content_generation
+  ),
   FOREIGN KEY (current_run_id) REFERENCES refresh_runs(id),
   CHECK (
     (current_kv_key IS NULL AND current_schema_version IS NULL AND current_run_id IS NULL AND generated_at IS NULL AND total_companies = 0 AND total_jobs = 0) OR
@@ -319,23 +331,190 @@ CREATE TABLE publication_state (
   )
 );
 
+CREATE TRIGGER publication_generation_after_anchor_insert
+AFTER INSERT ON company_anchors
+BEGIN
+  INSERT INTO publication_state (
+    singleton_id, total_companies, total_jobs, content_generation, published_generation
+  ) VALUES (1, 0, 0, 1, 0)
+  ON CONFLICT(singleton_id) DO UPDATE SET
+    content_generation = content_generation + 1;
+END;
+
+CREATE TRIGGER publication_generation_after_anchor_delete
+AFTER DELETE ON company_anchors
+BEGIN
+  INSERT INTO publication_state (
+    singleton_id, total_companies, total_jobs, content_generation, published_generation
+  ) VALUES (1, 0, 0, 1, 0)
+  ON CONFLICT(singleton_id) DO UPDATE SET
+    content_generation = content_generation + 1;
+END;
+
+CREATE TRIGGER publication_generation_after_anchor_update
+AFTER UPDATE OF kind, confidence_level, label, address, borough, latitude, longitude, evidence_json, source, reviewed_at
+ON company_anchors
+WHEN NEW.kind IS NOT OLD.kind
+  OR NEW.confidence_level IS NOT OLD.confidence_level
+  OR NEW.label IS NOT OLD.label
+  OR NEW.address IS NOT OLD.address
+  OR NEW.borough IS NOT OLD.borough
+  OR NEW.latitude IS NOT OLD.latitude
+  OR NEW.longitude IS NOT OLD.longitude
+  OR NEW.evidence_json IS NOT OLD.evidence_json
+  OR NEW.source IS NOT OLD.source
+  OR NEW.reviewed_at IS NOT OLD.reviewed_at
+BEGIN
+  INSERT INTO publication_state (
+    singleton_id, total_companies, total_jobs, content_generation, published_generation
+  ) VALUES (1, 0, 0, 1, 0)
+  ON CONFLICT(singleton_id) DO UPDATE SET
+    content_generation = content_generation + 1;
+END;
+
+CREATE TABLE office_anchor_research_input_state (
+  company_id TEXT PRIMARY KEY NOT NULL,
+  generation INTEGER NOT NULL DEFAULT 1 CHECK (
+    typeof(generation) = 'integer' AND generation >= 1
+  ),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) WITHOUT ROWID;
+
+INSERT INTO office_anchor_research_input_state (company_id, generation)
+SELECT id, 1 FROM companies;
+
+CREATE TRIGGER office_anchor_research_input_after_company_insert
+AFTER INSERT ON companies
+BEGIN
+  INSERT OR IGNORE INTO office_anchor_research_input_state (company_id, generation)
+  VALUES (NEW.id, 1);
+END;
+
+CREATE TRIGGER office_anchor_research_input_after_company_update
+AFTER UPDATE OF display_name, canonical_domain, status, merged_into_company_id ON companies
+WHEN NEW.display_name IS NOT OLD.display_name
+  OR NEW.canonical_domain IS NOT OLD.canonical_domain
+  OR NEW.status IS NOT OLD.status
+  OR NEW.merged_into_company_id IS NOT OLD.merged_into_company_id
+BEGIN
+  UPDATE office_anchor_research_input_state
+  SET generation = generation + 1
+  WHERE company_id = NEW.id;
+END;
+
+CREATE TRIGGER office_anchor_research_input_after_alias_insert
+AFTER INSERT ON company_source_aliases
+BEGIN
+  UPDATE office_anchor_research_input_state
+  SET generation = generation + 1
+  WHERE company_id = NEW.company_id;
+END;
+
+CREATE TRIGGER office_anchor_research_input_after_alias_delete
+AFTER DELETE ON company_source_aliases
+BEGIN
+  UPDATE office_anchor_research_input_state
+  SET generation = generation + 1
+  WHERE company_id = OLD.company_id;
+END;
+
+CREATE TRIGGER office_anchor_research_input_after_alias_update
+AFTER UPDATE OF company_id, observed_name ON company_source_aliases
+WHEN NEW.company_id IS NOT OLD.company_id OR NEW.observed_name IS NOT OLD.observed_name
+BEGIN
+  UPDATE office_anchor_research_input_state
+  SET generation = generation + 1
+  WHERE company_id = OLD.company_id OR company_id = NEW.company_id;
+END;
+
+CREATE TRIGGER office_anchor_research_input_after_job_insert
+AFTER INSERT ON jobs
+WHEN NEW.active = 1 AND NEW.role_eligible = 1
+BEGIN
+  UPDATE office_anchor_research_input_state
+  SET generation = generation + 1
+  WHERE company_id = NEW.company_id;
+END;
+
+CREATE TRIGGER office_anchor_research_input_after_job_delete
+AFTER DELETE ON jobs
+WHEN OLD.active = 1 AND OLD.role_eligible = 1
+BEGIN
+  UPDATE office_anchor_research_input_state
+  SET generation = generation + 1
+  WHERE company_id = OLD.company_id;
+END;
+
+CREATE TRIGGER office_anchor_research_input_after_job_update
+AFTER UPDATE OF company_id, source_url, location_label, active, role_eligible ON jobs
+WHEN (
+    (OLD.active = 1 AND OLD.role_eligible = 1) OR
+    (NEW.active = 1 AND NEW.role_eligible = 1)
+  ) AND (
+    NEW.company_id IS NOT OLD.company_id OR
+    NEW.source_url IS NOT OLD.source_url OR
+    NEW.location_label IS NOT OLD.location_label OR
+    NEW.active IS NOT OLD.active OR
+    NEW.role_eligible IS NOT OLD.role_eligible
+  )
+BEGIN
+  UPDATE office_anchor_research_input_state
+  SET generation = generation + 1
+  WHERE company_id = OLD.company_id OR company_id = NEW.company_id;
+END;
+
+CREATE TRIGGER office_anchor_research_input_after_source_insert
+AFTER INSERT ON company_sources
+WHEN NEW.status = 'active'
+BEGIN
+  UPDATE office_anchor_research_input_state
+  SET generation = generation + 1
+  WHERE company_id = NEW.company_id;
+END;
+
+CREATE TRIGGER office_anchor_research_input_after_source_delete
+AFTER DELETE ON company_sources
+WHEN OLD.status = 'active'
+BEGIN
+  UPDATE office_anchor_research_input_state
+  SET generation = generation + 1
+  WHERE company_id = OLD.company_id;
+END;
+
+CREATE TRIGGER office_anchor_research_input_after_source_update
+AFTER UPDATE OF company_id, source_config_json, status ON company_sources
+WHEN (
+    OLD.status = 'active' OR NEW.status = 'active'
+  ) AND (
+    NEW.company_id IS NOT OLD.company_id OR
+    NEW.source_config_json IS NOT OLD.source_config_json OR
+    NEW.status IS NOT OLD.status
+  )
+BEGIN
+  UPDATE office_anchor_research_input_state
+  SET generation = generation + 1
+  WHERE company_id = OLD.company_id OR company_id = NEW.company_id;
+END;
+
 CREATE TABLE office_anchor_research_runs (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 100),
   company_id TEXT NOT NULL CHECK (length(company_id) > 0),
   company_revision INTEGER NOT NULL CHECK (typeof(company_revision) = 'integer' AND company_revision >= 1),
+  input_generation INTEGER NOT NULL CHECK (typeof(input_generation) = 'integer' AND input_generation >= 1),
   input_fingerprint TEXT NOT NULL CHECK (
     length(input_fingerprint) = 64 AND input_fingerprint NOT GLOB '*[^0-9a-f]*'
   ),
   state TEXT NOT NULL CHECK (
     state IN (
       'admitted', 'dispatching', 'running', 'cleanup-pending',
-      'pending-review', 'closed'
+      'activation-pending', 'publication-pending', 'closed'
     )
   ),
   terminal_code TEXT CHECK (
     terminal_code IS NULL OR terminal_code IN (
       'no-result', 'ambiguous', 'blocked', 'budget-exhausted',
-      'workflow-failed', 'invalid-result', 'stale-company'
+      'workflow-failed', 'invalid-result', 'stale-company',
+      'activated'
     )
   ),
   terminal_reason_code TEXT CHECK (
@@ -355,14 +534,15 @@ CREATE TABLE office_anchor_research_runs (
   CHECK (
     (state IN ('admitted', 'dispatching', 'running') AND terminal_code IS NULL AND terminal_reason_code IS NULL AND completed_at IS NULL AND cleanup_verified_at IS NULL) OR
     (state = 'cleanup-pending' AND completed_at IS NULL AND cleanup_verified_at IS NULL) OR
-    (state = 'pending-review' AND terminal_code IS NULL AND terminal_reason_code IS NULL AND completed_at IS NOT NULL AND cleanup_verified_at IS NOT NULL) OR
+    (state = 'activation-pending' AND terminal_code IS NULL AND terminal_reason_code IS NULL AND completed_at IS NULL AND cleanup_verified_at IS NOT NULL) OR
+    (state = 'publication-pending' AND terminal_code IS NULL AND terminal_reason_code IS NULL AND completed_at IS NULL AND cleanup_verified_at IS NOT NULL) OR
     (state = 'closed' AND terminal_code IS NOT NULL AND completed_at IS NOT NULL AND cleanup_verified_at IS NOT NULL)
   )
 );
 
 CREATE INDEX office_anchor_research_runs_company_active
   ON office_anchor_research_runs (company_id, created_at)
-  WHERE state IN ('admitted', 'dispatching', 'running', 'cleanup-pending');
+  WHERE state IN ('admitted', 'dispatching', 'running', 'cleanup-pending', 'activation-pending', 'publication-pending');
 
 CREATE TABLE office_anchor_research_admissions (
   run_id TEXT PRIMARY KEY NOT NULL CHECK (length(run_id) BETWEEN 1 AND 100),
@@ -430,4 +610,54 @@ CREATE TABLE office_anchor_research_proposal_evidence (
   PRIMARY KEY (proposal_run_id, sequence),
   UNIQUE (proposal_run_id, evidence_id),
   FOREIGN KEY (proposal_run_id) REFERENCES office_anchor_research_proposals(run_id) ON DELETE RESTRICT
+) WITHOUT ROWID;
+
+CREATE TABLE office_anchor_research_activations (
+  run_id TEXT PRIMARY KEY NOT NULL CHECK (length(run_id) BETWEEN 1 AND 100),
+  company_id TEXT NOT NULL CHECK (length(company_id) > 0),
+  state TEXT NOT NULL CHECK (state IN ('pending-anchor', 'activated', 'superseded')),
+  address TEXT NOT NULL CHECK (length(address) BETWEEN 1 AND 500),
+  confidence_level INTEGER NOT NULL CHECK (
+    typeof(confidence_level) = 'integer' AND confidence_level BETWEEN 1 AND 3
+  ),
+  borough TEXT CHECK (borough IS NULL OR borough IN ('manhattan', 'brooklyn', 'queens', 'bronx', 'staten-island')),
+  latitude REAL CHECK (latitude IS NULL OR latitude BETWEEN 40.49 AND 40.93),
+  longitude REAL CHECK (longitude IS NULL OR longitude BETWEEN -74.27 AND -73.68),
+  census_matched_address TEXT CHECK (census_matched_address IS NULL OR length(census_matched_address) BETWEEN 1 AND 500),
+  census_audit_json TEXT CHECK (census_audit_json IS NULL OR json_valid(census_audit_json)),
+  evidence_json TEXT NOT NULL CHECK (json_valid(evidence_json)),
+  anchor_generation INTEGER CHECK (
+    anchor_generation IS NULL OR (typeof(anchor_generation) = 'integer' AND anchor_generation >= 1)
+  ),
+  created_at TEXT NOT NULL CHECK (created_at GLOB '????-??-??T??:??:??*Z'),
+  activated_at TEXT CHECK (activated_at IS NULL OR activated_at GLOB '????-??-??T??:??:??*Z'),
+  FOREIGN KEY (run_id) REFERENCES office_anchor_research_runs(id) ON DELETE RESTRICT,
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE RESTRICT,
+  CHECK (
+    (state = 'pending-anchor' AND anchor_generation IS NULL AND activated_at IS NULL) OR
+    (state = 'activated' AND anchor_generation IS NOT NULL AND activated_at IS NOT NULL) OR
+    (state = 'superseded' AND anchor_generation IS NULL AND activated_at IS NULL)
+  ),
+  CHECK (
+    (borough IS NULL AND latitude IS NULL AND longitude IS NULL AND census_matched_address IS NULL AND census_audit_json IS NULL) OR
+    (borough IS NOT NULL AND latitude IS NOT NULL AND longitude IS NOT NULL AND census_matched_address IS NOT NULL AND census_audit_json IS NOT NULL)
+  )
+) WITHOUT ROWID;
+
+CREATE TABLE office_anchor_geocode_debt (
+  run_id TEXT PRIMARY KEY NOT NULL CHECK (length(run_id) BETWEEN 1 AND 100),
+  company_id TEXT NOT NULL CHECK (length(company_id) > 0),
+  address TEXT NOT NULL CHECK (length(address) BETWEEN 1 AND 500),
+  retry_count INTEGER NOT NULL DEFAULT 0 CHECK (
+    typeof(retry_count) = 'integer' AND retry_count BETWEEN 0 AND 5
+  ),
+  last_error_code TEXT CHECK (
+    last_error_code IS NULL OR
+    last_error_code IN ('http-error', 'aborted', 'malformed-response', 'oversized-response', 'network-error')
+  ),
+  next_retry_at TEXT NOT NULL CHECK (next_retry_at GLOB '????-??-??T??:??:??*Z'),
+  created_at TEXT NOT NULL CHECK (created_at GLOB '????-??-??T??:??:??*Z'),
+  updated_at TEXT NOT NULL CHECK (updated_at GLOB '????-??-??T??:??:??*Z'),
+  FOREIGN KEY (run_id) REFERENCES office_anchor_research_runs(id) ON DELETE RESTRICT,
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE RESTRICT
 ) WITHOUT ROWID;

@@ -20,7 +20,10 @@ export function JobMapFeature({
     <GoogleMapsProvider>
       <div
         data-map-workspace
-        className={cn('relative grid min-h-0 grid-cols-[minmax(0,1fr)_auto]', className)}
+        className={cn(
+          'relative grid min-h-0 [--unanchored-company-name-width:clamp(6rem,20vw,11rem)] grid-cols-[minmax(0,1fr)_calc(var(--unanchored-company-name-width)+3.125rem)]',
+          className,
+        )}
       >
         <JobMap
           {...props}

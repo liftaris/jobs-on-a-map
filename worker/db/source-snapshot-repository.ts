@@ -31,6 +31,14 @@ function integer(value: unknown, label: string): number {
   return valueNumber
 }
 
+function confidenceLevel(value: unknown, label: string): 1 | 2 | 3 {
+  const level = integer(value, label)
+  if (level !== 1 && level !== 2 && level !== 3) {
+    throw new Error(`${label} must be 1, 2, or 3`)
+  }
+  return level
+}
+
 function json(value: unknown, label: string): unknown {
   return JSON.parse(text(value, label))
 }
@@ -180,16 +188,16 @@ function mapSource(row: Record<string, unknown>): CompanySourceSnapshot {
       ? undefined
       : {
           kind: 'exact' as const,
-          confidence: stringArrayValue(row.anchor_confidence, 'company_anchors.confidence', [
-            'verified',
-            'corroborated',
-            'likely',
-          ] as const),
+          confidenceLevel: confidenceLevel(row.anchor_confidence_level, 'company_anchors.confidence_level'),
           label: text(row.anchor_label, 'company_anchors.label'),
           address: text(row.anchor_address, 'company_anchors.address'),
-          borough: stringArrayValue(row.anchor_borough, 'company_anchors.borough', BOROUGHS),
-          latitude: number(row.anchor_latitude, 'company_anchors.latitude'),
-          longitude: number(row.anchor_longitude, 'company_anchors.longitude'),
+          ...(row.anchor_borough === null
+            ? {}
+            : {
+                borough: stringArrayValue(row.anchor_borough, 'company_anchors.borough', BOROUGHS),
+                latitude: number(row.anchor_latitude, 'company_anchors.latitude'),
+                longitude: number(row.anchor_longitude, 'company_anchors.longitude'),
+              }),
           evidenceDate: text(row.anchor_reviewed_at, 'company_anchors.reviewed_at'),
         }
 
@@ -231,7 +239,7 @@ export async function readSourceSnapshot(db: D1Database): Promise<SourceSnapshot
          source.source_config_json,
          source.revision AS source_revision,
          anchor.kind AS anchor_kind,
-         anchor.confidence AS anchor_confidence,
+         anchor.confidence_level AS anchor_confidence_level,
          anchor.label AS anchor_label,
          anchor.address AS anchor_address,
          anchor.borough AS anchor_borough,

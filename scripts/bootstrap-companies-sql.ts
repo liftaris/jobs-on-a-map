@@ -1,5 +1,10 @@
 import { assertCompanySeedArtifact } from '../src/data/company-seed/validation'
-import type { CompanySeedArtifact, SeedCompany, SeedCompanySource } from '../src/data/company-seed/types'
+import type {
+  CompanySeedArtifact,
+  ExactSeedAnchor,
+  SeedCompany,
+  SeedCompanySource,
+} from '../src/data/company-seed/types'
 
 const MAX_BOOTSTRAP_COMPANIES = 300
 
@@ -25,6 +30,12 @@ function sourceConfig(source: SeedCompanySource): Record<string, unknown> {
     verifiedAt: source.verifiedAt,
     ...source.config,
   }
+}
+
+function confidenceLevel(confidence: ExactSeedAnchor['confidence']): 1 | 2 | 3 {
+  if (confidence === 'likely') return 1
+  if (confidence === 'corroborated') return 2
+  return 3
 }
 
 function companyRow(company: SeedCompany, seed: CompanySeedArtifact): Record<string, unknown> {
@@ -71,6 +82,7 @@ export function buildCompanyBootstrapSql(data: CompanyBootstrapData): string {
       ? [{
           companyId: company.id,
           ...company.anchor,
+          confidenceLevel: confidenceLevel(company.anchor.confidence),
           source: 'seed',
         }]
       : [],
@@ -177,13 +189,13 @@ WHERE source = 'seed'
   AND company_id NOT IN (SELECT value FROM json_each(${sql(anchoredCompanyIds)}));
 
 INSERT INTO company_anchors (
-  company_id, kind, confidence, label, address, borough, latitude, longitude,
+  company_id, kind, confidence_level, label, address, borough, latitude, longitude,
   evidence_json, source, reviewed_at
 )
 SELECT
   json_extract(value, '$.companyId'),
   'exact',
-  json_extract(value, '$.confidence'),
+  json_extract(value, '$.confidenceLevel'),
   json_extract(value, '$.label'),
   json_extract(value, '$.address'),
   json_extract(value, '$.borough'),
@@ -196,7 +208,7 @@ FROM json_each(${sql(anchors)})
 WHERE true
 ON CONFLICT(company_id) DO UPDATE SET
   kind = excluded.kind,
-  confidence = excluded.confidence,
+  confidence_level = excluded.confidence_level,
   label = excluded.label,
   address = excluded.address,
   borough = excluded.borough,
@@ -204,6 +216,7 @@ ON CONFLICT(company_id) DO UPDATE SET
   longitude = excluded.longitude,
   evidence_json = excluded.evidence_json,
   source = excluded.source,
-  reviewed_at = excluded.reviewed_at;
+  reviewed_at = excluded.reviewed_at
+WHERE company_anchors.source = 'seed';
 `
 }

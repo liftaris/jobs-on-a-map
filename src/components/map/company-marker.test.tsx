@@ -15,7 +15,7 @@ const company: Company = {
     state: 'anchored',
     office: {
       kind: 'exact',
-      confidence: 'verified',
+      confidenceLevel: 3,
       label: 'Manhattan HQ',
       address: '123 Broadway, New York, NY',
       borough: 'manhattan',
@@ -27,7 +27,7 @@ const company: Company = {
 }
 
 describe('CompanyMarker', () => {
-  it('announces the company, matching job count, and office address', () => {
+  it('announces the company and matching job count without duplicating its address', () => {
     render(
       <CompanyMarker
         company={company}
@@ -39,7 +39,7 @@ describe('CompanyMarker', () => {
 
     expect(
       screen.getByRole('button', {
-        name: 'Acme Labs, 12 open jobs, 123 Broadway, New York, NY',
+        name: 'Acme Labs, 12 open jobs',
       }),
     ).toBeInTheDocument()
     expect(screen.getByText('12')).toBeVisible()

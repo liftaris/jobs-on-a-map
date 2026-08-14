@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import type { Company } from '@/data/types'
 import { companyAnchorText } from '@/data/company-anchor'
 import { cn } from '@/lib/utils'
+import { OfficeAddressConfidence } from './office-address-confidence'
 
 function initials(value: string): string {
   return value.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()
@@ -26,6 +27,8 @@ export function CompanyGroupHeader({
   onToggle,
   onHighlight,
 }: CompanyGroupHeaderProps) {
+  const office = company.location.office
+
   return (
     <header
       data-company-header={company.id}
@@ -66,11 +69,17 @@ export function CompanyGroupHeader({
           </span>
           <span
             className={cn(
-              'block truncate text-xs',
+              'flex min-w-0 items-center gap-1.5 text-xs',
               selected ? 'text-foreground' : 'text-muted-foreground',
             )}
           >
-            {companyAnchorText(company)}
+            <span className="min-w-0 truncate">{companyAnchorText(company)}</span>
+            {office === undefined ? null : (
+              <OfficeAddressConfidence
+                confidenceLevel={office.confidenceLevel}
+                className="shrink-0"
+              />
+            )}
           </span>
         </span>
         <Badge

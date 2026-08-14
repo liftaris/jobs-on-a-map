@@ -5,6 +5,8 @@ import {
   type OfficeAnchorReasonCode,
   type ResearchEvidenceReference,
 } from '../../research-worker/src/contracts'
+import type { NycBorough } from '../../src/data/types'
+import { getDomain } from 'tldts'
 import type {
   OfficeAnchorResearchCandidate,
   OfficeAnchorResearchDispatchClaim,
@@ -12,6 +14,7 @@ import type {
   OfficeAnchorResearchRun,
   OfficeAnchorResearchTerminalCode,
   PendingOfficeAnchorProposal,
+  StoredOfficeAnchorProposal,
 } from './contracts'
 
 export const OFFICE_ANCHOR_RESEARCH_LEASE_MS = 30 * 60 * 1000
@@ -23,12 +26,14 @@ type CandidateRow = {
   display_name: string
   canonical_domain: string | null
   revision: number
+  input_generation: number
 }
 
 type RunRow = {
   id: string
   company_id: string
   company_revision: number
+  input_generation: number
   input_fingerprint: string
   state: OfficeAnchorResearchRun['state']
   terminal_code: OfficeAnchorResearchTerminalCode | null
@@ -46,6 +51,30 @@ type ReserveOptions = {
   leaseMilliseconds?: number
   createRunId?: () => string
 }
+
+export type OfficeAnchorPlacement = {
+  borough: NycBorough
+  latitude: number
+  longitude: number
+  matchedAddress: string
+  audit: Record<string, unknown>
+}
+
+export type GeocodeRetryCode =
+  | 'http-error'
+  | 'aborted'
+  | 'malformed-response'
+  | 'oversized-response'
+  | 'network-error'
+
+export type OfficeAnchorActivationResult =
+  | { status: 'activated'; contentGeneration: number }
+  | { status: 'already-activated'; contentGeneration: number }
+  | { status: 'stale-company' | 'missing-run' | 'missing-proposal' }
+
+export type OfficeAnchorPlacementResult =
+  | { status: 'placed'; contentGeneration: number }
+  | { status: 'already-placed' | 'stale-company' | 'missing-run' | 'missing-anchor' }
 
 function isoNow(): string {
   return new Date().toISOString()
@@ -86,6 +115,7 @@ function mapRun(row: RunRow): OfficeAnchorResearchRun {
     id: row.id,
     companyId: row.company_id,
     companyRevision: row.company_revision,
+    inputGeneration: row.input_generation,
     inputFingerprint: row.input_fingerprint,
     state: row.state,
     terminalCode: row.terminal_code,
@@ -99,8 +129,11 @@ function mapRun(row: RunRow): OfficeAnchorResearchRun {
 
 async function selectCandidateRow(db: D1Database, companyId?: string): Promise<CandidateRow | null> {
   const sql = `
-    SELECT company.id AS company_id, company.display_name, company.canonical_domain, company.revision
+    SELECT company.id AS company_id, company.display_name, company.canonical_domain,
+           company.revision, input_state.generation AS input_generation
     FROM companies AS company
+    JOIN office_anchor_research_input_state AS input_state
+      ON input_state.company_id = company.id
     WHERE company.status = 'active'
       AND NOT EXISTS (
         SELECT 1 FROM company_anchors AS anchor
@@ -169,11 +202,20 @@ export async function buildOfficeAnchorResearchCandidate(
     observedNycLocationLabels: uniqueSorted(labelRows.results.map(({ location_label }) => location_label), 10),
     caseId: row.company_id,
   })
-  const fingerprintInput = { ...input, caseId: '' }
+  const fingerprintInput = {
+    contractVersion: 'office-anchor-input-v1',
+    companyId: row.company_id,
+    companyName: input.companyName,
+    knownDomain: input.knownDomain ?? null,
+    knownAliases: input.knownAliases,
+    canonicalJobUrls: input.canonicalJobUrls,
+    observedNycLocationLabels: input.observedNycLocationLabels,
+  }
   const inputFingerprint = await sha256Hex(JSON.stringify(fingerprintInput))
   return {
     companyId: row.company_id,
     companyRevision: row.revision,
+    inputGeneration: row.input_generation,
     input,
     inputFingerprint,
   }
@@ -222,14 +264,17 @@ export async function reserveOfficeAnchorResearchRun(
       db
         .prepare(
           `INSERT INTO office_anchor_research_runs (
-             id, company_id, company_revision, input_fingerprint, state,
+             id, company_id, company_revision, input_generation, input_fingerprint, state,
              terminal_code, terminal_reason_code, created_at, updated_at, completed_at, cleanup_verified_at
            )
-           SELECT ?, company.id, ?, ?, 'admitted', NULL, NULL, ?, ?, NULL, NULL
+           SELECT ?, company.id, ?, input_state.generation, ?, 'admitted', NULL, NULL, ?, ?, NULL, NULL
            FROM companies AS company
+           JOIN office_anchor_research_input_state AS input_state
+             ON input_state.company_id = company.id
            WHERE company.id = ?
              AND company.status = 'active'
              AND company.revision = ?
+             AND input_state.generation = ?
              AND EXISTS (
                SELECT 1 FROM office_anchor_research_leases AS lease
                WHERE lease.company_id = company.id AND lease.run_id = ? AND lease.lease_expires_at > ?
@@ -253,6 +298,7 @@ export async function reserveOfficeAnchorResearchRun(
           now,
           candidate.companyId,
           candidate.companyRevision,
+          candidate.inputGeneration,
           runId,
           now,
         ),
@@ -443,9 +489,12 @@ async function runStillAcceptsProposal(db: D1Database, run: OfficeAnchorResearch
     .prepare(
       `SELECT company.revision
        FROM companies AS company
+       JOIN office_anchor_research_input_state AS input_state
+         ON input_state.company_id = company.id
        WHERE company.id = ?
          AND company.status = 'active'
          AND company.revision = ?
+         AND input_state.generation = ?
          AND EXISTS (
            SELECT 1 FROM office_anchor_research_leases AS lease
            WHERE lease.company_id = company.id AND lease.run_id = ?
@@ -460,7 +509,7 @@ async function runStillAcceptsProposal(db: D1Database, run: OfficeAnchorResearch
          )
        LIMIT 1`,
     )
-    .bind(run.companyId, run.companyRevision, run.id)
+    .bind(run.companyId, run.companyRevision, run.inputGeneration, run.id)
     .first<{ revision: number }>()
   return row !== null
 }
@@ -471,6 +520,47 @@ function proposalEvidenceMatches(
 ): boolean {
   if (evidence.length < 1 || evidence.length > 3 || evidence.length !== proposal.evidenceIds.length) return false
   return evidence.every((reference, index) => reference.evidenceId === proposal.evidenceIds[index])
+}
+
+export async function readStoredOfficeAnchorProposal(
+  db: D1Database,
+  runId: string,
+): Promise<StoredOfficeAnchorProposal | null> {
+  const proposal = await db
+    .prepare(
+      `SELECT proposal.run_id, proposal.company_id, proposal.address, proposal.claimed_confidence
+       FROM office_anchor_research_proposals AS proposal
+       WHERE proposal.run_id = ?
+       LIMIT 1`,
+    )
+    .bind(runId)
+    .first<{
+      run_id: string
+      company_id: string
+      address: string
+      claimed_confidence: PendingOfficeAnchorProposal['claimedConfidence']
+    }>()
+  if (proposal === null) return null
+  const evidence = await db
+    .prepare(
+      `SELECT evidence_id, url, source_domain
+       FROM office_anchor_research_proposal_evidence
+       WHERE proposal_run_id = ?
+       ORDER BY sequence`,
+    )
+    .bind(runId)
+    .all<{ evidence_id: string; url: string; source_domain: string }>()
+  return {
+    runId: proposal.run_id,
+    companyId: proposal.company_id,
+    address: proposal.address,
+    claimedConfidence: proposal.claimed_confidence,
+    evidence: evidence.results.map((reference) => ({
+      evidenceId: reference.evidence_id,
+      url: reference.url,
+      sourceDomain: reference.source_domain,
+    })),
+  }
 }
 
 export async function storeOfficeAnchorResearchCandidate(
@@ -501,6 +591,12 @@ export async function storeOfficeAnchorResearchCandidate(
          WHERE id = ?
            AND state IN ('running', 'admitted')
            AND company_revision = ?
+           AND input_generation = ?
+           AND EXISTS (
+             SELECT 1 FROM office_anchor_research_input_state AS input_state
+             WHERE input_state.company_id = office_anchor_research_runs.company_id
+               AND input_state.generation = office_anchor_research_runs.input_generation
+           )
            AND EXISTS (
              SELECT 1 FROM office_anchor_research_leases AS lease
              WHERE lease.company_id = office_anchor_research_runs.company_id
@@ -523,7 +619,7 @@ export async function storeOfficeAnchorResearchCandidate(
                AND job.role_eligible = 1
            )`,
       )
-      .bind(now, run.id, run.companyRevision),
+      .bind(now, run.id, run.companyRevision, run.inputGeneration),
     db
       .prepare(
         `INSERT INTO office_anchor_research_proposals (
@@ -595,19 +691,19 @@ export async function finalizeOfficeAnchorResearchCleanup(
     .prepare('SELECT 1 AS present FROM office_anchor_research_proposals WHERE run_id = ? LIMIT 1')
     .bind(runId)
     .first<{ present: number }>()
-  const finalState = hasProposal === null ? 'closed' : 'pending-review'
+  const finalState = hasProposal === null ? 'closed' : 'activation-pending'
   const results = await db.batch([
     db
       .prepare(
         `UPDATE office_anchor_research_runs
          SET state = ?,
              updated_at = ?,
-             completed_at = ?,
+             completed_at = CASE WHEN ? = 'activation-pending' THEN NULL ELSE ? END,
              cleanup_verified_at = ?
          WHERE id = ?
            AND state = 'cleanup-pending'
            AND (
-             (? = 'pending-review' AND terminal_code IS NULL AND EXISTS (
+             (? = 'activation-pending' AND terminal_code IS NULL AND EXISTS (
                SELECT 1 FROM office_anchor_research_proposals AS proposal
                WHERE proposal.run_id = office_anchor_research_runs.id
              )) OR
@@ -617,10 +713,12 @@ export async function finalizeOfficeAnchorResearchCleanup(
              ))
            )`,
       )
-      .bind(finalState, now, now, now, runId, finalState, finalState),
-    db
-      .prepare('DELETE FROM office_anchor_research_leases WHERE company_id = ? AND run_id = ?')
-      .bind(run.companyId, run.id),
+      .bind(finalState, now, finalState, now, now, runId, finalState, finalState),
+    hasProposal === null
+      ? db
+        .prepare('DELETE FROM office_anchor_research_leases WHERE company_id = ? AND run_id = ?')
+        .bind(run.companyId, run.id)
+      : db.prepare('SELECT 0'),
   ])
   if (results[0]?.meta.changes !== 1) return false
   const updated = await readOfficeAnchorResearchRun(db, runId)
@@ -636,4 +734,643 @@ export async function closeOfficeAnchorResearchRun(
 ): Promise<boolean> {
   if (!(await stageOfficeAnchorResearchTerminal(db, runId, terminalCode, null, now))) return false
   return cleanupVerified ? finalizeOfficeAnchorResearchCleanup(db, runId, now) : true
+}
+
+function dateOnly(value: string): string {
+  return value.slice(0, 10)
+}
+
+function boundedJson(value: unknown, name: string, maximumBytes = 10_000): string {
+  const text = JSON.stringify(value)
+  if (new TextEncoder().encode(text).byteLength > maximumBytes) {
+    throw new Error(`${name} exceeds ${maximumBytes} bytes`)
+  }
+  return text
+}
+
+function publisherIdentity(sourceDomain: string): string {
+  const hostname = sourceDomain.toLowerCase().replace(/\.+$/, '')
+  return getDomain(hostname, { allowPrivateDomains: true }) ?? hostname
+}
+
+function claimedConfidenceLevel(claimedConfidence: PendingOfficeAnchorProposal['claimedConfidence']): 1 | 2 | 3 {
+  if (claimedConfidence === 'verified') return 3
+  if (claimedConfidence === 'corroborated') return 2
+  return 1
+}
+
+export function deriveOfficeAnchorConfidenceLevel(
+  claimedConfidence: PendingOfficeAnchorProposal['claimedConfidence'],
+  evidence: readonly ResearchEvidenceReference[],
+  canonicalDomain: string | null,
+): 1 | 2 | 3 {
+  const publisherDomains = new Set(evidence.map(({ sourceDomain }) => publisherIdentity(sourceDomain)))
+  const companyDomain = canonicalDomain === null ? null : publisherIdentity(canonicalDomain)
+  const cap: 1 | 2 | 3 = companyDomain !== null && publisherDomains.has(companyDomain)
+    ? 3
+    : publisherDomains.size >= 2
+      ? 2
+      : 1
+  const claimed = claimedConfidenceLevel(claimedConfidence)
+  return Math.min(claimed, cap) as 1 | 2 | 3
+}
+
+async function readCompanyCanonicalDomain(db: D1Database, companyId: string): Promise<string | null> {
+  const row = await db
+    .prepare('SELECT canonical_domain FROM companies WHERE id = ?')
+    .bind(companyId)
+    .first<{ canonical_domain: string | null }>()
+  return row?.canonical_domain ?? null
+}
+
+async function closeActivationRun(
+  db: D1Database,
+  run: OfficeAnchorResearchRun,
+  terminalCode: OfficeAnchorResearchTerminalCode,
+  now: string,
+): Promise<boolean> {
+  const results = await db.batch([
+    db
+      .prepare(
+        `UPDATE office_anchor_research_runs
+         SET state = 'closed',
+             terminal_code = ?,
+             terminal_reason_code = NULL,
+             updated_at = ?,
+             completed_at = ?,
+             cleanup_verified_at = COALESCE(cleanup_verified_at, ?)
+         WHERE id = ?
+           AND state IN ('activation-pending', 'publication-pending')
+           AND cleanup_verified_at IS NOT NULL`,
+      )
+      .bind(terminalCode, now, now, now, run.id),
+    db
+      .prepare(
+        `DELETE FROM office_anchor_research_leases
+         WHERE company_id = ? AND run_id = ?`,
+      )
+      .bind(run.companyId, run.id),
+  ])
+  return results[0]?.meta.changes === 1
+}
+
+export async function closeOfficeAnchorResearchActivationRun(
+  db: D1Database,
+  runId: string,
+  terminalCode: Extract<OfficeAnchorResearchTerminalCode, 'stale-company'>,
+  now = isoNow(),
+): Promise<boolean> {
+  const run = await readOfficeAnchorResearchRun(db, runId)
+  if (run === null) return false
+  return closeActivationRun(db, run, terminalCode, now)
+}
+
+async function readActivationRow(
+  db: D1Database,
+  runId: string,
+): Promise<{
+  state: 'pending-anchor' | 'activated' | 'superseded'
+  company_id: string
+  address: string
+  anchor_generation: number | null
+} | null> {
+  return db
+    .prepare(
+      `SELECT state, company_id, address, anchor_generation
+       FROM office_anchor_research_activations
+       WHERE run_id = ?`,
+    )
+    .bind(runId)
+    .first<{
+      state: 'pending-anchor' | 'activated' | 'superseded'
+      company_id: string
+      address: string
+      anchor_generation: number | null
+    }>()
+}
+
+export async function activateOfficeAnchorResearchRun(
+  db: D1Database,
+  runId: string,
+  now = isoNow(),
+): Promise<OfficeAnchorActivationResult> {
+  const run = await readOfficeAnchorResearchRun(db, runId)
+  if (run === null) return { status: 'missing-run' }
+  if (run.state !== 'activation-pending') {
+    const existing = await readActivationRow(db, runId)
+    if (
+      (run.state === 'publication-pending' ||
+        (run.state === 'closed' && run.terminalCode === 'activated')) &&
+      existing !== null &&
+      existing.state === 'activated' &&
+      existing.anchor_generation !== null
+    ) {
+      return { status: 'already-activated', contentGeneration: existing.anchor_generation }
+    }
+    return { status: 'stale-company' }
+  }
+  const proposal = await readStoredOfficeAnchorProposal(db, runId)
+  if (proposal === null) return { status: 'missing-proposal' }
+  const candidate = await buildOfficeAnchorResearchCandidate(db, run.companyId)
+  if (
+    candidate === null ||
+    candidate.companyRevision !== run.companyRevision ||
+    candidate.inputGeneration !== run.inputGeneration ||
+    candidate.inputFingerprint !== run.inputFingerprint
+  ) {
+    await closeActivationRun(db, run, 'stale-company', now)
+    return { status: 'stale-company' }
+  }
+  const canonicalDomain = await readCompanyCanonicalDomain(db, run.companyId)
+  const confidenceLevel = deriveOfficeAnchorConfidenceLevel(
+    proposal.claimedConfidence,
+    proposal.evidence,
+    canonicalDomain,
+  )
+
+  const evidenceJson = boundedJson({
+    kind: 'office-address',
+    runId,
+    evidence: proposal.evidence,
+  }, 'office anchor evidence')
+
+  const activationInsert = await db
+    .prepare(
+      `INSERT OR IGNORE INTO office_anchor_research_activations (
+         run_id, company_id, state, address, confidence_level, borough, latitude, longitude,
+         census_matched_address, census_audit_json, evidence_json,
+         anchor_generation, created_at, activated_at
+       )
+       SELECT run.id, run.company_id, 'pending-anchor', proposal.address,
+              ?, NULL, NULL, NULL, NULL, NULL, json(?), NULL, ?, NULL
+       FROM office_anchor_research_runs AS run
+       JOIN office_anchor_research_proposals AS proposal ON proposal.run_id = run.id
+       WHERE run.id = ?
+         AND run.company_id = ?
+         AND run.company_revision = ?
+         AND run.input_generation = ?
+         AND run.input_fingerprint = ?
+         AND run.state = 'activation-pending'
+         AND run.cleanup_verified_at IS NOT NULL
+         AND EXISTS (
+           SELECT 1 FROM office_anchor_research_leases AS lease
+           WHERE lease.company_id = run.company_id AND lease.run_id = run.id
+         )
+         AND EXISTS (
+           SELECT 1 FROM companies AS company
+           JOIN office_anchor_research_input_state AS input_state
+             ON input_state.company_id = company.id
+           WHERE company.id = run.company_id
+             AND company.status = 'active'
+             AND company.revision = run.company_revision
+             AND input_state.generation = run.input_generation
+         )
+         AND EXISTS (
+           SELECT 1 FROM jobs AS job
+           WHERE job.company_id = run.company_id AND job.active = 1 AND job.role_eligible = 1
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM company_anchors AS anchor
+           WHERE anchor.company_id = run.company_id AND anchor.kind = 'exact'
+         )`,
+    )
+    .bind(
+      confidenceLevel,
+      evidenceJson,
+      now,
+      run.id,
+      run.companyId,
+      run.companyRevision,
+      run.inputGeneration,
+      run.inputFingerprint,
+    )
+    .run()
+
+  const activation = await readActivationRow(db, runId)
+  if (activationInsert.meta.changes !== 1 && activation?.state !== 'pending-anchor') {
+    await closeActivationRun(db, run, 'stale-company', now)
+    return { status: 'stale-company' }
+  }
+
+  const results = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO company_anchors (
+           company_id, kind, confidence_level, label, address, borough, latitude, longitude,
+           evidence_json, source, reviewed_at
+         )
+         SELECT activation.company_id, 'exact', activation.confidence_level, 'Likely New York office',
+                activation.address, NULL, NULL, NULL,
+                json(activation.evidence_json), 'research', ?
+         FROM office_anchor_research_activations AS activation
+         JOIN office_anchor_research_runs AS run ON run.id = activation.run_id
+         WHERE activation.run_id = ?
+           AND activation.state = 'pending-anchor'
+           AND run.state = 'activation-pending'
+           AND run.company_revision = ?
+           AND run.input_generation = ?
+           AND run.input_fingerprint = ?
+           AND EXISTS (
+             SELECT 1 FROM office_anchor_research_leases AS lease
+             WHERE lease.company_id = run.company_id AND lease.run_id = run.id
+           )
+           AND EXISTS (
+             SELECT 1 FROM companies AS company
+             JOIN office_anchor_research_input_state AS input_state
+               ON input_state.company_id = company.id
+             WHERE company.id = run.company_id
+               AND company.status = 'active'
+               AND company.revision = run.company_revision
+               AND input_state.generation = run.input_generation
+           )
+           AND EXISTS (
+             SELECT 1 FROM jobs AS job
+             WHERE job.company_id = run.company_id AND job.active = 1 AND job.role_eligible = 1
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM company_anchors AS anchor
+             WHERE anchor.company_id = run.company_id AND anchor.kind = 'exact'
+           )`,
+      )
+      .bind(dateOnly(now), run.id, run.companyRevision, run.inputGeneration, run.inputFingerprint),
+    db
+      .prepare(
+        `UPDATE office_anchor_research_activations
+         SET state = 'activated',
+             anchor_generation = (
+               SELECT content_generation FROM publication_state WHERE singleton_id = 1
+             ),
+             activated_at = ?
+         WHERE run_id = ? AND state = 'pending-anchor'
+           AND EXISTS (
+             SELECT 1 FROM company_anchors AS anchor
+             WHERE anchor.company_id = office_anchor_research_activations.company_id
+               AND anchor.source = 'research'
+               AND anchor.address = office_anchor_research_activations.address
+               AND anchor.confidence_level = office_anchor_research_activations.confidence_level
+               AND anchor.evidence_json = office_anchor_research_activations.evidence_json
+           )`,
+      )
+      .bind(now, run.id),
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO office_anchor_geocode_debt (
+           run_id, company_id, address, retry_count, last_error_code,
+           next_retry_at, created_at, updated_at
+         )
+         SELECT activation.run_id, activation.company_id, activation.address,
+                0, NULL, ?, ?, ?
+         FROM office_anchor_research_activations AS activation
+         JOIN company_anchors AS anchor ON anchor.company_id = activation.company_id
+         WHERE activation.run_id = ?
+           AND activation.state = 'activated'
+           AND anchor.source = 'research'
+           AND anchor.address = activation.address
+           AND anchor.borough IS NULL
+           AND anchor.latitude IS NULL
+           AND anchor.longitude IS NULL`,
+      )
+      .bind(now, now, now, run.id),
+    db
+      .prepare(
+        `UPDATE office_anchor_research_runs
+         SET state = 'publication-pending', updated_at = ?
+         WHERE id = ? AND state = 'activation-pending'
+           AND EXISTS (
+             SELECT 1 FROM office_anchor_research_activations AS activation
+             WHERE activation.run_id = office_anchor_research_runs.id
+               AND activation.state = 'activated'
+               AND activation.anchor_generation IS NOT NULL
+           )`,
+      )
+      .bind(now, run.id),
+  ])
+  if (
+    results[1]?.meta.changes !== 1 ||
+    results[2]?.meta.changes !== 1 ||
+    results[3]?.meta.changes !== 1
+  ) {
+    const [latestRun, latestActivation] = await Promise.all([
+      readOfficeAnchorResearchRun(db, run.id),
+      readActivationRow(db, run.id),
+    ])
+    if (
+      latestRun !== null &&
+      (latestRun.state === 'publication-pending' ||
+        (latestRun.state === 'closed' && latestRun.terminalCode === 'activated')) &&
+      latestActivation?.state === 'activated' &&
+      latestActivation.anchor_generation !== null
+    ) {
+      return {
+        status: 'already-activated',
+        contentGeneration: latestActivation.anchor_generation,
+      }
+    }
+    await db
+      .prepare(
+        `UPDATE office_anchor_research_activations
+         SET state = 'superseded'
+         WHERE run_id = ? AND state = 'pending-anchor'`,
+      )
+      .bind(run.id)
+      .run()
+    await closeActivationRun(db, run, 'stale-company', now)
+    return { status: 'stale-company' }
+  }
+  const activated = await readActivationRow(db, run.id)
+  const anchorGeneration = activated?.anchor_generation
+  if (typeof anchorGeneration !== 'number' || !Number.isInteger(anchorGeneration) || anchorGeneration < 1) {
+    throw new Error('publication generation did not advance for research anchor')
+  }
+  return { status: 'activated', contentGeneration: anchorGeneration }
+}
+
+function nextGeocodeRetryAt(now: string, retryCount: number): string {
+  const minutes = Math.min(24 * 60, 15 * 2 ** Math.max(0, retryCount))
+  return new Date(Date.parse(now) + minutes * 60_000).toISOString()
+}
+
+export async function recordOfficeAnchorGeocodeRetryDebt(
+  db: D1Database,
+  runId: string,
+  code: GeocodeRetryCode,
+  now = isoNow(),
+): Promise<boolean> {
+  const activation = await readActivationRow(db, runId)
+  if (activation === null || activation.state !== 'activated') return false
+  const result = await db
+    .prepare(
+      `INSERT INTO office_anchor_geocode_debt (
+         run_id, company_id, address, retry_count, last_error_code, next_retry_at, created_at, updated_at
+       )
+       SELECT ?, ?, ?, 0, ?, ?, ?, ?
+       WHERE EXISTS (
+         SELECT 1 FROM company_anchors AS anchor
+         WHERE anchor.company_id = ?
+           AND anchor.source = 'research'
+           AND anchor.address = ?
+           AND anchor.borough IS NULL
+           AND anchor.latitude IS NULL
+           AND anchor.longitude IS NULL
+       )
+         ON CONFLICT(run_id) DO UPDATE SET
+           retry_count = MIN(
+             5,
+             office_anchor_geocode_debt.retry_count +
+               CASE WHEN office_anchor_geocode_debt.last_error_code IS NULL THEN 0 ELSE 1 END
+           ),
+           last_error_code = excluded.last_error_code,
+           next_retry_at = CASE
+             WHEN office_anchor_geocode_debt.last_error_code IS NULL THEN excluded.next_retry_at
+             WHEN office_anchor_geocode_debt.retry_count = 0 THEN ?
+             WHEN office_anchor_geocode_debt.retry_count = 1 THEN ?
+             WHEN office_anchor_geocode_debt.retry_count = 2 THEN ?
+             WHEN office_anchor_geocode_debt.retry_count = 3 THEN ?
+             ELSE office_anchor_geocode_debt.next_retry_at
+           END,
+         updated_at = excluded.updated_at
+       WHERE office_anchor_geocode_debt.retry_count < 5`,
+    )
+    .bind(
+      runId,
+      activation.company_id,
+      activation.address,
+      code,
+      nextGeocodeRetryAt(now, 0),
+      now,
+      now,
+      activation.company_id,
+      activation.address,
+      nextGeocodeRetryAt(now, 1),
+      nextGeocodeRetryAt(now, 2),
+      nextGeocodeRetryAt(now, 3),
+      nextGeocodeRetryAt(now, 4),
+    )
+    .run()
+  return result.meta.changes >= 1
+}
+
+export async function clearOfficeAnchorGeocodeDebt(
+  db: D1Database,
+  runId: string,
+): Promise<void> {
+  await db.prepare('DELETE FROM office_anchor_geocode_debt WHERE run_id = ?').bind(runId).run()
+}
+
+export async function listDueOfficeAnchorGeocodeDebt(
+  db: D1Database,
+  now = isoNow(),
+  limit = 10,
+): Promise<Array<{ runId: string; address: string }>> {
+  const rows = await db
+    .prepare(
+      `SELECT debt.run_id, debt.address
+       FROM office_anchor_geocode_debt AS debt
+       JOIN company_anchors AS anchor ON anchor.company_id = debt.company_id
+       WHERE debt.next_retry_at <= ?
+         AND debt.retry_count < 5
+         AND anchor.source = 'research'
+         AND anchor.address = debt.address
+         AND anchor.borough IS NULL
+         AND anchor.latitude IS NULL
+         AND anchor.longitude IS NULL
+       ORDER BY debt.next_retry_at, debt.run_id
+       LIMIT ?`,
+    )
+    .bind(now, limit)
+    .all<{ run_id: string; address: string }>()
+  return rows.results.map((row) => ({ runId: row.run_id, address: row.address }))
+}
+
+export async function enrichOfficeAnchorResearchPlacement(
+  db: D1Database,
+  runId: string,
+  placement: OfficeAnchorPlacement,
+  _now = isoNow(),
+): Promise<OfficeAnchorPlacementResult> {
+  const run = await readOfficeAnchorResearchRun(db, runId)
+  if (run === null) return { status: 'missing-run' }
+  const activation = await readActivationRow(db, runId)
+  if (activation === null || activation.state !== 'activated') return { status: 'missing-anchor' }
+  if (placement.matchedAddress.length < 1 || placement.matchedAddress.length > 500) {
+    throw new Error('census matched address must be between 1 and 500 characters')
+  }
+  if (
+    !Number.isFinite(placement.latitude) ||
+    !Number.isFinite(placement.longitude) ||
+    placement.latitude < 40.49 ||
+    placement.latitude > 40.93 ||
+    placement.longitude < -74.27 ||
+    placement.longitude > -73.68
+  ) {
+    throw new Error('census placement coordinates must be inside NYC bounds')
+  }
+  const censusAuditJson = boundedJson(placement.audit, 'census audit')
+  const current = await db
+    .prepare(
+      `SELECT anchor.borough AS anchor_borough,
+              anchor.latitude AS anchor_latitude,
+              anchor.longitude AS anchor_longitude,
+              activation.borough AS activation_borough,
+              activation.latitude AS activation_latitude,
+              activation.longitude AS activation_longitude
+       FROM office_anchor_research_activations AS activation
+       JOIN company_anchors AS anchor ON anchor.company_id = activation.company_id
+       WHERE activation.run_id = ?
+         AND activation.state = 'activated'
+         AND anchor.source = 'research'
+         AND anchor.address = activation.address`,
+    )
+    .bind(runId)
+    .first<{
+      anchor_borough: NycBorough | null
+      anchor_latitude: number | null
+      anchor_longitude: number | null
+      activation_borough: NycBorough | null
+      activation_latitude: number | null
+      activation_longitude: number | null
+    }>()
+  if (current === null) return { status: 'missing-anchor' }
+  const alreadyPlaced = current.anchor_borough !== null
+  if (
+    (current.anchor_borough !== null && current.anchor_borough !== placement.borough) ||
+    (current.anchor_latitude !== null && current.anchor_latitude !== placement.latitude) ||
+    (current.anchor_longitude !== null && current.anchor_longitude !== placement.longitude) ||
+    (current.activation_borough !== null && current.activation_borough !== placement.borough) ||
+    (current.activation_latitude !== null && current.activation_latitude !== placement.latitude) ||
+    (current.activation_longitude !== null && current.activation_longitude !== placement.longitude)
+  ) {
+    return { status: 'stale-company' }
+  }
+
+  const results = await db.batch([
+    db
+      .prepare(
+        `UPDATE office_anchor_research_activations
+         SET borough = ?, latitude = ?, longitude = ?,
+             census_matched_address = ?, census_audit_json = json(?)
+         WHERE run_id = ? AND state = 'activated' AND address = ?
+           AND (borough IS NULL OR borough = ?)
+           AND (latitude IS NULL OR latitude = ?)
+           AND (longitude IS NULL OR longitude = ?)
+           AND EXISTS (
+             SELECT 1 FROM company_anchors AS anchor
+             WHERE anchor.company_id = office_anchor_research_activations.company_id
+               AND anchor.source = 'research'
+               AND anchor.address = office_anchor_research_activations.address
+               AND (anchor.borough IS NULL OR anchor.borough = ?)
+               AND (anchor.latitude IS NULL OR anchor.latitude = ?)
+               AND (anchor.longitude IS NULL OR anchor.longitude = ?)
+           )`,
+      )
+      .bind(
+        placement.borough,
+        placement.latitude,
+        placement.longitude,
+        placement.matchedAddress,
+        censusAuditJson,
+        runId,
+        activation.address,
+        placement.borough,
+        placement.latitude,
+        placement.longitude,
+        placement.borough,
+        placement.latitude,
+        placement.longitude,
+      ),
+    db
+      .prepare(
+        `UPDATE company_anchors
+         SET borough = ?, latitude = ?, longitude = ?
+         WHERE company_id = ?
+           AND source = 'research'
+           AND address = ?
+           AND (borough IS NULL OR borough = ?)
+           AND (latitude IS NULL OR latitude = ?)
+           AND (longitude IS NULL OR longitude = ?)
+           AND EXISTS (
+             SELECT 1 FROM office_anchor_research_activations AS activation
+             WHERE activation.run_id = ?
+               AND activation.company_id = company_anchors.company_id
+               AND activation.address = company_anchors.address
+               AND activation.state = 'activated'
+               AND activation.borough = ?
+               AND activation.latitude = ?
+               AND activation.longitude = ?
+               AND activation.census_matched_address = ?
+               AND activation.census_audit_json = json(?)
+           )`,
+      )
+      .bind(
+        placement.borough,
+        placement.latitude,
+        placement.longitude,
+        activation.company_id,
+        activation.address,
+        placement.borough,
+        placement.latitude,
+        placement.longitude,
+        runId,
+        placement.borough,
+        placement.latitude,
+        placement.longitude,
+        placement.matchedAddress,
+        censusAuditJson,
+      ),
+    db
+      .prepare(
+        `DELETE FROM office_anchor_geocode_debt
+         WHERE run_id = ?
+           AND EXISTS (
+             SELECT 1 FROM office_anchor_research_activations AS activation
+             JOIN company_anchors AS anchor ON anchor.company_id = activation.company_id
+             WHERE activation.run_id = office_anchor_geocode_debt.run_id
+               AND activation.state = 'activated'
+               AND activation.address = anchor.address
+               AND activation.borough = anchor.borough
+               AND activation.latitude = anchor.latitude
+               AND activation.longitude = anchor.longitude
+               AND activation.census_audit_json IS NOT NULL
+           )`,
+      )
+      .bind(runId),
+  ])
+  if (results[0]?.meta.changes !== 1 || results[1]?.meta.changes < 1) {
+    return { status: 'stale-company' }
+  }
+
+  const generation = await db
+    .prepare('SELECT content_generation FROM publication_state WHERE singleton_id = 1')
+    .first<{ content_generation: number }>()
+  const contentGeneration = generation?.content_generation ?? null
+  if (typeof contentGeneration !== 'number' || !Number.isInteger(contentGeneration) || contentGeneration < 1) {
+    throw new Error('publication generation did not advance for research placement')
+  }
+  return alreadyPlaced
+    ? { status: 'already-placed' }
+    : { status: 'placed', contentGeneration }
+}
+
+export async function completeOfficeAnchorResearchPublication(
+  db: D1Database,
+  runId: string,
+  now = isoNow(),
+): Promise<'completed' | 'pending' | 'missing-run'> {
+  const run = await readOfficeAnchorResearchRun(db, runId)
+  if (run === null) return 'missing-run'
+  if (run.state === 'closed' && run.terminalCode === 'activated') return 'completed'
+  if (run.state !== 'publication-pending') return 'pending'
+  const row = await db
+    .prepare(
+      `SELECT activation.anchor_generation, publication.published_generation
+       FROM office_anchor_research_activations AS activation
+       JOIN publication_state AS publication ON publication.singleton_id = 1
+       WHERE activation.run_id = ?
+         AND activation.state = 'activated'
+         AND activation.anchor_generation IS NOT NULL`,
+    )
+    .bind(runId)
+    .first<{ anchor_generation: number; published_generation: number }>()
+  if (row === null || row.published_generation < row.anchor_generation) return 'pending'
+  return (await closeActivationRun(db, run, 'activated', now)) ? 'completed' : 'pending'
 }

@@ -4,6 +4,7 @@
   "main": "src/dev.ts",
   "compatibility_date": "2026-08-08",
   "compatibility_flags": ["nodejs_compat"],
+  "keep_names": true,
   "ai": { "binding": "AI", "remote": true },
   "durable_objects": {
     "bindings": [

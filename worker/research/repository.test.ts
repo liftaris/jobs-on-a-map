@@ -4,14 +4,18 @@ import { describe, expect, it } from 'vitest'
 import { ROLE_RULE_VERSION } from '../../src/data/roles/classifier'
 import { boardId, seedCompany, T0, T1, T2, T3 } from '../test/normalized-seed'
 import {
+  activateOfficeAnchorResearchRun,
   buildOfficeAnchorResearchCandidate,
   cancelOfficeAnchorResearchDispatch,
   claimOfficeAnchorResearchDispatch,
   claimOfficeAnchorResearchDispatchForRun,
   closeOfficeAnchorResearchRun,
   completeOfficeAnchorResearchDispatch,
+  deriveOfficeAnchorConfidenceLevel,
+  enrichOfficeAnchorResearchPlacement,
   finalizeOfficeAnchorResearchCleanup,
   readOfficeAnchorResearchRun,
+  recordOfficeAnchorGeocodeRetryDebt,
   releaseOfficeAnchorResearchLease,
   reserveOfficeAnchorResearchRun,
   stageOfficeAnchorResearchTerminal,
@@ -51,6 +55,24 @@ async function seedEligibleCompany(id: string, options: { anchor?: boolean } = {
 }
 
 describe('office anchor research repository', () => {
+  it.each([
+    ['one public source caps at level 1', 'verified', [{ sourceDomain: 'publisher.example' }], 'company.example', 1],
+    ['two independent public sources cap at level 2', 'verified', [{ sourceDomain: 'first.example' }, { sourceDomain: 'second.example' }], 'company.example', 2],
+    ['employer-owned evidence caps at level 3', 'verified', [{ sourceDomain: 'www.company.example' }], 'company.example', 3],
+    ['lower model claim lowers the derived level', 'likely', [{ sourceDomain: 'www.company.example' }], 'company.example', 1],
+    ['private-suffix tenants do not count as employer-owned', 'verified', [{ sourceDomain: 'bar.github.io' }], 'foo.github.io', 1],
+  ])('derives confidence level: %s', (_label, claimedConfidence, domains, canonicalDomain, expected) => {
+    expect(deriveOfficeAnchorConfidenceLevel(
+      claimedConfidence as 'likely' | 'corroborated' | 'verified',
+      domains.map((domain, index) => ({
+        evidenceId: `ev_${index}`,
+        sourceDomain: domain.sourceDomain,
+        url: `https://${domain.sourceDomain}/office`,
+      })),
+      canonicalDomain,
+    )).toBe(expected)
+  })
+
   it('selects active unanchored companies with active eligible jobs only', async () => {
     await seedEligibleCompany('eligible')
     await seedEligibleCompany('anchored', { anchor: true })
@@ -242,10 +264,10 @@ describe('office anchor research repository', () => {
     await env.DB
       .prepare(
         `INSERT INTO company_anchors (
-           company_id, kind, confidence, label, address, borough, latitude,
+           company_id, kind, confidence_level, label, address, borough, latitude,
            longitude, evidence_json, source, reviewed_at
          ) VALUES (
-           'late', 'exact', 'verified', 'Late office', '1 Broadway, New York, NY',
+           'late', 'exact', 3, 'Late office', '1 Broadway, New York, NY',
            'manhattan', 40.7, -74.0, '[]', 'manual', '2026-08-13'
          )`,
       )
@@ -268,6 +290,52 @@ describe('office anchor research repository', () => {
     ).resolves.toEqual({ count: 0 })
     await expect(
       env.DB.prepare('SELECT COUNT(*) AS count FROM company_anchors WHERE source != "manual"').first(),
+    ).resolves.toEqual({ count: 0 })
+  })
+
+  it('rejects a late proposal after the D1 research input generation changes', async () => {
+    await seedEligibleCompany('input-drift')
+    await reserveOfficeAnchorResearchRun(env.DB, {
+      companyId: 'input-drift',
+      now: T1,
+      createRunId: () => 'run-input-drift',
+    })
+    const before = await env.DB
+      .prepare(
+        `SELECT run.company_revision, run.input_generation, input_state.generation
+         FROM office_anchor_research_runs AS run
+         JOIN office_anchor_research_input_state AS input_state
+           ON input_state.company_id = run.company_id
+         WHERE run.id = 'run-input-drift'`,
+      )
+      .first<{ company_revision: number; input_generation: number; generation: number }>()
+    await env.DB
+      .prepare("UPDATE jobs SET location_label = 'Brooklyn, NY' WHERE company_id = 'input-drift'")
+      .run()
+    const after = await env.DB
+      .prepare(
+        `SELECT company.revision AS company_revision, input_state.generation
+         FROM companies AS company
+         JOIN office_anchor_research_input_state AS input_state
+           ON input_state.company_id = company.id
+         WHERE company.id = 'input-drift'`,
+      )
+      .first<{ company_revision: number; generation: number }>()
+
+    expect(after?.company_revision).toBe(before?.company_revision)
+    expect(after?.generation).toBe((before?.input_generation ?? 0) + 1)
+    await expect(storeOfficeAnchorResearchCandidate(env.DB, 'run-input-drift', {
+      status: 'candidate',
+      address: '120 Broadway, New York, NY 10271',
+      evidenceIds: ['ev_one'],
+      claimedConfidence: 'likely',
+    }, [{
+      evidenceId: 'ev_one',
+      sourceDomain: 'example.com',
+      url: 'https://example.com/office',
+    }], T3)).resolves.toBe('stale-company')
+    await expect(
+      env.DB.prepare('SELECT COUNT(*) AS count FROM office_anchor_research_proposals').first(),
     ).resolves.toEqual({ count: 0 })
   })
 
@@ -330,7 +398,7 @@ describe('office anchor research repository', () => {
     })
   })
 
-  it('stages proposal and all evidence atomically before cleanup', async () => {
+  it('stages proposal and all evidence atomically before cleanup and address activation', async () => {
     await seedEligibleCompany('proposal')
     await reserveOfficeAnchorResearchRun(env.DB, {
       companyId: 'proposal',
@@ -355,9 +423,146 @@ describe('office anchor research repository', () => {
     ).resolves.toEqual({ count: 2 })
     await expect(finalizeOfficeAnchorResearchCleanup(env.DB, 'run-proposal', T3)).resolves.toBe(true)
     await expect(readOfficeAnchorResearchRun(env.DB, 'run-proposal')).resolves.toMatchObject({
-      state: 'pending-review',
-      completedAt: T3,
+      state: 'activation-pending',
+      completedAt: null,
       cleanupVerifiedAt: T3,
+    })
+    const activationResults = await Promise.all([
+      activateOfficeAnchorResearchRun(env.DB, 'run-proposal', T3),
+      activateOfficeAnchorResearchRun(env.DB, 'run-proposal', T3),
+    ])
+    expect(activationResults.map(({ status }) => status).sort()).toEqual([
+      'activated',
+      'already-activated',
+    ])
+    await expect(readOfficeAnchorResearchRun(env.DB, 'run-proposal')).resolves.toMatchObject({
+      state: 'publication-pending',
+      terminalCode: null,
+    })
+    await expect(
+      env.DB
+        .prepare(
+          `SELECT address, confidence_level, borough, latitude, longitude, source
+           FROM company_anchors WHERE company_id = ?`,
+        )
+        .bind('proposal')
+        .first(),
+    ).resolves.toEqual({
+      address: '120 Broadway, New York, NY 10271',
+      confidence_level: 2,
+      borough: null,
+      latitude: null,
+      longitude: null,
+      source: 'research',
+    })
+    await expect(
+      env.DB
+        .prepare('SELECT retry_count, last_error_code FROM office_anchor_geocode_debt WHERE run_id = ?')
+        .bind('run-proposal')
+        .first(),
+    ).resolves.toEqual({ retry_count: 0, last_error_code: null })
+    await expect(enrichOfficeAnchorResearchPlacement(env.DB, 'run-proposal', {
+      borough: 'manhattan',
+      latitude: 40.7,
+      longitude: -74,
+      matchedAddress: 'x'.repeat(501),
+      audit: { provider: 'us-census-geocoder' },
+    }, T3)).rejects.toThrow('between 1 and 500')
+    await expect(
+      env.DB
+        .prepare(
+          `SELECT anchor.borough, anchor.latitude, anchor.longitude,
+                  activation.census_audit_json
+           FROM company_anchors AS anchor
+           JOIN office_anchor_research_activations AS activation
+             ON activation.company_id = anchor.company_id
+           WHERE activation.run_id = ?`,
+        )
+        .bind('run-proposal')
+        .first(),
+    ).resolves.toEqual({
+      borough: null,
+      latitude: null,
+      longitude: null,
+      census_audit_json: null,
+    })
+
+    let failureAt = T3
+    for (const [retryCount, elapsedMinutes] of [[0, 15], [1, 45], [2, 105], [3, 225], [4, 465]] as const) {
+      await recordOfficeAnchorGeocodeRetryDebt(
+        env.DB,
+        'run-proposal',
+        'network-error',
+        failureAt,
+      )
+      const debt = await env.DB
+        .prepare(
+          `SELECT retry_count, next_retry_at
+           FROM office_anchor_geocode_debt WHERE run_id = ?`,
+        )
+        .bind('run-proposal')
+        .first<{ retry_count: number; next_retry_at: string }>()
+      expect(debt).toEqual({
+        retry_count: retryCount,
+        next_retry_at: new Date(Date.parse(T3) + elapsedMinutes * 60_000).toISOString(),
+      })
+      failureAt = debt!.next_retry_at
+    }
+    await recordOfficeAnchorGeocodeRetryDebt(
+      env.DB,
+      'run-proposal',
+      'network-error',
+      failureAt,
+    )
+    await expect(
+      env.DB
+        .prepare('SELECT retry_count, next_retry_at FROM office_anchor_geocode_debt WHERE run_id = ?')
+        .bind('run-proposal')
+        .first(),
+    ).resolves.toEqual({ retry_count: 5, next_retry_at: failureAt })
+  })
+
+  it('does not replace a manual anchor inserted after cleanup', async () => {
+    await seedEligibleCompany('activation-race')
+    await reserveOfficeAnchorResearchRun(env.DB, {
+      companyId: 'activation-race',
+      now: T1,
+      createRunId: () => 'run-activation-race',
+    })
+    await storeOfficeAnchorResearchCandidate(env.DB, 'run-activation-race', {
+      status: 'candidate',
+      address: '120 Broadway, New York, NY 10271',
+      evidenceIds: ['ev_one'],
+      claimedConfidence: 'verified',
+    }, [{
+      evidenceId: 'ev_one',
+      sourceDomain: 'activation-race.example',
+      url: 'https://activation-race.example/office',
+    }], T2)
+    await finalizeOfficeAnchorResearchCleanup(env.DB, 'run-activation-race', T3)
+    await env.DB
+      .prepare(
+        `INSERT INTO company_anchors (
+           company_id, kind, confidence_level, label, address, borough, latitude,
+           longitude, evidence_json, source, reviewed_at
+         ) VALUES (?, 'exact', 3, 'Manual office', '1 Broadway, New York, NY 10004',
+           'manhattan', 40.704, -74.012, '[]', 'manual', '2026-08-13')`,
+      )
+      .bind('activation-race')
+      .run()
+
+    await expect(
+      activateOfficeAnchorResearchRun(env.DB, 'run-activation-race', T3),
+    ).resolves.toEqual({ status: 'stale-company' })
+    await expect(
+      env.DB
+        .prepare('SELECT source, address FROM company_anchors WHERE company_id = ?')
+        .bind('activation-race')
+        .first(),
+    ).resolves.toEqual({ source: 'manual', address: '1 Broadway, New York, NY 10004' })
+    await expect(readOfficeAnchorResearchRun(env.DB, 'run-activation-race')).resolves.toMatchObject({
+      state: 'closed',
+      terminalCode: 'stale-company',
     })
   })
 

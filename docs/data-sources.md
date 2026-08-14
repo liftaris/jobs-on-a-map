@@ -57,11 +57,15 @@ Generic remote-US, New York State, metro-area, Long Island, New Jersey, and ambi
 
 D1 retains both role-eligible and role-ineligible NYC jobs from a complete board fetch so classification remains auditable. Only eligible technical families enter the published feed. Families include engineering, data/AI, infrastructure/SRE/DevOps, security, IT/QA, product, product/UX design, solutions architecture/engineering, and technical support.
 
-## Anchors And Coordinates
+## Office Addresses And Map Placement
 
-Anchor evidence is separate from job eligibility. Anchored means exact: an anchored company has one exact office address with reviewed coordinates and `verified`, `corroborated`, or `likely` confidence. If no `company_anchors` row exists, the company is unanchored and publishes without coordinates.
+Office-address evidence is separate from job eligibility. A company office record always has one sourced address, a confidence level from 1 through 3, and a review date. Level 1 has one fetched publisher source. Level 2 has two independent publisher domains. Level 3 has fetched employer-owned evidence. A lower model claim lowers the final level.
 
-A coordinate is not evidence that a posting, team, or employee is assigned to that office. JOAM does not infer salary, hybrid policy, attendance, commute, or other unsupported job facts from the anchor.
+Map placement is optional. Borough and coordinates form an all-or-none group derived from the free U.S. Census Geocoder. A company with an address but no placement publishes the address and remains in the unmapped rail. A company receives a map marker only when placement exists. A Census miss or provider failure never removes or blocks a supported address.
+
+The confidence icon appears only beside the address in the company header. Level 1 shows one red bar. Level 2 shows orange and yellow bars. Level 3 shows three green bars.
+
+A coordinate is not evidence that a posting, team, or employee is assigned to that office. JOAM does not infer salary, hybrid policy, attendance, commute, or other unsupported job facts from the office record.
 
 ## Runtime Google Media
 

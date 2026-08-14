@@ -107,10 +107,7 @@ export async function runD1OfficeAnchorResearch(options: DriverOptions): Promise
       { headers },
       fetcher,
     )
-    if (
-      status.run.state === 'pending-review' ||
-      status.run.state === 'closed'
-    ) {
+    if (status.run.state === 'closed') {
       return status
     }
     if (now() >= deadline) throw new Error('Research polling timed out')

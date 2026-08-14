@@ -91,7 +91,7 @@ function makeGroup(
       state: 'anchored',
       office: {
         kind: 'exact',
-        confidence: 'verified',
+        confidenceLevel: 3,
         label: `${id} office`,
         address: `${id} address`,
         borough: 'manhattan',
