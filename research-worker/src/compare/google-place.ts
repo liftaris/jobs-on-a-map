@@ -3,6 +3,7 @@ import type {
   ProviderFailureCode,
 } from './contracts'
 import { readBoundedJson } from './provider-response'
+import { addressesAgree } from '../address-match'
 
 const ENDPOINT = 'https://places.googleapis.com/v1/places:searchText'
 const FIELD_MASK = 'places.id,places.displayName,places.formattedAddress'
@@ -51,9 +52,7 @@ function placeMatches(
   if (place === null || typeof place.id !== 'string' || typeof place.formattedAddress !== 'string') {
     return null
   }
-  const targetAddress = normalized(researchedAddress)
-  const providerAddress = normalized(place.formattedAddress)
-  if (!providerAddress.includes(targetAddress)) return null
+  if (!addressesAgree(place.formattedAddress, researchedAddress)) return null
   const displayName = object(place.displayName)
   const providerName = typeof displayName?.text === 'string' ? normalized(displayName.text) : ''
   return {
@@ -105,7 +104,9 @@ export async function compareGooglePlace(
     } catch (error) {
       return {
         status: 'failed',
-        code: error instanceof Error && error.message === 'response-too-large'
+        code: timedOut
+          ? 'timeout'
+          : error instanceof Error && error.message === 'response-too-large'
           ? 'response-too-large'
           : 'malformed-response',
       }

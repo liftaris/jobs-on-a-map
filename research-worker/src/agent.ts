@@ -6,23 +6,19 @@ import type {
   TurnConfig,
   TurnContext,
 } from '@cloudflare/think'
-import { tool, type ToolSet } from 'ai'
-import { z } from 'zod'
+import type { ToolSet } from 'ai'
 import { officeAnchorInputSchema, type OfficeAnchorInput } from './contracts'
-import {
-  fetchEvidence,
-  type EvidenceSource,
-} from './evidence'
+import type { EvidenceSource } from './evidence'
+import { fetchAndRecordEvidence, type EvidenceFetchReceipt } from './evidence-receipt'
 import {
   researchToolDecision,
   researchTurnConfig,
 } from './runtime-policy'
+import {
+  createResearchTools,
+  type ResearchBudgetKind,
+} from './research-tools'
 import { searchWeb } from './search'
-
-const SEARCH_LIMIT = 2
-const FETCH_LIMIT = 4
-
-type BudgetKind = 'search' | 'fetch'
 
 type EvidenceRow = {
   evidence_id: string
@@ -84,42 +80,16 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
   }
 
   getTools(): ToolSet {
-    return {
-      search_web: tool({
-        description: 'Search the public web for evidence about the company office.',
-        inputSchema: z.object({ query: z.string().trim().min(1).max(500) }).strict(),
-        execute: async ({ query }) => {
-          if (!this.reserveBudget('search', SEARCH_LIMIT)) {
-            return { status: 'budget-exhausted' as const }
-          }
-          try {
-            const candidates = await searchWeb(this.researchEnv.WEB_SEARCH, query)
-            this.saveEvidenceSources(candidates)
-            return {
-              status: 'ok' as const,
-              candidates: candidates.map(({ evidenceId, title, sourceDomain, extract }) => ({
-                evidenceId,
-                title,
-                sourceDomain,
-                extract,
-              })),
-            }
-          } catch {
-            return { status: 'provider-error' as const }
-          }
-        },
-      }),
-      fetch_evidence: tool({
-        description: 'Read one search result by its evidence ID.',
-        inputSchema: z.object({ evidenceId: z.string().min(1).max(128) }).strict(),
-        execute: async ({ evidenceId }) => {
-          if (!this.reserveBudget('fetch', FETCH_LIMIT)) {
-            return { status: 'budget-exhausted' as const }
-          }
-          return fetchEvidence(evidenceId, (id) => Promise.resolve(this.readEvidenceSource(id)))
-        },
-      }),
-    }
+    return createResearchTools({
+      reserveBudget: (kind, limit) => this.reserveBudget(kind, limit),
+      search: (query) => searchWeb(this.researchEnv.WEB_SEARCH, query),
+      saveEvidenceSources: (sources) => this.saveEvidenceSources(sources),
+      fetch: (evidenceId) => fetchAndRecordEvidence(
+        evidenceId,
+        (id) => Promise.resolve(this.readEvidenceSource(id)),
+        (receipt) => this.saveEvidenceReceipt(receipt),
+      ),
+    })
   }
 
   async startResearch(runId: string, input: OfficeAnchorInput): Promise<string> {
@@ -158,7 +128,7 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
       LIMIT 1
     `[0]
     const budget = new Map(
-      this.sql<{ kind: BudgetKind; used: number }>`
+      this.sql<{ kind: ResearchBudgetKind; used: number }>`
         SELECT kind, used FROM office_research_budget
       `.map((row) => [row.kind, row.used]),
     )
@@ -197,7 +167,7 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
     `
   }
 
-  private reserveBudget(kind: BudgetKind, limit: number): boolean {
+  private reserveBudget(kind: ResearchBudgetKind, limit: number): boolean {
     this.ensureResearchTables()
     void this.sql`
       INSERT OR IGNORE INTO office_research_budget (kind, used)
@@ -223,6 +193,15 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
         )
       `
     }
+  }
+
+  private saveEvidenceReceipt(receipt: EvidenceFetchReceipt): void {
+    this.ensureResearchTables()
+    void this.sql`
+      UPDATE office_research_evidence
+      SET url = ${receipt.canonicalUrl}, source_domain = ${receipt.sourceDomain}
+      WHERE evidence_id = ${receipt.evidenceId}
+    `
   }
 
   private readEvidenceSource(evidenceId: string): EvidenceSource | null {

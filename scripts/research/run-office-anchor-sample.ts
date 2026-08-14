@@ -7,8 +7,10 @@ import { z } from 'zod'
 import {
   officeAnchorInputSchema,
   officeAnchorProposalSchema,
+  type OfficeAnchorInput,
   type OfficeAnchorProposal,
 } from '../../research-worker/src/contracts'
+import { addressesAgree } from '../../research-worker/src/address-match'
 import {
   compareGeoclientAddress,
 } from '../../research-worker/src/compare/geoclient'
@@ -34,6 +36,8 @@ const ORIGIN = `http://127.0.0.1:${PORT}`
 const CASES_PATH = path.join(ROOT, 'data/research/office-anchor-sample-cases.json')
 const REPORT_PATH = path.join(ROOT, 'docs/research/2026-08-13-office-anchor-workflow-sample.md')
 const WORKFLOW_DEADLINE_MS = 10 * 60 * 1_000
+const REQUEST_DEADLINE_MS = 30_000
+const PROCESS_STOP_DEADLINE_MS = 5_000
 
 const sampleCaseSchema = officeAnchorInputSchema.extend({
   expectedClass: z.enum(['candidate', 'no-candidate', 'unknown']),
@@ -48,7 +52,7 @@ const sampleFileSchema = z.object({
   cases: z.array(sampleCaseSchema).min(1),
 }).strict()
 
-type SampleCase = z.infer<typeof sampleCaseSchema>
+export type SampleCase = z.infer<typeof sampleCaseSchema>
 type SkippedComparison = { status: 'skipped'; reason: 'missing-credential' | 'not-a-candidate' }
 
 export type SampleResult = {
@@ -207,21 +211,79 @@ ${rows.join('\n')}
 `
 }
 
-function stopProcessTree(child: ChildProcess): void {
-  if (!child.pid || child.exitCode !== null) return
+function processExited(child: ChildProcess): boolean {
+  return child.exitCode !== null || child.signalCode !== null
+}
+
+function waitForProcessExit(child: ChildProcess, timeoutMilliseconds: number): Promise<boolean> {
+  if (processExited(child)) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    const onExit = () => {
+      clearTimeout(timeout)
+      resolve(true)
+    }
+    const timeout = setTimeout(() => {
+      child.off('exit', onExit)
+      resolve(processExited(child))
+    }, timeoutMilliseconds)
+    child.once('exit', onExit)
+  })
+}
+
+function signalProcessTree(child: ChildProcess, signal: NodeJS.Signals): boolean {
+  if (!child.pid || processExited(child)) return true
   try {
-    process.kill(-child.pid, 'SIGTERM')
+    process.kill(-child.pid, signal)
+    return true
   } catch {
-    child.kill('SIGTERM')
+    try {
+      return child.kill(signal)
+    } catch {
+      return false
+    }
+  }
+}
+
+export async function stopProcessTree(
+  child: ChildProcess,
+  deadlineMilliseconds = PROCESS_STOP_DEADLINE_MS,
+): Promise<void> {
+  if (processExited(child)) return
+  signalProcessTree(child, 'SIGTERM')
+  if (await waitForProcessExit(child, deadlineMilliseconds)) return
+  signalProcessTree(child, 'SIGKILL')
+  if (!await waitForProcessExit(child, deadlineMilliseconds)) {
+    throw new Error('Research Worker process did not stop')
+  }
+}
+
+export async function fetchWithDeadline(
+  input: string | URL | Request,
+  init: RequestInit,
+  timeoutMilliseconds: number,
+  fetcher: typeof fetch = fetch,
+): Promise<Response> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), timeoutMilliseconds)
+  try {
+    const response = await fetcher(input, { ...init, signal: controller.signal })
+    const body = await response.arrayBuffer()
+    return new Response(body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    })
+  } finally {
+    clearTimeout(timeout)
   }
 }
 
 async function waitForHealth(server: ChildProcess, output: string[]): Promise<void> {
   let lastError: unknown
   for (let attempt = 0; attempt < 120; attempt += 1) {
-    if (server.exitCode !== null) throw new Error(`Research Worker exited early:\n${output.join('')}`)
+    if (processExited(server)) throw new Error(`Research Worker exited early:\n${output.join('')}`)
     try {
-      const response = await fetch(`${ORIGIN}/__dev/health`)
+      const response = await fetchWithDeadline(`${ORIGIN}/__dev/health`, {}, 2_000)
       if (response.ok) return
     } catch (error) {
       lastError = error
@@ -231,13 +293,23 @@ async function waitForHealth(server: ChildProcess, output: string[]): Promise<vo
   throw new Error(`Research Worker did not become ready: ${String(lastError)}\n${output.join('')}`)
 }
 
+export function officeAnchorInputFromSample(sample: SampleCase): OfficeAnchorInput {
+  return {
+    companyName: sample.companyName,
+    ...(sample.knownDomain === undefined ? {} : { knownDomain: sample.knownDomain }),
+    knownAliases: sample.knownAliases,
+    canonicalJobUrls: sample.canonicalJobUrls,
+    observedNycLocationLabels: sample.observedNycLocationLabels,
+    caseId: sample.caseId,
+  }
+}
+
 async function startCase(sample: SampleCase): Promise<string> {
-  const { expectedClass: _expectedClass, expectedAddress: _expectedAddress, ...input } = sample
-  const response = await fetch(`${ORIGIN}/__dev/address-research`, {
+  const response = await fetchWithDeadline(`${ORIGIN}/__dev/address-research`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  })
+    body: JSON.stringify(officeAnchorInputFromSample(sample)),
+  }, REQUEST_DEADLINE_MS)
   if (response.status !== 202) throw new Error(`Research start returned HTTP ${response.status}: ${await response.text()}`)
   const value = await response.json() as { runId?: unknown }
   if (typeof value.runId !== 'string') throw new Error('Research start did not return a run ID')
@@ -252,7 +324,12 @@ async function waitForWorkflow(runId: string): Promise<StatusResponse> {
   const deadline = Date.now() + WORKFLOW_DEADLINE_MS
   let delay = 250
   while (Date.now() < deadline) {
-    const response = await fetch(`${ORIGIN}/__dev/address-research/${encodeURIComponent(runId)}`)
+    const remaining = deadline - Date.now()
+    const response = await fetchWithDeadline(
+      `${ORIGIN}/__dev/address-research/${encodeURIComponent(runId)}`,
+      {},
+      Math.min(REQUEST_DEADLINE_MS, Math.max(1, remaining)),
+    )
     if (!response.ok) throw new Error(`Research status returned HTTP ${response.status}: ${await response.text()}`)
     const value = await response.json() as StatusResponse
     if (terminal(value.status)) return value
@@ -260,22 +337,6 @@ async function waitForWorkflow(runId: string): Promise<StatusResponse> {
     delay = Math.min(delay * 2, 5_000)
   }
   throw new Error(`Research Workflow ${runId} exceeded its bounded deadline`)
-}
-
-function normalizedAddress(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/\b(?:suite|floor|fl)\s+[a-z0-9-]+/g, ' ')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-    .replace(/\s+/g, ' ')
-}
-
-function addressesAgree(actual: string | null, expected: string | undefined): boolean | null {
-  if (actual === null || expected === undefined) return null
-  const actualValue = normalizedAddress(actual)
-  const expectedValue = normalizedAddress(expected)
-  return actualValue.includes(expectedValue) || expectedValue.includes(actualValue)
 }
 
 function distanceMeters(
@@ -373,8 +434,10 @@ async function runCase(sample: SampleCase): Promise<SampleResult> {
       workflowStatus: status.status,
       outcome: proposal?.status ?? null,
       address,
-      addressMatches: addressesAgree(address, sample.expectedAddress),
-      evidenceCount: evidence.length,
+      addressMatches: address === null || sample.expectedAddress === undefined
+        ? null
+        : addressesAgree(address, sample.expectedAddress),
+      evidenceCount: new Set(evidence.map(({ evidenceId }) => evidenceId)).size,
       sourceDomains: [...new Set(evidence.map(({ sourceDomain }) => sourceDomain))].sort(),
       google: comparison.google,
       geoclient: comparison.geoclient,
@@ -446,6 +509,22 @@ export async function runSample(): Promise<void> {
   server.stdout?.on('data', (chunk) => serverOutput.push(String(chunk)))
   server.stderr?.on('data', (chunk) => serverOutput.push(String(chunk)))
 
+  let stopPromise: Promise<void> | null = null
+  const stopServer = () => {
+    stopPromise ??= stopProcessTree(server)
+    return stopPromise
+  }
+  const exitAfterSignal = (code: number) => {
+    void stopServer().then(
+      () => process.exit(code),
+      () => process.exit(code),
+    )
+  }
+  const onInterrupt = () => exitAfterSignal(130)
+  const onTerminate = () => exitAfterSignal(143)
+  process.once('SIGINT', onInterrupt)
+  process.once('SIGTERM', onTerminate)
+
   try {
     await waitForHealth(server, serverOutput)
     const results: SampleResult[] = []
@@ -462,7 +541,9 @@ export async function runSample(): Promise<void> {
       aggregate: aggregateSampleResults(results),
     }))
   } finally {
-    stopProcessTree(server)
+    process.off('SIGINT', onInterrupt)
+    process.off('SIGTERM', onTerminate)
+    await stopServer()
   }
 }
 

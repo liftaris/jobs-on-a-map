@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   aggregateSampleResults,
+  officeAnchorInputFromSample,
   renderSampleReport,
   type SampleResult,
 } from './run-office-anchor-sample'
+import { officeAnchorInputSchema } from '../../research-worker/src/contracts'
 
 const results: SampleResult[] = [
   {
@@ -61,6 +63,31 @@ const results: SampleResult[] = [
 ]
 
 describe('office anchor sample reporting', () => {
+  it('builds strict Worker input from a labelled control case', () => {
+    const input = officeAnchorInputFromSample({
+      caseId: 'control-airtable',
+      companyName: 'Airtable',
+      knownDomain: 'airtable.com',
+      knownAliases: [],
+      canonicalJobUrls: [],
+      observedNycLocationLabels: ['New York, NY'],
+      expectedClass: 'candidate',
+      expectedAddress: '114 Crosby Street, New York, NY 10012',
+      expectedBorough: 'manhattan',
+      expectedLatitude: 40.7242833,
+      expectedLongitude: -73.9967369,
+    })
+
+    expect(officeAnchorInputSchema.parse(input)).toEqual({
+      caseId: 'control-airtable',
+      companyName: 'Airtable',
+      knownDomain: 'airtable.com',
+      knownAliases: [],
+      canonicalJobUrls: [],
+      observedNycLocationLabels: ['New York, NY'],
+    })
+  })
+
   it('produces stable aggregates for randomized input order', () => {
     expect(aggregateSampleResults(results)).toEqual(aggregateSampleResults([...results].reverse()))
     expect(renderSampleReport(results)).toEqual(renderSampleReport([...results].reverse()))

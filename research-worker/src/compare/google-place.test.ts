@@ -41,6 +41,18 @@ describe('compareGooglePlace', () => {
     expect(result).toEqual({ status: 'no-match' })
   })
 
+  it('does not match a provider address with a different house number', async () => {
+    const result = await compareGooglePlace({
+      ...input,
+      researchedAddress: '20 Broadway, New York, NY 10271',
+    }, {
+      fetch: async () => Response.json({
+        places: [{ id: 'ChIJ-wrong-number', formattedAddress: '120 Broadway, New York, NY 10271' }],
+      }),
+    })
+    expect(result).toEqual({ status: 'no-match' })
+  })
+
   it('returns ambiguous when two places match the address', async () => {
     const result = await compareGooglePlace(input, {
       fetch: async () => Response.json({
@@ -60,5 +72,17 @@ describe('compareGooglePlace', () => {
   ] as const)('maps provider failure to %s', async (response, code) => {
     const result = await compareGooglePlace(input, { fetch: async () => response })
     expect(result).toEqual({ status: 'failed', code })
+  })
+
+  it('reports a timeout while reading a stalled response body', async () => {
+    const result = await compareGooglePlace(input, {
+      timeoutMilliseconds: 1,
+      fetch: async (_url, init) => new Response(new ReadableStream({
+        start(controller) {
+          init?.signal?.addEventListener('abort', () => controller.error(new Error('aborted')))
+        },
+      })),
+    })
+    expect(result).toEqual({ status: 'failed', code: 'timeout' })
   })
 })

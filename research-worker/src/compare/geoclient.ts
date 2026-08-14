@@ -151,7 +151,9 @@ export async function compareGeoclientAddress(
     } catch (error) {
       return {
         status: 'failed',
-        code: error instanceof Error && error.message === 'response-too-large'
+        code: timedOut
+          ? 'timeout'
+          : error instanceof Error && error.message === 'response-too-large'
           ? 'response-too-large'
           : 'malformed-response',
       }

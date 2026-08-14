@@ -56,7 +56,11 @@ const candidateSchema = z
   .object({
     status: z.literal('candidate'),
     address: boundedText(500),
-    evidenceIds: z.array(evidenceIdSchema).min(1).max(3),
+    evidenceIds: z
+      .array(evidenceIdSchema)
+      .min(1)
+      .max(3)
+      .refine((ids) => new Set(ids).size === ids.length, 'Evidence IDs must be unique'),
     claimedConfidence: z.enum(['likely', 'corroborated', 'verified']),
   })
   .strict()

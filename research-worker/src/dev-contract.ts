@@ -24,5 +24,11 @@ export function validateCompletedResearchResult(
   ) {
     throw new Error('unknown-evidence-id')
   }
+  if (
+    parsed.data.claimedConfidence === 'corroborated' &&
+    new Set(evidence.map(({ sourceDomain }) => sourceDomain)).size < 2
+  ) {
+    throw new Error('insufficient-source-diversity')
+  }
   return { output: parsed.data, evidence: [...evidence] }
 }

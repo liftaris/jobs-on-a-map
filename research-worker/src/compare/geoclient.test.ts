@@ -65,4 +65,16 @@ describe('compareGeoclientAddress', () => {
     const result = await compareGeoclientAddress(input, { fetch: async () => response })
     expect(result).toEqual({ status: 'failed', code })
   })
+
+  it('reports a timeout while reading a stalled response body', async () => {
+    const result = await compareGeoclientAddress(input, {
+      timeoutMilliseconds: 1,
+      fetch: async (_url, init) => new Response(new ReadableStream({
+        start(controller) {
+          init?.signal?.addEventListener('abort', () => controller.error(new Error('aborted')))
+        },
+      })),
+    })
+    expect(result).toEqual({ status: 'failed', code: 'timeout' })
+  })
 })

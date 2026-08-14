@@ -65,6 +65,12 @@ describe('officeAnchorProposalSchema', () => {
     {
       status: 'candidate',
       address: '120 Broadway, New York, NY 10271',
+      evidenceIds: ['one', 'one'],
+      claimedConfidence: 'corroborated',
+    },
+    {
+      status: 'candidate',
+      address: '120 Broadway, New York, NY 10271',
       evidenceIds: ['one'],
       claimedConfidence: 'verified',
       latitude: 40.708,

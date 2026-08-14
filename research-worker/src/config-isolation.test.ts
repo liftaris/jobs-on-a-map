@@ -32,7 +32,7 @@ describe('research Worker isolation', () => {
 
   it('keeps manual HTTP routes out of the production entry point', () => {
     const production = text('research-worker/src/index.ts')
-    const development = text('research-worker/src/dev.ts')
+    const development = `${text('research-worker/src/dev.ts')}\n${text('research-worker/src/dev-handler.ts')}`
     expect(production).not.toContain('/__dev/')
     expect(production).not.toMatch(/\bfetch\s*\(/)
     expect(development).toContain('/__dev/health')

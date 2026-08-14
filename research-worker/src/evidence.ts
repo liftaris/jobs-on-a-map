@@ -36,7 +36,7 @@ export type EvidenceFetchResult =
     }
   | { status: 'failed'; code: EvidenceFailureCode }
 
-type FetchEvidenceOptions = {
+export type EvidenceFetchOptions = {
   fetch?: EvidenceFetch
   timeoutMilliseconds?: number
 }
@@ -131,7 +131,7 @@ function redirectStatus(status: number): boolean {
 export async function fetchEvidence(
   evidenceId: string,
   lookup: EvidenceSourceLookup,
-  options: FetchEvidenceOptions = {},
+  options: EvidenceFetchOptions = {},
 ): Promise<EvidenceFetchResult> {
   const source = await lookup(evidenceId)
   if (source === null || source.evidenceId !== evidenceId) {
