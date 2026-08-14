@@ -2,11 +2,17 @@ import {
   officeAnchorProposalSchema,
   type OfficeAnchorProposal,
 } from './contracts'
+import { getDomain } from 'tldts'
 
 export type EvidenceMetadata = {
   evidenceId: string
   sourceDomain: string
   url: string
+}
+
+function publisherIdentity(sourceDomain: string): string {
+  const hostname = sourceDomain.toLowerCase().replace(/\.+$/, '')
+  return getDomain(hostname) ?? hostname
 }
 
 export function validateCompletedResearchResult(
@@ -26,7 +32,7 @@ export function validateCompletedResearchResult(
   }
   if (
     parsed.data.claimedConfidence === 'corroborated' &&
-    new Set(evidence.map(({ sourceDomain }) => sourceDomain)).size < 2
+    new Set(evidence.map(({ sourceDomain }) => publisherIdentity(sourceDomain))).size < 2
   ) {
     throw new Error('insufficient-source-diversity')
   }

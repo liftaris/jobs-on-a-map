@@ -58,6 +58,23 @@ describe('validateCompletedResearchResult', () => {
     ]).output).toEqual(corroborated)
   })
 
+  it.each([
+    ['www.example.com', 'careers.example.com'],
+    ['example.com.', 'www.example.com'],
+    ['www.example.co.uk', 'careers.example.co.uk'],
+    ['first.github.io', 'second.github.io'],
+  ])('does not treat subdomains of one publisher as independent: %s and %s', (first, second) => {
+    const corroborated = {
+      ...candidate,
+      evidenceIds: ['ev_one', 'ev_two'],
+      claimedConfidence: 'corroborated' as const,
+    }
+    expect(() => validateCompletedResearchResult(corroborated, [
+      { evidenceId: 'ev_one', sourceDomain: first, url: `https://${first}/one` },
+      { evidenceId: 'ev_two', sourceDomain: second, url: `https://${second}/two` },
+    ])).toThrow('insufficient-source-diversity')
+  })
+
   it('rejects malformed Workflow output', () => {
     expect(() => validateCompletedResearchResult({ status: 'candidate' }, [])).toThrow('invalid-workflow-result')
   })

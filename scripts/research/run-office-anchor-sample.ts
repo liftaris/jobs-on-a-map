@@ -215,32 +215,32 @@ function processExited(child: ChildProcess): boolean {
   return child.exitCode !== null || child.signalCode !== null
 }
 
-function waitForProcessExit(child: ChildProcess, timeoutMilliseconds: number): Promise<boolean> {
-  if (processExited(child)) return Promise.resolve(true)
-  return new Promise((resolve) => {
-    const onExit = () => {
-      clearTimeout(timeout)
-      resolve(true)
-    }
-    const timeout = setTimeout(() => {
-      child.off('exit', onExit)
-      resolve(processExited(child))
-    }, timeoutMilliseconds)
-    child.once('exit', onExit)
-  })
+function processGroupAlive(groupId: number): boolean {
+  try {
+    process.kill(-groupId, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
 }
 
-function signalProcessTree(child: ChildProcess, signal: NodeJS.Signals): boolean {
-  if (!child.pid || processExited(child)) return true
+async function waitForProcessGroupExit(
+  groupId: number,
+  timeoutMilliseconds: number,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMilliseconds
+  while (processGroupAlive(groupId) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  return !processGroupAlive(groupId)
+}
+
+function signalProcessGroup(groupId: number, signal: NodeJS.Signals): boolean {
   try {
-    process.kill(-child.pid, signal)
+    process.kill(-groupId, signal)
     return true
   } catch {
-    try {
-      return child.kill(signal)
-    } catch {
-      return false
-    }
+    return false
   }
 }
 
@@ -248,12 +248,23 @@ export async function stopProcessTree(
   child: ChildProcess,
   deadlineMilliseconds = PROCESS_STOP_DEADLINE_MS,
 ): Promise<void> {
-  if (processExited(child)) return
-  signalProcessTree(child, 'SIGTERM')
-  if (await waitForProcessExit(child, deadlineMilliseconds)) return
-  signalProcessTree(child, 'SIGKILL')
-  if (!await waitForProcessExit(child, deadlineMilliseconds)) {
-    throw new Error('Research Worker process did not stop')
+  const groupId = child.pid
+  if (!groupId) return
+  if (!processGroupAlive(groupId)) {
+    if (!processExited(child)) child.kill('SIGTERM')
+    return
+  }
+
+  if (!signalProcessGroup(groupId, 'SIGTERM') && !processExited(child)) {
+    child.kill('SIGTERM')
+  }
+  if (await waitForProcessGroupExit(groupId, deadlineMilliseconds)) return
+
+  if (!signalProcessGroup(groupId, 'SIGKILL') && !processExited(child)) {
+    child.kill('SIGKILL')
+  }
+  if (!await waitForProcessGroupExit(groupId, deadlineMilliseconds)) {
+    throw new Error('Research Worker process group did not stop')
   }
 }
 
