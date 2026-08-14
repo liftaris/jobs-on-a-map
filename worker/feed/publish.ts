@@ -19,7 +19,6 @@ import type {
   PublishedCompanyData,
   PublishableJobRow,
 } from '../db/types'
-import { readPlaceStateGeneration } from '../places/repository'
 
 export const PUBLISHED_FEED_KEY_PREFIX = 'feeds/v2'
 export const MAX_PUBLISHED_FEED_BYTES = 24_000_000
@@ -61,7 +60,6 @@ export type PublishedFeed = {
   jobCount: number
   errorCount: number
   bytes: number
-  placeStateChangedDuringPublication: boolean
 }
 
 type PublishDependencies = {
@@ -70,7 +68,6 @@ type PublishDependencies = {
   readFailures?: typeof readFeedBoardFailures
   putFeed?: (environment: FeedPublicationEnvironment, key: string, body: string) => Promise<void>
   commit?: (db: D1Database, metadata: PublicationMetadata) => Promise<boolean>
-  readPlaceGeneration?: typeof readPlaceStateGeneration
 }
 
 function provider(value: string): BoardProvider {
@@ -271,9 +268,7 @@ export async function publishFinalizedRun(
   const readFailures = dependencies.readFailures ?? readFeedBoardFailures
   const putFeed = dependencies.putFeed ?? defaultPut
   const commit = dependencies.commit ?? commitPublication
-  const readPlaceGeneration = dependencies.readPlaceGeneration ?? readPlaceStateGeneration
 
-  const placeGenerationBefore = await readPlaceGeneration(environment.DB)
   const [run, companies, failures] = await Promise.all([
     readRun(environment.DB, runId),
     listCompanies(environment.DB, runId),
@@ -299,7 +294,6 @@ export async function publishFinalizedRun(
     generatedAt: run.generatedAt,
     totalCompanies: companyCount,
     totalJobs: jobCount,
-    placeGeneration: placeGenerationBefore,
   })
   if (!committed) {
     const current = await readPublicationState(environment.DB)
@@ -307,8 +301,6 @@ export async function publishFinalizedRun(
       throw new Error(`Publication commit lost for refresh run: ${runId}`)
     }
   }
-  const placeGenerationAfter = await readPlaceGeneration(environment.DB)
-
   return {
     runId,
     key,
@@ -317,6 +309,5 @@ export async function publishFinalizedRun(
     jobCount,
     errorCount,
     bytes,
-    placeStateChangedDuringPublication: placeGenerationAfter !== placeGenerationBefore,
   }
 }

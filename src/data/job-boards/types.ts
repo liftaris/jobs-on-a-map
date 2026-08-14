@@ -1,5 +1,5 @@
 import type { BoardConfig, Company, Job } from '../types'
-import type { LocationOverride } from '../registry/types'
+import type { LocationOverride } from '../company-seed/types'
 
 export type BoardProvider = BoardConfig['provider']
 

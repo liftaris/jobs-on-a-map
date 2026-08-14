@@ -9,7 +9,10 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    cloudflare({ persistState: { path: '.wrangler/state' } }),
+    cloudflare({
+      auxiliaryWorkers: [{ configPath: 'research-worker/wrangler.jsonc' }],
+      persistState: { path: '.wrangler/state' },
+    }),
   ],
   resolve: {
     alias: {

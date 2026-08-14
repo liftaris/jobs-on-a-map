@@ -400,23 +400,11 @@ describe('JobMap', () => {
     })
   })
 
-  it('omits the exact point for a centroid anchor while keeping its identity marker', async () => {
+  it('keeps exact office points visible for anchored companies', async () => {
     const exact = makeGroup('exact-company', 'Exact Company')
-    const centroid = makeGroup('centroid-company', 'Centroid Company')
-    centroid.company.location.office = {
-      kind: 'borough-centroid',
-      confidence: 'borough',
-      label: 'Brooklyn',
-      address: null,
-      borough: 'brooklyn',
-      latitude: 40.6782,
-      longitude: -73.9442,
-      evidenceDate: '2026-08-07',
-    }
 
-    render(<JobMap {...defaultProps} groups={[exact, centroid]} />)
+    render(<JobMap {...defaultProps} groups={[exact]} />)
 
-    await screen.findByRole('button', { name: /Centroid Company, 2 open jobs, Brooklyn/ })
     expect(document.querySelector('[data-company-location-point="exact-company"]')).not.toBeNull()
     expect(document.querySelector('[data-company-location-point="centroid-company"]')).toBeNull()
   })

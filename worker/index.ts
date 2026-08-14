@@ -1,14 +1,16 @@
-import {
-  publishFinalizedRunAndSchedulePlaceRefresh,
-  schedulePendingPlaceRefresh,
-} from './feed/finalize'
+import { publishFinalizedRunOnly } from './feed/finalize'
 import {
   handleFeedRequest,
   handleHealthRequest,
   handleRefreshRequest,
 } from './feed/routes'
-import { scheduleRefreshAndPlaces } from './places/run'
 import { consumeRefreshBatch } from './refresh/consumer'
+import {
+  reconcileOfficeAnchorResearchRuns,
+  type OfficeAnchorResearchEnvironment,
+} from './research/run'
+import { handleOfficeAnchorResearchRequest } from './research/routes'
+import { startRefreshRun } from './refresh/run'
 import type { RefreshQueueMessage } from './refresh/message'
 
 export default {
@@ -27,6 +29,13 @@ export default {
       return handleHealthRequest(request)
     }
 
+    if (pathname.startsWith('/api/local/office-anchor-research/')) {
+      return handleOfficeAnchorResearchRequest(
+        request,
+        env as Env & OfficeAnchorResearchEnvironment & { OFFICE_ANCHOR_RESEARCH_TOKEN?: string },
+      )
+    }
+
     if (pathname.startsWith('/api/')) {
       return Response.json({ error: 'Not found' }, { status: 404 })
     }
@@ -36,12 +45,14 @@ export default {
 
   async queue(batch, env) {
     await consumeRefreshBatch(batch, env, {
-      publishFinalizedRun: (runId) => publishFinalizedRunAndSchedulePlaceRefresh(env, runId),
-      resumeTerminalRun: () => schedulePendingPlaceRefresh(env).then(() => undefined),
+      publishFinalizedRun: (runId) => publishFinalizedRunOnly(env, runId),
     })
   },
 
   scheduled(_controller, env, context) {
-    scheduleRefreshAndPlaces(env, context)
+    context.waitUntil(startRefreshRun(env, 'scheduled').then(() => undefined))
+    context.waitUntil(
+      reconcileOfficeAnchorResearchRuns(env as Env & OfficeAnchorResearchEnvironment).then(() => undefined),
+    )
   },
 } satisfies ExportedHandler<Env, RefreshQueueMessage>

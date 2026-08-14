@@ -5,10 +5,10 @@ import {
 import { classifyNycLocation } from '../../src/data/job-boards/location'
 import type { BoardSnapshot } from '../../src/data/job-boards/types'
 import { assertBoardSnapshot } from '../../src/data/job-boards/validation'
-import type { ApprovedEmployer, LocationOverride } from '../../src/data/registry/types'
 import { classifyRole } from '../../src/data/roles/classifier'
 import type { BoardConfig, Company } from '../../src/data/types'
-import type { ClassifiedJob, SanitizedBoardError } from '../db/types'
+import type { LocationOverride } from '../../src/data/company-seed/types'
+import type { ClassifiedJob, CompanySourceSnapshot, SanitizedBoardError } from '../db/types'
 
 export const BOARD_OPERATION_DEADLINE_MS = 15_000
 export const LEVER_PACING_MS = 1_000
@@ -28,7 +28,7 @@ export type FetchBoard = (
   locationOverrides?: readonly LocationOverride[],
 ) => Promise<BoardSnapshot>
 
-export type FetchedApprovedBoard = {
+export type FetchedCompanySourceBoard = {
   snapshot: BoardSnapshot
   classifiedJobs: ClassifiedJob[]
 }
@@ -62,23 +62,19 @@ const defaultScheduler: OperationScheduler = {
   },
 }
 
-export function companyFromApprovedEmployer(employer: ApprovedEmployer): Company {
+export function companyFromCompanySourceSnapshot(employer: CompanySourceSnapshot): Company {
   return {
     id: employer.id,
     name: employer.name,
     domain: employer.domain,
     logoPath: employer.logo?.path,
-    location: {
-      state: 'anchored',
-      office: {
-        ...employer.anchor,
-        evidenceDate: employer.anchor.reviewedAt,
-      },
-    },
+    location: employer.anchor
+      ? { state: 'anchored', office: employer.anchor }
+      : { state: 'unanchored' },
   }
 }
 
-export function boardConfigFromApprovedEmployer(employer: ApprovedEmployer): BoardConfig {
+export function boardConfigFromCompanySourceSnapshot(employer: CompanySourceSnapshot): BoardConfig {
   switch (employer.board.provider) {
     case 'greenhouse':
       return { provider: 'greenhouse', boardToken: employer.board.boardToken }
@@ -98,10 +94,10 @@ export function providerJobIdFromNormalizedJobId(jobId: string, cacheKey: string
 }
 
 function normalizeAndClassify(
-  employer: ApprovedEmployer,
+  employer: CompanySourceSnapshot,
   config: BoardConfig,
   value: BoardSnapshot,
-): FetchedApprovedBoard {
+): FetchedCompanySourceBoard {
   const snapshot = assertBoardSnapshot(value)
   const identity = getBoardIdentity(config)
   if (
@@ -109,7 +105,7 @@ function normalizeAndClassify(
     snapshot.provider !== config.provider ||
     snapshot.cacheKey !== identity.cacheKey
   ) {
-    throw new Error('Normalized board snapshot identity does not match the approved employer')
+    throw new Error('Normalized board snapshot identity does not match the company source')
   }
 
   const jobs = snapshot.jobs.flatMap((job) => {
@@ -163,20 +159,20 @@ function validationFailure(): BoardOperationFailure {
   })
 }
 
-export async function fetchApprovedBoard(
-  employer: ApprovedEmployer,
+export async function fetchCompanySourceBoard(
+  employer: CompanySourceSnapshot,
   outerSignal: AbortSignal,
   options: {
     fetchBoard?: FetchBoard
     scheduler?: OperationScheduler
   } = {},
-): Promise<FetchedApprovedBoard> {
+): Promise<FetchedCompanySourceBoard> {
   if (outerSignal.aborted) throw new RefreshOperationInterrupted()
 
   const scheduler = options.scheduler ?? defaultScheduler
   const fetchBoard = options.fetchBoard ?? fetchNormalizedBoard
-  const config = boardConfigFromApprovedEmployer(employer)
-  const company = companyFromApprovedEmployer(employer)
+  const config = boardConfigFromCompanySourceSnapshot(employer)
+  const company = companyFromCompanySourceSnapshot(employer)
   const controller = new AbortController()
   let timedOut = false
   const onOuterAbort = (): void => controller.abort()
@@ -192,7 +188,7 @@ export async function fetchApprovedBoard(
     rejectDeadline(deadlineFailure())
   }, BOARD_OPERATION_DEADLINE_MS)
 
-  const operation = (async (): Promise<FetchedApprovedBoard> => {
+  const operation = (async (): Promise<FetchedCompanySourceBoard> => {
     if (config.provider === 'lever') {
       await scheduler.wait(LEVER_PACING_MS, controller.signal)
     }

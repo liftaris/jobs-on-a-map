@@ -7,6 +7,7 @@
     "noUnusedParameters": true
   },
   "include": [
+    "research-worker/**/*.d.ts",
     "research-worker/**/*.ts",
     "research-worker/worker-configuration.d.ts"
   ]

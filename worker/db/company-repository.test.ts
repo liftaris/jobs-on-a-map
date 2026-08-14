@@ -1,7 +1,6 @@
 import { env } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
 
-import { approvedEmployerRegistry } from '../../src/data/approved-employer-registry'
 import {
   getCompanyAnchor,
   getCompanySource,
@@ -12,7 +11,6 @@ import {
   setRuntimeCompanySuppressed,
   upsertCompanySource,
 } from './company-repository'
-import { replaceEmployerRegistry } from './registry-repository'
 
 const T0 = '2026-08-13T12:00:00.000Z'
 const T1 = '2026-08-13T12:01:00.000Z'
@@ -59,19 +57,34 @@ function resolve(
 }
 
 async function insertObservedJob(companyId: string): Promise<void> {
+  await upsertCompanySource(env.DB, {
+    companyId,
+    adapterId: 'greenhouse',
+    sourceKey: 'merge-board',
+    sourceConfig: {
+      sourceUrl: 'https://boards.greenhouse.io/merge-board',
+      verifiedAt: '2026-08-13',
+    },
+    observedAt: T0,
+  })
+  const company = await getRuntimeCompany(env.DB, companyId)
+  if (company === null) throw new Error(`Missing company ${companyId}`)
+  const source = await getCompanySource(env.DB, 'greenhouse', 'merge-board')
+  if (source === null) throw new Error('Missing merge source')
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO refresh_runs (
-         id, registry_version, source, state, expected_count, settled_count,
+         id, source, state, expected_count, settled_count,
          successful_count, failed_count, created_at, started_at, completed_at
-       ) VALUES ('merge-run', 'merge-registry', 'test', 'completed', 1, 1, 1, 0, ?, ?, ?)`,
+       ) VALUES ('merge-run', 'test', 'completed', 1, 1, 1, 0, ?, ?, ?)`,
     ).bind(T0, T0, T1),
     env.DB.prepare(
       `INSERT INTO board_runs (
-         run_id, company_id, sequence, provider, board_id, state, attempt_count,
+         run_id, company_id, sequence, company_revision, source_revision,
+         provider, board_id, state, attempt_count,
          started_at, finished_at, fetched_at, job_count
-       ) VALUES ('merge-run', ?, 1, 'greenhouse', 'merge-board', 'succeeded', 1, ?, ?, ?, 1)`,
-    ).bind(companyId, T0, T1, T1),
+       ) VALUES ('merge-run', ?, 1, ?, 1, 'greenhouse', 'merge-board', 'succeeded', 1, ?, ?, ?, 1)`,
+    ).bind(companyId, company.revision, T0, T1, T1),
     env.DB.prepare(
       `INSERT INTO jobs (
          id, company_id, provider, board_id, title, location_label, team, department,
@@ -484,32 +497,4 @@ describe('D1 dynamic company repository', () => {
     ).toEqual({ status: 'rejected', reason: 'invalid-target' })
   })
 
-  it('keeps runtime-only companies when seed baseline data is upserted again', async () => {
-    const dynamic = await resolve('fake-a', 'runtime-only', 'Runtime Only', null, 'company-runtime')
-    const [exact, centroid] = [
-      approvedEmployerRegistry.find(({ anchor }) => anchor.kind === 'exact')!,
-      approvedEmployerRegistry.find(({ anchor }) => anchor.kind === 'borough-centroid')!,
-    ]
-
-    await replaceEmployerRegistry(env.DB, [exact, centroid], 'seed-baseline', '2026-08-13')
-
-    expect(await getRuntimeCompany(env.DB, dynamic.company.id)).toEqual(dynamic.company)
-    expect(await listCompanySourceAliases(env.DB, dynamic.company.id)).toHaveLength(1)
-    expect(await getCompanyAnchor(env.DB, exact.id)).toMatchObject({
-      companyId: exact.id,
-      kind: exact.anchor.kind,
-      address: exact.anchor.address,
-      latitude: exact.anchor.latitude,
-      longitude: exact.anchor.longitude,
-      source: 'seed',
-    })
-    expect(await getCompanyAnchor(env.DB, centroid.id)).toMatchObject({
-      companyId: centroid.id,
-      kind: centroid.anchor.kind,
-      address: centroid.anchor.address,
-      latitude: centroid.anchor.latitude,
-      longitude: centroid.anchor.longitude,
-      source: 'seed',
-    })
-  })
 })

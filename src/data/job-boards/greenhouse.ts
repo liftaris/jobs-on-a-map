@@ -1,5 +1,5 @@
 import type { Company, Job } from '../types'
-import type { LocationOverride } from '../registry/types'
+import type { LocationOverride } from '../company-seed/types'
 import { classifyNycLocation } from './location'
 import type { BoardAdapter, BoardSnapshot, GreenhouseBoardConfig } from './types'
 import {

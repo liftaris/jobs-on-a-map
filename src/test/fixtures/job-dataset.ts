@@ -66,19 +66,7 @@ const companies: Company[] = [
     name: 'Mixpanel',
     domain: 'mixpanel.example',
     logoPath: '/logos/mixpanel.png',
-    location: {
-      state: 'anchored',
-      office: {
-        kind: 'borough-centroid',
-        confidence: 'borough',
-        label: 'Fixture outer-borough office',
-        address: null,
-        borough: 'queens',
-        latitude: 40.7493,
-        longitude: -73.82,
-        evidenceDate: FIXTURE_CAPTURED_AT,
-      },
-    },
+    location: { state: 'unanchored' },
   },
   {
     id: 'axiom-systems',

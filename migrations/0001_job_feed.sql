@@ -1,7 +1,109 @@
--- D1 enables foreign-key enforcement for Worker databases. Keep it enabled for
--- local CLI use too: repository batches rely on the foreign keys below rolling
--- back the whole transition when a relationship is invalid.
+-- Canonical pre-release D1 baseline. There is no deployed upgrade path.
 PRAGMA foreign_keys = ON;
+
+CREATE TABLE companies (
+  id TEXT PRIMARY KEY NOT NULL CHECK (length(id) > 0),
+  display_name TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 255),
+  canonical_domain TEXT CHECK (
+    canonical_domain IS NULL OR (
+      length(canonical_domain) BETWEEN 3 AND 253 AND
+      canonical_domain = lower(canonical_domain) AND
+      canonical_domain = trim(canonical_domain) AND
+      instr(canonical_domain, '.') > 1 AND
+      canonical_domain NOT GLOB '*[/:@]*' AND
+      canonical_domain NOT LIKE '.%' AND
+      canonical_domain NOT LIKE '%.'
+    )
+  ),
+  logo_json TEXT CHECK (logo_json IS NULL OR json_valid(logo_json)),
+  status TEXT NOT NULL CHECK (status IN ('active', 'merged', 'suppressed')),
+  first_seen_at TEXT NOT NULL CHECK (first_seen_at GLOB '????-??-??T??:??:??*Z'),
+  last_seen_at TEXT NOT NULL CHECK (last_seen_at GLOB '????-??-??T??:??:??*Z'),
+  created_by_adapter TEXT NOT NULL CHECK (length(created_by_adapter) BETWEEN 1 AND 128),
+  merged_into_company_id TEXT,
+  seed_sequence INTEGER CHECK (
+    seed_sequence IS NULL OR (typeof(seed_sequence) = 'integer' AND seed_sequence >= 1)
+  ),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (typeof(revision) = 'integer' AND revision >= 1),
+  FOREIGN KEY (merged_into_company_id) REFERENCES companies(id),
+  CHECK (first_seen_at <= last_seen_at),
+  CHECK (
+    (status = 'merged' AND merged_into_company_id IS NOT NULL AND merged_into_company_id <> id) OR
+    (status IN ('active', 'suppressed') AND merged_into_company_id IS NULL)
+  )
+);
+
+CREATE UNIQUE INDEX companies_canonical_domain_unique
+  ON companies (canonical_domain)
+  WHERE canonical_domain IS NOT NULL;
+
+CREATE INDEX companies_status_order
+  ON companies (status, seed_sequence, id);
+
+CREATE TABLE company_source_aliases (
+  adapter_id TEXT NOT NULL CHECK (length(adapter_id) BETWEEN 1 AND 128),
+  source_employer_id TEXT NOT NULL CHECK (length(source_employer_id) BETWEEN 1 AND 255),
+  company_id TEXT NOT NULL,
+  observed_name TEXT NOT NULL CHECK (length(observed_name) BETWEEN 1 AND 255),
+  observed_domain TEXT CHECK (observed_domain IS NULL OR length(observed_domain) BETWEEN 3 AND 253),
+  first_seen_at TEXT NOT NULL CHECK (first_seen_at GLOB '????-??-??T??:??:??*Z'),
+  last_seen_at TEXT NOT NULL CHECK (last_seen_at GLOB '????-??-??T??:??:??*Z'),
+  PRIMARY KEY (adapter_id, source_employer_id),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE RESTRICT,
+  CHECK (first_seen_at <= last_seen_at)
+) WITHOUT ROWID;
+
+CREATE INDEX company_source_aliases_company
+  ON company_source_aliases (company_id, adapter_id, source_employer_id);
+
+CREATE TABLE company_sources (
+  adapter_id TEXT NOT NULL CHECK (length(adapter_id) BETWEEN 1 AND 128),
+  source_key TEXT NOT NULL CHECK (length(source_key) BETWEEN 1 AND 255),
+  company_id TEXT NOT NULL,
+  source_config_json TEXT NOT NULL CHECK (json_valid(source_config_json)),
+  status TEXT NOT NULL CHECK (status IN ('active', 'disabled')),
+  first_seen_at TEXT NOT NULL CHECK (first_seen_at GLOB '????-??-??T??:??:??*Z'),
+  last_seen_at TEXT NOT NULL CHECK (last_seen_at GLOB '????-??-??T??:??:??*Z'),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (typeof(revision) = 'integer' AND revision >= 1),
+  PRIMARY KEY (adapter_id, source_key),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE RESTRICT,
+  CHECK (first_seen_at <= last_seen_at)
+) WITHOUT ROWID;
+
+CREATE INDEX company_sources_company
+  ON company_sources (company_id, status, adapter_id, source_key);
+
+-- Temporary direct-ATS scope: Stage 0/this phase supports one active board
+-- source per company. Dynamic multi-source fan-out waits for Stage 1.
+CREATE UNIQUE INDEX company_sources_one_active_per_company
+  ON company_sources (company_id)
+  WHERE status = 'active';
+
+CREATE TRIGGER company_sources_revision_after_update
+AFTER UPDATE OF company_id, source_config_json, status ON company_sources
+WHEN NEW.company_id IS NOT OLD.company_id
+  OR NEW.source_config_json IS NOT OLD.source_config_json
+  OR NEW.status IS NOT OLD.status
+BEGIN
+  UPDATE company_sources
+  SET revision = OLD.revision + 1
+  WHERE adapter_id = NEW.adapter_id AND source_key = NEW.source_key;
+END;
+
+CREATE TABLE company_anchors (
+  company_id TEXT PRIMARY KEY NOT NULL,
+  kind TEXT NOT NULL CHECK (kind = 'exact'),
+  confidence TEXT NOT NULL CHECK (confidence IN ('verified', 'corroborated', 'likely')),
+  label TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 255),
+  address TEXT NOT NULL CHECK (length(address) BETWEEN 1 AND 500),
+  borough TEXT NOT NULL CHECK (borough IN ('manhattan', 'brooklyn', 'queens', 'bronx', 'staten-island')),
+  latitude REAL NOT NULL CHECK (latitude BETWEEN 40.49 AND 40.93),
+  longitude REAL NOT NULL CHECK (longitude BETWEEN -74.27 AND -73.68),
+  evidence_json TEXT NOT NULL CHECK (json_valid(evidence_json)),
+  source TEXT NOT NULL CHECK (source IN ('seed', 'manual')),
+  reviewed_at TEXT NOT NULL CHECK (reviewed_at GLOB '????-??-??'),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE RESTRICT
+) WITHOUT ROWID;
 
 CREATE TABLE refresh_runs (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) > 0),
@@ -33,8 +135,6 @@ CREATE TABLE refresh_runs (
   CHECK (state != 'partial' OR (settled_count = expected_count AND failed_count > 0))
 );
 
--- A constant expression plus a partial predicate is a durable cross-request
--- mutex: at most one refresh may be queued, running, or finalizing.
 CREATE UNIQUE INDEX refresh_runs_one_active
   ON refresh_runs ((1))
   WHERE state IN ('queued', 'running', 'finalizing');
@@ -47,6 +147,8 @@ CREATE TABLE board_runs (
   run_id TEXT NOT NULL,
   company_id TEXT NOT NULL CHECK (length(company_id) > 0),
   sequence INTEGER NOT NULL CHECK (sequence >= 1),
+  company_revision INTEGER NOT NULL CHECK (company_revision >= 1),
+  source_revision INTEGER NOT NULL CHECK (source_revision >= 1),
   provider TEXT NOT NULL CHECK (provider IN ('greenhouse', 'ashby', 'lever')),
   board_id TEXT NOT NULL CHECK (length(board_id) > 0),
   state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'succeeded', 'failed')),
@@ -65,6 +167,8 @@ CREATE TABLE board_runs (
   PRIMARY KEY (run_id, company_id),
   UNIQUE (run_id, sequence),
   FOREIGN KEY (run_id) REFERENCES refresh_runs(id) ON DELETE CASCADE,
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE RESTRICT,
+  FOREIGN KEY (provider, board_id) REFERENCES company_sources(adapter_id, source_key) ON DELETE RESTRICT,
   CHECK (
     (state = 'queued' AND claim_token IS NULL AND lease_expires_at IS NULL AND started_at IS NULL AND finished_at IS NULL AND fetched_at IS NULL AND job_count IS NULL AND error_code IS NULL AND error_message IS NULL) OR
     (state = 'running' AND attempt_count > 0 AND claim_token IS NOT NULL AND lease_expires_at IS NOT NULL AND started_at IS NOT NULL AND finished_at IS NULL AND fetched_at IS NULL AND job_count IS NULL AND error_code IS NULL AND error_message IS NULL) OR
@@ -76,17 +180,50 @@ CREATE TABLE board_runs (
 CREATE INDEX board_runs_progress
   ON board_runs (run_id, state, sequence);
 
+CREATE TABLE refresh_run_dispatch (
+  run_id TEXT PRIMARY KEY NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('pending', 'sending', 'sent')),
+  claim_token TEXT CHECK (claim_token IS NULL OR length(claim_token) > 0),
+  lease_expires_at TEXT CHECK (lease_expires_at IS NULL OR lease_expires_at GLOB '????-??-??T??:??:??*Z'),
+  dispatched_at TEXT CHECK (dispatched_at IS NULL OR dispatched_at GLOB '????-??-??T??:??:??*Z'),
+  FOREIGN KEY (run_id) REFERENCES refresh_runs(id) ON DELETE CASCADE,
+  CHECK (
+    (state = 'pending' AND claim_token IS NULL AND lease_expires_at IS NULL AND dispatched_at IS NULL) OR
+    (state = 'sending' AND claim_token IS NOT NULL AND lease_expires_at IS NOT NULL AND dispatched_at IS NULL) OR
+    (state = 'sent' AND claim_token IS NULL AND lease_expires_at IS NULL AND dispatched_at IS NOT NULL)
+  )
+) WITHOUT ROWID;
+
+CREATE TRIGGER refresh_run_dispatch_after_refresh_run_insert
+AFTER INSERT ON refresh_runs
+BEGIN
+  INSERT INTO refresh_run_dispatch (run_id, state, claim_token, lease_expires_at, dispatched_at)
+  VALUES (NEW.id, 'pending', NULL, NULL, NULL);
+END;
+
+CREATE TABLE refresh_queue_outbox (
+  run_id TEXT NOT NULL,
+  company_id TEXT NOT NULL CHECK (length(company_id) > 0),
+  sequence INTEGER NOT NULL CHECK (typeof(sequence) = 'integer' AND sequence >= 1),
+  sent_at TEXT CHECK (sent_at IS NULL OR sent_at GLOB '????-??-??T??:??:??*Z'),
+  PRIMARY KEY (run_id, company_id),
+  UNIQUE (run_id, sequence),
+  FOREIGN KEY (run_id, company_id) REFERENCES board_runs(run_id, company_id) ON DELETE CASCADE
+) WITHOUT ROWID;
+
+CREATE INDEX refresh_queue_outbox_unsent
+  ON refresh_queue_outbox (run_id, sequence, company_id)
+  WHERE sent_at IS NULL;
+
+CREATE TRIGGER refresh_queue_outbox_after_board_run_insert
+AFTER INSERT ON board_runs
+BEGIN
+  INSERT INTO refresh_queue_outbox (run_id, company_id, sequence, sent_at)
+  VALUES (NEW.run_id, NEW.company_id, NEW.sequence, NULL);
+END;
+
 CREATE TABLE board_state (
   company_id TEXT PRIMARY KEY NOT NULL CHECK (length(company_id) > 0),
-  sequence INTEGER NOT NULL CHECK (sequence >= 1),
-  company_name TEXT NOT NULL CHECK (length(company_name) > 0),
-  company_domain TEXT NOT NULL CHECK (length(company_domain) > 0),
-  logo_path TEXT NOT NULL CHECK (length(logo_path) > 0),
-  office_label TEXT NOT NULL CHECK (length(office_label) > 0),
-  office_address TEXT NOT NULL CHECK (length(office_address) > 0),
-  office_borough TEXT NOT NULL CHECK (office_borough IN ('manhattan', 'brooklyn', 'queens', 'bronx', 'staten-island')),
-  office_latitude REAL NOT NULL CHECK (office_latitude BETWEEN -90 AND 90),
-  office_longitude REAL NOT NULL CHECK (office_longitude BETWEEN -180 AND 180),
   provider TEXT NOT NULL CHECK (provider IN ('greenhouse', 'ashby', 'lever')),
   board_id TEXT NOT NULL CHECK (length(board_id) > 0),
   last_attempt_run_id TEXT NOT NULL,
@@ -98,12 +235,13 @@ CREATE TABLE board_state (
   ),
   last_error_message TEXT CHECK (last_error_message IS NULL OR length(last_error_message) <= 1000),
   last_good_run_id TEXT,
-  last_good_provider TEXT CHECK (
-    last_good_provider IS NULL OR last_good_provider IN ('greenhouse', 'ashby', 'lever')
-  ),
+  last_good_provider TEXT CHECK (last_good_provider IS NULL OR last_good_provider IN ('greenhouse', 'ashby', 'lever')),
   last_good_board_id TEXT CHECK (last_good_board_id IS NULL OR length(last_good_board_id) > 0),
   last_good_fetched_at TEXT CHECK (last_good_fetched_at IS NULL OR last_good_fetched_at GLOB '????-??-??T??:??:??*Z'),
   last_good_job_count INTEGER CHECK (last_good_job_count IS NULL OR last_good_job_count >= 0),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE RESTRICT,
+  FOREIGN KEY (provider, board_id) REFERENCES company_sources(adapter_id, source_key) ON DELETE RESTRICT,
+  FOREIGN KEY (last_good_provider, last_good_board_id) REFERENCES company_sources(adapter_id, source_key) ON DELETE RESTRICT,
   FOREIGN KEY (last_attempt_run_id, company_id) REFERENCES board_runs(run_id, company_id),
   FOREIGN KEY (last_good_run_id, company_id) REFERENCES board_runs(run_id, company_id),
   CHECK (
@@ -111,20 +249,10 @@ CREATE TABLE board_state (
     (last_outcome = 'failed' AND last_error_code IS NOT NULL)
   ),
   CHECK (
-    (
-      last_good_run_id IS NULL AND last_good_provider IS NULL AND
-      last_good_board_id IS NULL AND last_good_fetched_at IS NULL AND
-      last_good_job_count IS NULL
-    ) OR
-    (
-      last_good_run_id IS NOT NULL AND last_good_provider IS NOT NULL AND
-      last_good_board_id IS NOT NULL AND last_good_fetched_at IS NOT NULL AND
-      last_good_job_count IS NOT NULL
-    )
+    (last_good_run_id IS NULL AND last_good_provider IS NULL AND last_good_board_id IS NULL AND last_good_fetched_at IS NULL AND last_good_job_count IS NULL) OR
+    (last_good_run_id IS NOT NULL AND last_good_provider IS NOT NULL AND last_good_board_id IS NOT NULL AND last_good_fetched_at IS NOT NULL AND last_good_job_count IS NOT NULL)
   )
 );
-
-CREATE INDEX board_state_sequence ON board_state (sequence, company_id);
 
 CREATE TABLE jobs (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) > 0),
@@ -151,6 +279,8 @@ CREATE TABLE jobs (
   last_seen_at TEXT NOT NULL CHECK (last_seen_at GLOB '????-??-??T??:??:??*Z'),
   active INTEGER NOT NULL CHECK (active IN (0, 1)),
   UNIQUE (id, company_id),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE RESTRICT,
+  FOREIGN KEY (provider, board_id) REFERENCES company_sources(adapter_id, source_key) ON DELETE RESTRICT,
   CHECK ((role_eligible = 1 AND role_family IS NOT NULL) OR (role_eligible = 0 AND role_family IS NULL)),
   CHECK (first_seen_at <= last_seen_at)
 );
@@ -188,3 +318,116 @@ CREATE TABLE publication_state (
     (current_kv_key IS NOT NULL AND current_schema_version IS NOT NULL AND current_run_id IS NOT NULL AND generated_at IS NOT NULL)
   )
 );
+
+CREATE TABLE office_anchor_research_runs (
+  id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 100),
+  company_id TEXT NOT NULL CHECK (length(company_id) > 0),
+  company_revision INTEGER NOT NULL CHECK (typeof(company_revision) = 'integer' AND company_revision >= 1),
+  input_fingerprint TEXT NOT NULL CHECK (
+    length(input_fingerprint) = 64 AND input_fingerprint NOT GLOB '*[^0-9a-f]*'
+  ),
+  state TEXT NOT NULL CHECK (
+    state IN (
+      'admitted', 'dispatching', 'running', 'cleanup-pending',
+      'pending-review', 'closed'
+    )
+  ),
+  terminal_code TEXT CHECK (
+    terminal_code IS NULL OR terminal_code IN (
+      'no-result', 'ambiguous', 'blocked', 'budget-exhausted',
+      'workflow-failed', 'invalid-result', 'stale-company'
+    )
+  ),
+  terminal_reason_code TEXT CHECK (
+    terminal_reason_code IS NULL OR terminal_reason_code IN (
+      'no-supported-source', 'conflicting-addresses', 'source-blocked',
+      'budget-exhausted', 'provider-unavailable', 'invalid-company-context',
+      'not-nyc'
+    )
+  ),
+  created_at TEXT NOT NULL CHECK (created_at GLOB '????-??-??T??:??:??*Z'),
+  updated_at TEXT NOT NULL CHECK (updated_at GLOB '????-??-??T??:??:??*Z'),
+  completed_at TEXT CHECK (completed_at IS NULL OR completed_at GLOB '????-??-??T??:??:??*Z'),
+  cleanup_verified_at TEXT CHECK (cleanup_verified_at IS NULL OR cleanup_verified_at GLOB '????-??-??T??:??:??*Z'),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE RESTRICT,
+  CHECK (created_at <= updated_at),
+  CHECK (completed_at IS NULL OR updated_at <= completed_at),
+  CHECK (
+    (state IN ('admitted', 'dispatching', 'running') AND terminal_code IS NULL AND terminal_reason_code IS NULL AND completed_at IS NULL AND cleanup_verified_at IS NULL) OR
+    (state = 'cleanup-pending' AND completed_at IS NULL AND cleanup_verified_at IS NULL) OR
+    (state = 'pending-review' AND terminal_code IS NULL AND terminal_reason_code IS NULL AND completed_at IS NOT NULL AND cleanup_verified_at IS NOT NULL) OR
+    (state = 'closed' AND terminal_code IS NOT NULL AND completed_at IS NOT NULL AND cleanup_verified_at IS NOT NULL)
+  )
+);
+
+CREATE INDEX office_anchor_research_runs_company_active
+  ON office_anchor_research_runs (company_id, created_at)
+  WHERE state IN ('admitted', 'dispatching', 'running', 'cleanup-pending');
+
+CREATE TABLE office_anchor_research_admissions (
+  run_id TEXT PRIMARY KEY NOT NULL CHECK (length(run_id) BETWEEN 1 AND 100),
+  company_id TEXT NOT NULL CHECK (length(company_id) > 0),
+  admitted_on TEXT NOT NULL CHECK (admitted_on GLOB '????-??-??'),
+  admission_slot INTEGER NOT NULL CHECK (typeof(admission_slot) = 'integer' AND admission_slot >= 1),
+  admitted_at TEXT NOT NULL CHECK (admitted_at GLOB '????-??-??T??:??:??*Z')
+) WITHOUT ROWID;
+
+CREATE INDEX office_anchor_research_admissions_day
+  ON office_anchor_research_admissions (admitted_on, run_id);
+
+CREATE UNIQUE INDEX office_anchor_research_admissions_day_slot
+  ON office_anchor_research_admissions (admitted_on, admission_slot);
+
+CREATE TABLE office_anchor_research_leases (
+  company_id TEXT PRIMARY KEY NOT NULL CHECK (length(company_id) > 0),
+  run_id TEXT NOT NULL CHECK (length(run_id) BETWEEN 1 AND 100),
+  lease_expires_at TEXT NOT NULL CHECK (lease_expires_at GLOB '????-??-??T??:??:??*Z'),
+  claimed_at TEXT NOT NULL CHECK (claimed_at GLOB '????-??-??T??:??:??*Z')
+) WITHOUT ROWID;
+
+CREATE INDEX office_anchor_research_leases_run
+  ON office_anchor_research_leases (run_id);
+
+CREATE TABLE office_anchor_research_dispatch (
+  run_id TEXT PRIMARY KEY NOT NULL CHECK (length(run_id) BETWEEN 1 AND 100),
+  state TEXT NOT NULL CHECK (state IN ('pending', 'sending', 'sent', 'canceled')),
+  claim_token TEXT CHECK (claim_token IS NULL OR length(claim_token) BETWEEN 1 AND 100),
+  lease_expires_at TEXT CHECK (lease_expires_at IS NULL OR lease_expires_at GLOB '????-??-??T??:??:??*Z'),
+  dispatched_at TEXT CHECK (dispatched_at IS NULL OR dispatched_at GLOB '????-??-??T??:??:??*Z'),
+  FOREIGN KEY (run_id) REFERENCES office_anchor_research_runs(id) ON DELETE RESTRICT,
+  CHECK (
+    (state = 'pending' AND claim_token IS NULL AND lease_expires_at IS NULL AND dispatched_at IS NULL) OR
+    (state = 'sending' AND claim_token IS NOT NULL AND lease_expires_at IS NOT NULL AND dispatched_at IS NULL) OR
+    (state = 'sent' AND claim_token IS NULL AND lease_expires_at IS NULL AND dispatched_at IS NOT NULL) OR
+    (state = 'canceled' AND claim_token IS NULL AND lease_expires_at IS NULL)
+  )
+) WITHOUT ROWID;
+
+CREATE TABLE office_anchor_research_proposals (
+  run_id TEXT PRIMARY KEY NOT NULL CHECK (length(run_id) BETWEEN 1 AND 100),
+  company_id TEXT NOT NULL CHECK (length(company_id) > 0),
+  address TEXT NOT NULL CHECK (length(address) BETWEEN 1 AND 500),
+  claimed_confidence TEXT NOT NULL CHECK (claimed_confidence IN ('likely', 'corroborated', 'verified')),
+  proposed_at TEXT NOT NULL CHECK (proposed_at GLOB '????-??-??T??:??:??*Z'),
+  FOREIGN KEY (run_id) REFERENCES office_anchor_research_runs(id) ON DELETE RESTRICT,
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE RESTRICT
+) WITHOUT ROWID;
+
+CREATE TABLE office_anchor_research_proposal_evidence (
+  proposal_run_id TEXT NOT NULL CHECK (length(proposal_run_id) BETWEEN 1 AND 100),
+  sequence INTEGER NOT NULL CHECK (sequence BETWEEN 1 AND 3),
+  evidence_id TEXT NOT NULL CHECK (length(evidence_id) BETWEEN 1 AND 128),
+  url TEXT NOT NULL CHECK (substr(url, 1, 8) = 'https://' AND length(url) <= 2048),
+  source_domain TEXT NOT NULL CHECK (
+    length(source_domain) BETWEEN 3 AND 253 AND
+    source_domain = lower(source_domain) AND
+    source_domain = trim(source_domain) AND
+    instr(source_domain, '.') > 1 AND
+    source_domain NOT GLOB '*[/:@]*' AND
+    source_domain NOT LIKE '.%' AND
+    source_domain NOT LIKE '%.'
+  ),
+  PRIMARY KEY (proposal_run_id, sequence),
+  UNIQUE (proposal_run_id, evidence_id),
+  FOREIGN KEY (proposal_run_id) REFERENCES office_anchor_research_proposals(run_id) ON DELETE RESTRICT
+) WITHOUT ROWID;

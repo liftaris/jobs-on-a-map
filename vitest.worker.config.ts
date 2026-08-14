@@ -10,6 +10,9 @@ export default defineConfig({
       wrangler: { configPath: './wrangler.jsonc' },
       miniflare: {
         bindings: { TEST_MIGRATIONS: migrations },
+        serviceBindings: {
+          OFFICE_ANCHOR_RESEARCH: () => Response.json({ error: 'test research service stub' }, { status: 501 }),
+        },
       },
     }),
   ],

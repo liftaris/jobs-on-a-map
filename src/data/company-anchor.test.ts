@@ -26,29 +26,11 @@ const exact = (
   borough: 'manhattan',
 })
 
-const boroughCentroid: CompanyOffice = {
-  ...base,
-  kind: 'borough-centroid',
-  confidence: 'borough',
-  address: null,
-  borough: 'manhattan',
-}
-
-const cityCentroid: CompanyOffice = {
-  ...base,
-  kind: 'city-centroid',
-  confidence: 'city',
-  address: null,
-  borough: null,
-}
-
 describe('companyAnchorLabel', () => {
   it.each<[CompanyOffice, string]>([
     [exact('verified'), 'Office Address'],
     [exact('corroborated'), 'Office Address'],
     [exact('likely'), 'Likely Office Address'],
-    [boroughCentroid, 'Location'],
-    [cityCentroid, 'Location'],
   ])('labels $kind / $confidence as %s', (office, expected) => {
     expect(companyAnchorLabel({ ...company, location: { state: 'anchored', office } })).toBe(expected)
   })

@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useState } from 'react'
 
 import { LazyImportErrorBoundary } from '@/components/lazy-import-error-boundary'
 import { Button } from '@/components/ui/button'
-import type { ResolvedJobMapProps } from './resolved-job-map'
+import type { JobMapFeatureProps } from './job-map-feature'
 import { loadJobMapFeature, resetJobMapFeature } from './job-map-feature-loader'
 import { MapError } from './map-error'
 
@@ -19,7 +19,7 @@ function renderMapFeatureLoadError(error: Error, onRetry: () => void) {
   )
 }
 
-export function JobMapFeatureBoundary(props: ResolvedJobMapProps) {
+export function JobMapFeatureBoundary(props: JobMapFeatureProps) {
   const [attempt, setAttempt] = useState(0)
   const [LazyJobMapFeature, setLazyJobMapFeature] = useState(() => lazy(loadJobMapFeature))
   const retry = useCallback(() => {

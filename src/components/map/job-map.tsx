@@ -22,7 +22,7 @@ import MinusIcon from 'lucide-react/dist/esm/icons/minus.mjs'
 import PlusIcon from 'lucide-react/dist/esm/icons/plus.mjs'
 
 import { Button } from '@/components/ui/button'
-import type { CompanyOffice, AnchoredCompanyWithJobs } from '@/data/types'
+import type { AnchoredCompanyWithJobs } from '@/data/types'
 import {
   buildIdentityMapNodes,
   type IdentityMapNode,
@@ -63,7 +63,7 @@ const TEST_VIEWPORT = { width: 800, height: 600 }
 const MARKER_POINT_GAP = 6
 const LOW_ZOOM_THRESHOLD = 12.5
 
-type JobMapProps = {
+export type JobMapProps = {
   groups: AnchoredCompanyWithJobs[]
   selectedCompanyId?: string
   detailCompanyId?: string
@@ -71,7 +71,6 @@ type JobMapProps = {
   onSelectCompany: (companyId: string) => void
   onClearCompany: () => void
   onHighlightCompany: (companyId?: string) => void
-  onResolveOffice?: (companyId: string, office: CompanyOffice, placeId: string) => void
   showViewModeControl?: boolean
   className?: string
 }
@@ -1099,5 +1098,3 @@ export function JobMap(props: JobMapProps) {
     </section>
   )
 }
-
-export type { JobMapProps }

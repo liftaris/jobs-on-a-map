@@ -1,8 +1,15 @@
 import type { BoardProvider, BoardSnapshot } from '../../src/data/job-boards/types'
+import type {
+  LocationOverride,
+  RepresentativeRole,
+  RoleOverride,
+} from '../../src/data/company-seed/types'
+import type { BoardConfig } from '../../src/data/types'
 import type { RoleDecision } from '../../src/data/roles/classifier'
 import type {
   JobSource,
   Company,
+  ExactCompanyOffice,
   NycBorough,
   RoleFamily,
   WorkplaceType,
@@ -48,11 +55,11 @@ export type CompanySource = {
 
 export type CompanyAnchor = {
   companyId: string
-  kind: 'exact' | 'borough-centroid' | 'city-centroid'
-  confidence: 'verified' | 'corroborated' | 'likely' | 'borough' | 'city'
+  kind: 'exact'
+  confidence: 'verified' | 'corroborated' | 'likely'
   label: string
-  address: string | null
-  borough: NycBorough | null
+  address: string
+  borough: NycBorough
   latitude: number
   longitude: number
   evidence: unknown
@@ -72,7 +79,6 @@ export type RefreshRunState =
 
 export type RefreshRun = {
   id: string
-  registryVersion: string
   source: RefreshSource
   state: RefreshRunState
   expectedCount: number
@@ -93,18 +99,18 @@ export type BoardRunClaim = {
 }
 
 export type BoardRunConsumerClaimOutcome =
-  | { status: 'claimed'; token: string; leaseExpiresAt: string }
-  | { status: 'busy'; leaseExpiresAt: string }
-  | { status: 'terminal' }
-  | { status: 'registry-drift' }
-  | { status: 'missing' }
+| { status: 'claimed'; token: string; leaseExpiresAt: string }
+| { status: 'busy'; leaseExpiresAt: string }
+| { status: 'terminal' }
+| { status: 'source-drift' }
+| { status: 'missing' }
 
-export type RegistryDriftCancellationResult =
-  | { status: 'cancelled' }
-  | { status: 'terminal' }
-  | { status: 'missing' }
+export type SourceDriftCancellationResult =
+| { status: 'cancelled' }
+| { status: 'terminal' }
+| { status: 'missing' }
 
-export type RefreshRunRegistryStatus = {
+export type RefreshRunSourceStatus = {
   state: RefreshRunState
   current: boolean
 }
@@ -138,7 +144,6 @@ export type PublicationMetadata = {
   generatedAt: string
   totalCompanies: number
   totalJobs: number
-  placeGeneration: number
 }
 
 export type PublicationState = {
@@ -199,4 +204,24 @@ export type ColdProgress = {
   run: RefreshRun
   boards: ColdBoardProgress[]
   hasMore: boolean
+}
+
+export type RuntimeBoardConfig = BoardConfig & {
+  sourceUrl: string
+  verifiedAt: string
+}
+
+export type CompanySourceSnapshot = {
+  sequence: number
+  id: string
+  name: string
+  domain: string
+  logo?: { path: string }
+  companyRevision: number
+  sourceRevision: number
+  board: RuntimeBoardConfig
+  representativeRole?: RepresentativeRole
+  locationOverrides: LocationOverride[]
+  roleOverrides: RoleOverride[]
+  anchor?: ExactCompanyOffice
 }

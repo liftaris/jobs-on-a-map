@@ -13,17 +13,11 @@ const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/
 const BLOCKED_FINAL_LABELS = new Set(['internal', 'invalid', 'local', 'localhost', 'test'])
 const COMPANY_STATUSES = new Set<RuntimeCompanyStatus>(['active', 'merged', 'suppressed'])
 const SOURCE_STATUSES = new Set<CompanySourceStatus>(['active', 'disabled'])
-const ANCHOR_KINDS = new Set<CompanyAnchor['kind']>([
-  'exact',
-  'borough-centroid',
-  'city-centroid',
-])
+const ANCHOR_KINDS = new Set<CompanyAnchor['kind']>(['exact'])
 const ANCHOR_CONFIDENCES = new Set<CompanyAnchor['confidence']>([
   'verified',
   'corroborated',
   'likely',
-  'borough',
-  'city',
 ])
 const BOROUGHS = new Set<NonNullable<CompanyAnchor['borough']>>([
   'manhattan',
@@ -231,11 +225,6 @@ function mapSource(value: Record<string, unknown>): CompanySource {
 }
 
 function mapAnchor(value: Record<string, unknown>): CompanyAnchor {
-  const boroughValue = nullableText(value.borough, 'company_anchors.borough')
-  const borough =
-    boroughValue === null
-      ? null
-      : enumValue(boroughValue, 'company_anchors.borough', BOROUGHS)
   return {
     companyId: text(value.company_id, 'company_anchors.company_id'),
     kind: enumValue(value.kind, 'company_anchors.kind', ANCHOR_KINDS),
@@ -245,8 +234,8 @@ function mapAnchor(value: Record<string, unknown>): CompanyAnchor {
       ANCHOR_CONFIDENCES,
     ),
     label: text(value.label, 'company_anchors.label'),
-    address: nullableText(value.address, 'company_anchors.address'),
-    borough,
+    address: text(value.address, 'company_anchors.address'),
+    borough: enumValue(text(value.borough, 'company_anchors.borough'), 'company_anchors.borough', BOROUGHS),
     latitude: number(value.latitude, 'company_anchors.latitude'),
     longitude: number(value.longitude, 'company_anchors.longitude'),
     evidence: json(value.evidence_json, 'company_anchors.evidence_json'),
@@ -610,11 +599,16 @@ export async function upsertCompanySource(
       input.companyId,
     )
     .run()
-  if (!result.success || result.meta.changes !== 1) {
-    throw new Error('Company source could not be stored')
-  }
+  if (!result.success) throw new Error('Company source could not be stored')
   const stored = await getCompanySource(db, input.adapterId, input.sourceKey)
-  if (stored === null) throw new Error('Company source was not stored')
+  if (
+    stored === null ||
+    stored.companyId !== input.companyId ||
+    stored.status !== status ||
+    JSON.stringify(stored.sourceConfig) !== sourceConfigJson
+  ) {
+    throw new Error('Company source was not stored')
+  }
   return stored
 }
 

@@ -152,33 +152,26 @@ describe('NDJSON feed validation', () => {
     }
   })
 
-  it('accepts centroid companies with an omitted or bounded opaque Place ID', () => {
+  it('rejects centroid anchors from the feed', () => {
     const centroid = companyRecord()
     Object.assign(centroid.company.location.office, {
       kind: 'borough-centroid',
       confidence: 'borough',
       address: null,
     })
-    expect(() => assertFeedStream([header(), centroid, completion()])).not.toThrow()
-
-    for (const officePlaceId of ['x', 'p'.repeat(255)]) {
-      const withPlaceId = structuredClone(centroid)
-      Object.assign(withPlaceId.company, { officePlaceId })
-      expect(() => assertFeedStream([header(), withPlaceId, completion()])).not.toThrow()
-    }
-
-    expect(company()).not.toHaveProperty('officePlaceId')
+    expect(() => assertFeedStream([header(), centroid, completion()])).toThrow(/kind must be exact/i)
   })
 
-  it('rejects a centroid with a street address', () => {
+  it('rejects a city centroid anchor from the feed', () => {
     const centroid = companyRecord()
     Object.assign(centroid.company.location.office, {
-      kind: 'borough-centroid',
-      confidence: 'borough',
-      address: '10 Test Street, Brooklyn, NY 11201',
+      kind: 'city-centroid',
+      confidence: 'city',
+      address: null,
+      borough: null,
     })
 
-    expect(() => assertFeedRecord(centroid)).toThrow(/address.*null/i)
+    expect(() => assertFeedRecord(centroid)).toThrow(/kind must be exact/i)
   })
 
   it.each([

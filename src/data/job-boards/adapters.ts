@@ -1,5 +1,5 @@
 import type { BoardConfig, Company } from '../types'
-import type { LocationOverride } from '../registry/types'
+import type { LocationOverride } from '../company-seed/types'
 import { ashbyAdapter } from './ashby'
 import { greenhouseAdapter } from './greenhouse'
 import { leverAdapter } from './lever'

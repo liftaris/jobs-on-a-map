@@ -144,7 +144,7 @@ export function expectCanonicalJobUrl(
   const employerDomain = expectString(companyDomain, 'Company domain').toLowerCase()
   const employerOwned = hostname === employerDomain || hostname.endsWith(`.${employerDomain}`)
   if (!employerOwned && !providerHosts.includes(hostname)) {
-    throw new Error(`${context} must use the approved employer or provider host`)
+    throw new Error(`${context} must use the company or provider host`)
   }
   return normalized
 }

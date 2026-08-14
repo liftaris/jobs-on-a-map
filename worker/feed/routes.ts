@@ -43,7 +43,7 @@ function feedHeaders(runId: string, generatedAt: string): Headers {
 }
 
 function emptyFeed(now: string): Response {
-  const runId = 'empty-registry'
+  const runId = 'empty-source-snapshot'
   const header: FeedHeader = {
     type: 'feed',
     schemaVersion: FEED_SCHEMA_VERSION,
@@ -140,7 +140,7 @@ export async function handleFeedRequest(
   let afterSequence: number
   if (continuation === null) {
     const started = await startRun(environment, 'request')
-    if (started.status === 'empty-registry') {
+    if (started.status === 'empty-source-snapshot') {
       return emptyFeed((dependencies.now ?? (() => new Date().toISOString()))())
     }
     runId = started.runId
@@ -175,7 +175,7 @@ export async function handleRefreshRequest(
   const startRun = dependencies.startRun ?? startRefreshRun
   const result = await startRun(environment, 'request')
   return Response.json(result, {
-    status: result.status === 'empty-registry' ? 200 : 202,
+    status: result.status === 'empty-source-snapshot' ? 200 : 202,
     headers: { 'Cache-Control': 'no-store' },
   })
 }

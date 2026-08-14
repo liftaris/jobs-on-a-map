@@ -41,6 +41,7 @@ export const officeAnchorInputSchema = z
 export type OfficeAnchorInput = z.infer<typeof officeAnchorInputSchema>
 
 const evidenceIdSchema = z.string().regex(evidenceIdPattern)
+const runIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/)
 
 export const officeAnchorReasonCodeSchema = z.enum([
   'no-supported-source',
@@ -51,6 +52,8 @@ export const officeAnchorReasonCodeSchema = z.enum([
   'invalid-company-context',
   'not-nyc',
 ])
+
+export type OfficeAnchorReasonCode = z.infer<typeof officeAnchorReasonCodeSchema>
 
 const candidateSchema = z
   .object({
@@ -95,3 +98,66 @@ export const officeAnchorModelOutputSchema = z.object({
 })
 
 export type OfficeAnchorModelOutput = z.infer<typeof officeAnchorModelOutputSchema>
+
+export const researchEvidenceReferenceSchema = z
+  .object({
+    evidenceId: evidenceIdSchema,
+    sourceDomain: z
+      .string()
+      .max(253)
+      .regex(canonicalDomainPattern, 'Domain must be a canonical lowercase hostname'),
+    url: httpsUrlSchema,
+  })
+  .strict()
+
+export type ResearchEvidenceReference = z.infer<typeof researchEvidenceReferenceSchema>
+
+export const researchStartResultSchema = z
+  .object({
+    runId: runIdSchema,
+    workflowId: runIdSchema,
+    state: z.enum(['started', 'existing']),
+  })
+  .strict()
+
+export type ResearchStartResult = z.infer<typeof researchStartResultSchema>
+
+export const researchTerminalCodeSchema = z.enum([
+  'no-result',
+  'ambiguous',
+  'blocked',
+  'budget-exhausted',
+  'workflow-failed',
+  'invalid-result',
+])
+
+export type ResearchTerminalCode = z.infer<typeof researchTerminalCodeSchema>
+
+export const researchServiceStatusSchema = z.discriminatedUnion('state', [
+  z.object({ runId: runIdSchema, state: z.enum(['queued', 'running', 'paused', 'waiting', 'waitingForPause']) }).strict(),
+  z.object({ runId: runIdSchema, state: z.literal('unknown') }).strict(),
+  z.object({
+    runId: runIdSchema,
+    state: z.literal('candidate'),
+    proposal: candidateSchema,
+    evidence: z.array(researchEvidenceReferenceSchema).min(1).max(3),
+  }).strict(),
+  z.object({
+    runId: runIdSchema,
+    state: z.literal('closed'),
+    terminalCode: researchTerminalCodeSchema,
+    reasonCode: officeAnchorReasonCodeSchema.optional(),
+  }).strict(),
+])
+
+export type ResearchServiceStatus = z.infer<typeof researchServiceStatusSchema>
+
+export const researchCleanupResultSchema = z
+  .object({
+    runId: runIdSchema,
+    state: z.literal('cleaned'),
+    verified: z.boolean(),
+  })
+  .strict()
+
+export type ResearchCleanupResult = z.infer<typeof researchCleanupResultSchema>

@@ -3,7 +3,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const CLIENT = path.join(ROOT, 'dist/client')
+const DIST = path.join(ROOT, 'dist')
+const CLIENT = path.join(DIST, 'client')
 const FORBIDDEN = [
   'Alpha Labs',
   'Beta Systems',
@@ -19,7 +20,6 @@ const FORBIDDEN = [
 const LAZY_FEATURE_SENTINELS = [
   'GMP_visgl_rgmlibrary',
   'Company markers could not be placed.',
-  'Place data attributions',
   'Google Places photos',
   'Aerial View lookup failed',
 ] as const
@@ -35,7 +35,21 @@ async function files(directory: string): Promise<string[]> {
   return nested.flat()
 }
 
-const emittedFiles = await files(CLIENT)
+const allEmittedFiles = await files(DIST)
+const privateEnvironmentArtifacts = allEmittedFiles.filter(
+  (file) => path.basename(file) === '.dev.vars' || path.basename(file).startsWith('.env.'),
+)
+if (privateEnvironmentArtifacts.length > 0) {
+  throw new Error(
+    `Production output contains private environment artifacts: ${privateEnvironmentArtifacts
+      .map((file) => path.relative(DIST, file))
+      .join(', ')}`,
+  )
+}
+
+const emittedFiles = allEmittedFiles.filter(
+  (file) => file === CLIENT || file.startsWith(`${CLIENT}${path.sep}`),
+)
 const artifactByPath = new Map(
   await Promise.all(
     emittedFiles.map(async (file) => [file, await readFile(file)] as const),

@@ -4,9 +4,9 @@ export type JobSource = 'greenhouse' | 'ashby' | 'lever' | 'company'
 
 export type NycBorough = 'manhattan' | 'brooklyn' | 'queens' | 'bronx' | 'staten-island'
 
-export type AnchorKind = 'exact' | 'borough-centroid' | 'city-centroid'
+export type AnchorKind = 'exact'
 
-export type AnchorConfidence = 'verified' | 'corroborated' | 'likely' | 'borough' | 'city'
+export type AnchorConfidence = 'verified' | 'corroborated' | 'likely'
 
 export type RoleFamily =
   | 'engineering'
@@ -32,26 +32,12 @@ type CompanyAnchorBase = {
 }
 
 export type CompanyOffice = CompanyAnchorBase &
-  (
-    | {
-        kind: 'exact'
-        confidence: 'verified' | 'corroborated' | 'likely'
-        address: string
-        borough: NycBorough
-      }
-    | {
-        kind: 'borough-centroid'
-        confidence: 'borough'
-        address: null
-        borough: NycBorough
-      }
-    | {
-        kind: 'city-centroid'
-        confidence: 'city'
-        address: null
-        borough: null
-      }
-  )
+  {
+    kind: 'exact'
+    confidence: 'verified' | 'corroborated' | 'likely'
+    address: string
+    borough: NycBorough
+  }
 
 export type CompanyLocation =
   | { state: 'unanchored' }
@@ -62,7 +48,6 @@ type CompanyBase = {
   name: string
   domain?: string
   logoPath?: string
-  officePlaceId?: string
   location: CompanyLocation
 }
 

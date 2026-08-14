@@ -1,6 +1,5 @@
 import type { BoardSnapshot } from '../../src/data/job-boards/types'
 import { assertBoardSnapshot } from '../../src/data/job-boards/validation'
-import type { ApprovedEmployer } from '../../src/data/registry/types'
 import type {
   CompanyOffice,
   Job,
@@ -22,13 +21,13 @@ import type {
   RefreshQueueOutboxRow,
   RefreshRun,
   RefreshRunDispatchClaim,
-  RefreshRunRegistryStatus,
+  RefreshRunSourceStatus,
   RefreshRunState,
   RefreshSource,
-  RegistryDriftCancellationResult,
+  SourceDriftCancellationResult,
   SanitizedBoardError,
+  CompanySourceSnapshot,
 } from './types'
-import { readActivePlaceIds } from '../places/repository'
 
 const REFRESH_SOURCES = ['request', 'scheduled', 'bootstrap', 'test'] as const
 const REFRESH_STATES = [
@@ -139,7 +138,6 @@ function enumValue<T extends string>(
 function mapRefreshRun(row: Record<string, unknown>): RefreshRun {
   return {
     id: stringField(row, 'id'),
-    registryVersion: stringField(row, 'registry_version'),
     source: enumValue<RefreshSource>(row, 'source', REFRESH_SOURCES),
     state: enumValue<RefreshRunState>(row, 'state', REFRESH_STATES),
     expectedCount: integerField(row, 'expected_count'),
@@ -190,45 +188,22 @@ function mapPublishableJob(row: Record<string, unknown>): PublishableJobRow {
 }
 
 function mapCompanyOffice(row: Record<string, unknown>): CompanyOffice {
-  const kind = stringField(row, 'anchor_kind')
   const base = {
     label: stringField(row, 'anchor_label'),
     latitude: numberField(row, 'anchor_latitude'),
     longitude: numberField(row, 'anchor_longitude'),
     evidenceDate: stringField(row, 'anchor_reviewed_at'),
   }
-  if (kind === 'exact') {
-    return {
-      ...base,
-      kind,
-      confidence: enumValue(
-        row,
-        'anchor_confidence',
-        ['verified', 'corroborated', 'likely'] as const,
-      ),
-      address: stringField(row, 'anchor_address'),
-      borough: enumValue<NycBorough>(row, 'anchor_borough', BOROUGHS),
-    }
+  if (stringField(row, 'anchor_kind') !== 'exact') {
+    throw new Error('Only exact company anchors are publishable')
   }
-  if (kind === 'borough-centroid') {
-    if (stringField(row, 'anchor_confidence') !== 'borough') {
-      throw new Error('Borough centroid confidence must be borough')
-    }
-    return {
-      ...base,
-      kind,
-      confidence: 'borough',
-      address: null,
-      borough: enumValue<NycBorough>(row, 'anchor_borough', BOROUGHS),
-    }
+  return {
+    ...base,
+    kind: 'exact',
+    confidence: enumValue(row, 'anchor_confidence', ['verified', 'corroborated', 'likely'] as const),
+    address: stringField(row, 'anchor_address'),
+    borough: enumValue<NycBorough>(row, 'anchor_borough', BOROUGHS),
   }
-  if (kind === 'city-centroid') {
-    if (stringField(row, 'anchor_confidence') !== 'city') {
-      throw new Error('City centroid confidence must be city')
-    }
-    return { ...base, kind, confidence: 'city', address: null, borough: null }
-  }
-  throw new Error(`Unsupported anchor kind: ${kind}`)
 }
 
 function mapColdBoard(row: Record<string, unknown>): ColdBoardProgress {
@@ -289,7 +264,7 @@ function assertNonNegativeInteger(value: number, name: string): void {
   }
 }
 
-function boardId(employer: ApprovedEmployer): string {
+function boardId(employer: CompanySourceSnapshot): string {
   switch (employer.board.provider) {
     case 'greenhouse':
       return employer.board.boardToken
@@ -300,55 +275,57 @@ function boardId(employer: ApprovedEmployer): string {
   }
 }
 
-function currentRegistryRunGuard(refreshAlias: string): string {
-  return `${refreshAlias}.registry_version = (
-      SELECT registry_version FROM registry_state WHERE singleton_id = 1
-    )
-    AND ${refreshAlias}.expected_count = (
-      SELECT employer_count FROM registry_state WHERE singleton_id = 1
-    )
-    AND ${refreshAlias}.expected_count = (
+function currentSourceRunGuard(refreshAlias: string): string {
+  return `${refreshAlias}.expected_count = (
       SELECT COUNT(*) FROM board_runs AS reserved
       WHERE reserved.run_id = ${refreshAlias}.id
     )
     AND ${refreshAlias}.expected_count = (
-      SELECT COUNT(*) FROM registry_employers AS current
-      WHERE current.registry_version = ${refreshAlias}.registry_version
+      SELECT COUNT(*)
+      FROM company_sources AS source
+      JOIN companies AS company ON company.id = source.company_id
+      WHERE source.status = 'active'
+        AND company.status = 'active'
     )
     AND NOT EXISTS (
       SELECT 1
       FROM board_runs AS reserved
-      LEFT JOIN registry_employers AS current
-        ON current.company_id = reserved.company_id
-       AND current.registry_version = ${refreshAlias}.registry_version
+      LEFT JOIN companies AS company ON company.id = reserved.company_id
+      LEFT JOIN company_sources AS source
+        ON source.company_id = reserved.company_id
+       AND source.adapter_id = reserved.provider
+       AND source.source_key = reserved.board_id
       WHERE reserved.run_id = ${refreshAlias}.id
         AND (
-          current.company_id IS NULL OR
-          current.provider <> reserved.provider OR
-          current.board_id <> reserved.board_id
+          company.id IS NULL OR
+          source.company_id IS NULL OR
+          company.status <> 'active' OR
+          source.status <> 'active' OR
+          source.company_id <> reserved.company_id OR
+          source.adapter_id <> reserved.provider OR
+          source.source_key <> reserved.board_id OR
+          company.revision <> reserved.company_revision OR
+          source.revision <> reserved.source_revision
         )
     )`
 }
 
-function assertEmployer(employer: ApprovedEmployer): void {
+function assertEmployer(employer: CompanySourceSnapshot): void {
   assertText(employer.id, 'employer.id')
   assertText(employer.name, 'employer.name')
   assertText(employer.domain, 'employer.domain')
   if (employer.logo) assertText(employer.logo.path, 'employer.logo.path')
-  assertText(employer.anchor.label, 'employer.anchor.label')
-  if (employer.anchor.address !== null) assertText(employer.anchor.address, 'employer.anchor.address')
   assertText(boardId(employer), 'employer.board id')
+  assertNonNegativeInteger(employer.companyRevision, 'employer.companyRevision')
+  assertNonNegativeInteger(employer.sourceRevision, 'employer.sourceRevision')
   assertNonNegativeInteger(employer.sequence, 'employer.sequence')
   if (employer.sequence < 1) throw new Error('employer.sequence must be at least one')
-  if (!Number.isFinite(employer.anchor.latitude) || !Number.isFinite(employer.anchor.longitude)) {
-    throw new Error('Employer anchor coordinates must be finite')
-  }
 }
 
-function sortedRegistry(registry: readonly ApprovedEmployer[]): ApprovedEmployer[] {
+function sortedSources(sources: readonly CompanySourceSnapshot[]): CompanySourceSnapshot[] {
   const companyIds = new Set<string>()
   const sequences = new Set<number>()
-  const sorted = [...registry].sort(
+  const sorted = [...sources].sort(
     (left, right) => left.sequence - right.sequence || left.id.localeCompare(right.id),
   )
 
@@ -365,7 +342,7 @@ function sortedRegistry(registry: readonly ApprovedEmployer[]): ApprovedEmployer
   return sorted
 }
 
-function assertJob(job: Job, employer: ApprovedEmployer): void {
+function assertJob(job: Job, employer: CompanySourceSnapshot): void {
   assertText(job.id, 'job.id')
   if (job.companyId !== employer.id) {
     throw new Error(`Job ${job.id} belongs to ${job.companyId}, expected ${employer.id}`)
@@ -389,7 +366,7 @@ function assertJob(job: Job, employer: ApprovedEmployer): void {
 }
 
 function validatedClassifications(
-  employer: ApprovedEmployer,
+  employer: CompanySourceSnapshot,
   snapshot: BoardSnapshot,
   classifiedJobs: readonly ClassifiedJob[],
 ): ClassifiedJob[] {
@@ -443,15 +420,15 @@ export async function readRefreshRunState(
   return row === null ? null : enumValue(row, 'state', REFRESH_STATES)
 }
 
-export async function readRefreshRunRegistryStatus(
+export async function readRefreshRunSourceStatus(
   db: D1Database,
   runId: string,
-): Promise<RefreshRunRegistryStatus | null> {
+): Promise<RefreshRunSourceStatus | null> {
   assertText(runId, 'runId')
   const row = await db
     .prepare(
       `SELECT refresh.state,
-              CASE WHEN ${currentRegistryRunGuard('refresh')} THEN 1 ELSE 0 END AS registry_current
+              CASE WHEN ${currentSourceRunGuard('refresh')} THEN 1 ELSE 0 END AS source_current
        FROM refresh_runs AS refresh
        WHERE refresh.id = ?`,
     )
@@ -460,7 +437,7 @@ export async function readRefreshRunRegistryStatus(
   if (row === null) return null
   return {
     state: enumValue(row, 'state', REFRESH_STATES),
-    current: integerField(row, 'registry_current') === 1,
+    current: integerField(row, 'source_current') === 1,
   }
 }
 
@@ -482,59 +459,46 @@ export type RefreshRunReservation = {
   created: boolean
 }
 
-export class RegistrySnapshotChangedError extends Error {
+export class SourceSnapshotChangedError extends Error {
   constructor() {
-    super('Approved employer registry changed before refresh reservation')
-    this.name = 'RegistrySnapshotChangedError'
+    super('Company source snapshot changed before refresh reservation')
+    this.name = 'SourceSnapshotChangedError'
   }
-}
-
-async function readCurrentRegistryVersion(db: D1Database): Promise<string | null> {
-  const row = await db
-    .prepare('SELECT registry_version FROM registry_state WHERE singleton_id = 1')
-    .first<{ registry_version: string }>()
-  return row?.registry_version ?? null
 }
 
 export async function reserveRefreshRun(
   db: D1Database,
   source: RefreshSource,
-  registry: readonly ApprovedEmployer[],
+  sources: readonly CompanySourceSnapshot[],
   now = new Date().toISOString(),
   createId = (): string => crypto.randomUUID(),
-  registryVersion?: string,
 ): Promise<RefreshRunReservation> {
   assertTimestamp(now, 'now')
   const active = await readActiveRun(db)
   if (active !== null) return { run: active, created: false }
 
-  const employers = sortedRegistry(registry)
-  const reservedRegistryVersion = registryVersion ?? (await readCurrentRegistryVersion(db))
-  if (reservedRegistryVersion === null) throw new Error('Employer registry state is missing')
-  assertText(reservedRegistryVersion, 'registryVersion')
+  const employers = sortedSources(sources)
   const id = createId()
   assertText(id, 'refresh run id')
   const boardRows = employers.map((employer) => ({
     companyId: employer.id,
     sequence: employer.sequence,
+    companyRevision: employer.companyRevision,
+    sourceRevision: employer.sourceRevision,
     provider: employer.board.provider,
     boardId: boardId(employer),
   }))
   // The migration-owned dispatch trigger and INSERT RETURNING keep reservation
   // to one run statement plus one statement per JSON board chunk.
-  const boardChunks = serializeD1Chunks(boardRows, 1, 4, 'approved employer registry')
+  const boardChunks = serializeD1Chunks(boardRows, 1, 4, 'company source snapshot')
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
         `INSERT INTO refresh_runs (
            id, source, state, expected_count, settled_count, successful_count,
-           failed_count, created_at, started_at, registry_version
+           failed_count, created_at, started_at
          )
-         SELECT ?, ?, 'running', ?, 0, 0, 0, ?, ?, registry.registry_version
-         FROM registry_state AS registry
-         WHERE registry.singleton_id = 1
-           AND registry.registry_version = ?
-           AND registry.employer_count = ?
+         VALUES (?, ?, 'running', ?, 0, 0, 0, ?, ?)
          RETURNING *`,
       )
       .bind(
@@ -543,8 +507,6 @@ export async function reserveRefreshRun(
         employers.length,
         now,
         now,
-        reservedRegistryVersion,
-        employers.length,
       ),
   ]
   for (const boardChunk of boardChunks) {
@@ -552,12 +514,15 @@ export async function reserveRefreshRun(
       db
         .prepare(
           `INSERT INTO board_runs (
-             run_id, company_id, sequence, provider, board_id, state, attempt_count
+             run_id, company_id, sequence, company_revision, source_revision,
+             provider, board_id, state, attempt_count
            )
            SELECT
              ?,
              json_extract(value, '$.companyId'),
              json_extract(value, '$.sequence'),
+             json_extract(value, '$.companyRevision'),
+             json_extract(value, '$.sourceRevision'),
              json_extract(value, '$.provider'),
              json_extract(value, '$.boardId'),
              'queued',
@@ -574,31 +539,30 @@ export async function reserveRefreshRun(
   } catch (error) {
     const winner = await readActiveRun(db)
     if (winner !== null) return { run: winner, created: false }
-    if ((await readCurrentRegistryVersion(db)) !== reservedRegistryVersion) {
-      throw new RegistrySnapshotChangedError()
-    }
     throw error
   }
 
   const created = results[0]?.results[0] as Record<string, unknown> | undefined
   if (created === undefined) {
-    if ((await readCurrentRegistryVersion(db)) !== reservedRegistryVersion) {
-      throw new RegistrySnapshotChangedError()
-    }
     throw new Error(`Refresh run ${id} was not created`)
   }
-  return { run: mapRefreshRun(created), created: true }
+  const run = mapRefreshRun(created)
+  const sourceStatus = await readRefreshRunSourceStatus(db, run.id)
+  if (sourceStatus === null || !sourceStatus.current) {
+    await cancelRefreshRunForSourceDrift(db, run.id, now)
+    throw new SourceSnapshotChangedError()
+  }
+  return { run, created: true }
 }
 
 export async function createOrReuseRefreshRun(
   db: D1Database,
   source: RefreshSource,
-  registry: readonly ApprovedEmployer[],
+  sources: readonly CompanySourceSnapshot[],
   now = new Date().toISOString(),
   createId = (): string => crypto.randomUUID(),
-  registryVersion?: string,
 ): Promise<RefreshRun> {
-  return (await reserveRefreshRun(db, source, registry, now, createId, registryVersion)).run
+  return (await reserveRefreshRun(db, source, sources, now, createId)).run
 }
 
 export async function claimRefreshRunDispatch(
@@ -633,7 +597,7 @@ export async function claimRefreshRunDispatch(
            FROM refresh_runs AS refresh
            WHERE refresh.id = ?
              AND refresh.state IN ('queued', 'running')
-             AND ${currentRegistryRunGuard('refresh')}
+             AND ${currentSourceRunGuard('refresh')}
          )`,
     )
     .bind(token, leaseExpiresAt, runId, now, runId)
@@ -673,7 +637,7 @@ export async function listUnsentRefreshQueueOutbox(
            FROM refresh_runs AS refresh
            WHERE refresh.id = outbox.run_id
              AND refresh.state IN ('queued', 'running')
-             AND ${currentRegistryRunGuard('refresh')}
+             AND ${currentSourceRunGuard('refresh')}
          )
        ORDER BY outbox.sequence, outbox.company_id
        LIMIT ?`,
@@ -725,7 +689,7 @@ export async function markRefreshQueueOutboxSent(
              FROM refresh_runs AS refresh
              WHERE refresh.id = refresh_queue_outbox.run_id
                AND refresh.state IN ('queued', 'running')
-               AND ${currentRegistryRunGuard('refresh')}
+               AND ${currentSourceRunGuard('refresh')}
            )`,
       )
       .bind(now, runId, serializedCompanyIds, claimToken),
@@ -739,7 +703,7 @@ export async function markRefreshQueueOutboxSent(
             FROM refresh_runs AS refresh
             WHERE refresh.id = refresh_run_dispatch.run_id
               AND refresh.state IN ('queued', 'running')
-              AND ${currentRegistryRunGuard('refresh')}
+              AND ${currentSourceRunGuard('refresh')}
           )`,
       )
       .bind(leaseExpiresAt, runId, claimToken),
@@ -777,7 +741,7 @@ export async function completeRefreshRunDispatch(
            FROM refresh_runs AS refresh
            WHERE refresh.id = refresh_run_dispatch.run_id
              AND refresh.state IN ('queued', 'running')
-             AND ${currentRegistryRunGuard('refresh')}
+             AND ${currentSourceRunGuard('refresh')}
          )`,
     )
     .bind(now, runId, claimToken)
@@ -850,7 +814,7 @@ export async function claimBoardRun(
 export async function claimBoardRunForConsumer(
   db: D1Database,
   runId: string,
-  employer: ApprovedEmployer,
+  employer: CompanySourceSnapshot,
   now = new Date().toISOString(),
   leaseMilliseconds = BOARD_RUN_LEASE_MS,
   createToken = (): string => crypto.randomUUID(),
@@ -887,16 +851,19 @@ export async function claimBoardRunForConsumer(
              SELECT 1 FROM refresh_runs AS refresh
              WHERE refresh.id = ?
                AND refresh.state = 'running'
-               AND ${currentRegistryRunGuard('refresh')}
+               AND ${currentSourceRunGuard('refresh')}
            )
            AND EXISTS (
-             SELECT 1 FROM registry_employers AS registry
-             WHERE registry.company_id = board_runs.company_id
-               AND registry.registry_version = (
-                 SELECT registry_version FROM registry_state WHERE singleton_id = 1
-               )
-               AND registry.provider = board_runs.provider
-               AND registry.board_id = board_runs.board_id
+             SELECT 1
+             FROM companies AS company
+             JOIN company_sources AS source ON source.company_id = company.id
+             WHERE company.id = board_runs.company_id
+               AND company.status = 'active'
+               AND source.status = 'active'
+               AND source.adapter_id = board_runs.provider
+               AND source.source_key = board_runs.board_id
+               AND company.revision = board_runs.company_revision
+               AND source.revision = board_runs.source_revision
            )`,
       )
       .bind(
@@ -913,16 +880,21 @@ export async function claimBoardRunForConsumer(
     db
       .prepare(
         `SELECT board.state AS board_state, board.lease_expires_at,
-                board.provider, board.board_id, refresh.state AS refresh_state,
-                refresh.registry_version AS refresh_registry_version,
-                current_state.registry_version AS current_registry_version,
-                registry.registry_version AS employer_registry_version,
-                registry.provider AS current_provider,
-                registry.board_id AS current_board_id
+                board.provider, board.board_id, board.company_revision, board.source_revision,
+                refresh.state AS refresh_state,
+                company.status AS current_company_status,
+                company.revision AS current_company_revision,
+                source.status AS current_source_status,
+                source.revision AS current_source_revision,
+                source.adapter_id AS current_provider,
+                source.source_key AS current_board_id
          FROM board_runs AS board
          JOIN refresh_runs AS refresh ON refresh.id = board.run_id
-         LEFT JOIN registry_employers AS registry ON registry.company_id = board.company_id
-         LEFT JOIN registry_state AS current_state ON current_state.singleton_id = 1
+         LEFT JOIN companies AS company ON company.id = board.company_id
+         LEFT JOIN company_sources AS source
+           ON source.company_id = board.company_id
+          AND source.adapter_id = board.provider
+          AND source.source_key = board.board_id
          WHERE board.run_id = ? AND board.company_id = ?`,
       )
       .bind(runId, employer.id),
@@ -933,18 +905,21 @@ export async function claimBoardRunForConsumer(
   if (row === undefined) return { status: 'missing' }
   const refreshState = enumValue(row, 'refresh_state', REFRESH_STATES)
   if (refreshState !== 'queued' && refreshState !== 'running') return { status: 'terminal' }
-  const refreshRegistryVersion = stringField(row, 'refresh_registry_version')
-  const currentRegistryVersion = nullableStringField(row, 'current_registry_version')
-  const employerRegistryVersion = nullableStringField(row, 'employer_registry_version')
   const storedProvider = enumValue(row, 'provider', BOARD_PROVIDERS)
   const storedBoardId = stringField(row, 'board_id')
+  const storedCompanyRevision = integerField(row, 'company_revision')
+  const storedSourceRevision = integerField(row, 'source_revision')
+  const currentCompanyStatus = nullableStringField(row, 'current_company_status')
+  const currentSourceStatus = nullableStringField(row, 'current_source_status')
+  const currentCompanyRevision = nullableIntegerField(row, 'current_company_revision')
+  const currentSourceRevision = nullableIntegerField(row, 'current_source_revision')
   const currentProvider = nullableStringField(row, 'current_provider')
   const currentBoardId = nullableStringField(row, 'current_board_id')
   if (
-    currentRegistryVersion === null ||
-    employerRegistryVersion === null ||
-    refreshRegistryVersion !== currentRegistryVersion ||
-    employerRegistryVersion !== currentRegistryVersion ||
+    currentCompanyStatus !== 'active' ||
+    currentSourceStatus !== 'active' ||
+    currentCompanyRevision !== storedCompanyRevision ||
+    currentSourceRevision !== storedSourceRevision ||
     currentProvider === null ||
     currentBoardId === null ||
     storedProvider !== currentProvider ||
@@ -952,7 +927,7 @@ export async function claimBoardRunForConsumer(
     storedProvider !== provider ||
     storedBoardId !== employerBoardId
   ) {
-    return { status: 'registry-drift' }
+    return { status: 'source-drift' }
   }
 
   const boardState = stringField(row, 'board_state')
@@ -983,11 +958,11 @@ export async function refreshRunHasBoard(
   return row?.present === 1
 }
 
-export async function cancelRefreshRunForRegistryDrift(
+export async function cancelRefreshRunForSourceDrift(
   db: D1Database,
   runId: string,
   now = new Date().toISOString(),
-): Promise<RegistryDriftCancellationResult> {
+): Promise<SourceDriftCancellationResult> {
   assertText(runId, 'runId')
   assertTimestamp(now, 'now')
   const results = await db.batch([
@@ -1002,8 +977,8 @@ export async function cancelRefreshRunForRegistryDrift(
              finished_at = ?,
              fetched_at = NULL,
              job_count = NULL,
-             error_code = 'registry-drift',
-             error_message = 'Approved employer registry changed during refresh'
+             error_code = 'source-drift',
+             error_message = 'company source snapshot changed during refresh'
          WHERE run_id = ?
            AND state IN ('queued', 'running')
            AND EXISTS (
@@ -1106,7 +1081,7 @@ export async function releaseBoardRunClaim(
 export async function applySuccessfulBoard(
   db: D1Database,
   runId: string,
-  employer: ApprovedEmployer,
+  employer: CompanySourceSnapshot,
   snapshot: BoardSnapshot,
   classifiedJobs: readonly ClassifiedJob[],
   claimToken: string,
@@ -1130,7 +1105,7 @@ export async function applySuccessfulBoard(
       AND claimed.provider = ?
       AND claimed.board_id = ?
       AND refresh.state = 'running'
-      AND ${currentRegistryRunGuard('refresh')}
+      AND ${currentSourceRunGuard('refresh')}
   )`
   const jobRows = jobs.map(({ job, decision }) => ({
     id: job.id,
@@ -1279,25 +1254,14 @@ export async function applySuccessfulBoard(
     db
       .prepare(
         `INSERT INTO board_state (
-           company_id, sequence, company_name, company_domain, logo_path,
-           office_label, office_address, office_borough, office_latitude,
-           office_longitude, provider, board_id, last_attempt_run_id,
+           company_id, provider, board_id, last_attempt_run_id,
            last_attempt_at, last_outcome, last_error_code, last_error_message,
            last_good_run_id, last_good_provider, last_good_board_id,
            last_good_fetched_at, last_good_job_count
          )
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'succeeded', NULL, NULL, ?, ?, ?, ?, ?
+         SELECT ?, ?, ?, ?, ?, 'succeeded', NULL, NULL, ?, ?, ?, ?, ?
          WHERE ${transitionGuard}
          ON CONFLICT(company_id) DO UPDATE SET
-           sequence = excluded.sequence,
-           company_name = excluded.company_name,
-           company_domain = excluded.company_domain,
-           logo_path = excluded.logo_path,
-           office_label = excluded.office_label,
-           office_address = excluded.office_address,
-           office_borough = excluded.office_borough,
-           office_latitude = excluded.office_latitude,
-           office_longitude = excluded.office_longitude,
            provider = excluded.provider,
            board_id = excluded.board_id,
            last_attempt_run_id = excluded.last_attempt_run_id,
@@ -1313,15 +1277,6 @@ export async function applySuccessfulBoard(
       )
       .bind(
         employer.id,
-        employer.sequence,
-        employer.name,
-        employer.domain,
-        employer.logo?.path ?? `/logos/${employer.id}.png`,
-        employer.anchor.label,
-        employer.anchor.address ?? employer.anchor.label,
-        employer.anchor.borough ?? 'manhattan',
-        employer.anchor.latitude,
-        employer.anchor.longitude,
         provider,
         employerBoardId,
         runId,
@@ -1344,7 +1299,7 @@ export async function applySuccessfulBoard(
              successful_count = successful_count + 1
          WHERE id = ?
            AND state = 'running'
-           AND ${currentRegistryRunGuard('refresh_runs')}
+           AND ${currentSourceRunGuard('refresh_runs')}
            AND EXISTS (
              SELECT 1 FROM board_runs
              WHERE run_id = ? AND company_id = ? AND state = 'running'
@@ -1373,7 +1328,7 @@ export async function applySuccessfulBoard(
              SELECT 1 FROM refresh_runs AS refresh
              WHERE refresh.id = ?
                AND refresh.state = 'running'
-               AND ${currentRegistryRunGuard('refresh')}
+               AND ${currentSourceRunGuard('refresh')}
            )`,
       )
       .bind(
@@ -1396,7 +1351,7 @@ export async function applySuccessfulBoard(
 export async function applyFailedBoard(
   db: D1Database,
   runId: string,
-  employer: ApprovedEmployer,
+  employer: CompanySourceSnapshot,
   error: SanitizedBoardError,
   claimToken: string,
   now = new Date().toISOString(),
@@ -1423,32 +1378,21 @@ export async function applyFailedBoard(
       AND pending.provider = ?
       AND pending.board_id = ?
       AND refresh.state = 'running'
-      AND ${currentRegistryRunGuard('refresh')}
+      AND ${currentSourceRunGuard('refresh')}
   )`
 
   const results = await db.batch([
     db
       .prepare(
         `INSERT INTO board_state (
-           company_id, sequence, company_name, company_domain, logo_path,
-           office_label, office_address, office_borough, office_latitude,
-           office_longitude, provider, board_id, last_attempt_run_id,
+           company_id, provider, board_id, last_attempt_run_id,
            last_attempt_at, last_outcome, last_error_code, last_error_message,
            last_good_run_id, last_good_provider, last_good_board_id,
            last_good_fetched_at, last_good_job_count
          )
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'failed', ?, ?, NULL, NULL, NULL, NULL, NULL
+         SELECT ?, ?, ?, ?, ?, 'failed', ?, ?, NULL, NULL, NULL, NULL, NULL
          WHERE ${transitionGuard}
          ON CONFLICT(company_id) DO UPDATE SET
-           sequence = excluded.sequence,
-           company_name = excluded.company_name,
-           company_domain = excluded.company_domain,
-           logo_path = excluded.logo_path,
-           office_label = excluded.office_label,
-           office_address = excluded.office_address,
-           office_borough = excluded.office_borough,
-           office_latitude = excluded.office_latitude,
-           office_longitude = excluded.office_longitude,
            provider = excluded.provider,
            board_id = excluded.board_id,
            last_attempt_run_id = excluded.last_attempt_run_id,
@@ -1459,15 +1403,6 @@ export async function applyFailedBoard(
       )
       .bind(
         employer.id,
-        employer.sequence,
-        employer.name,
-        employer.domain,
-        employer.logo?.path ?? `/logos/${employer.id}.png`,
-        employer.anchor.label,
-        employer.anchor.address ?? employer.anchor.label,
-        employer.anchor.borough ?? 'manhattan',
-        employer.anchor.latitude,
-        employer.anchor.longitude,
         provider,
         employerBoardId,
         runId,
@@ -1487,7 +1422,7 @@ export async function applyFailedBoard(
              failed_count = failed_count + 1
          WHERE id = ?
            AND state = 'running'
-           AND ${currentRegistryRunGuard('refresh_runs')}
+           AND ${currentSourceRunGuard('refresh_runs')}
            AND EXISTS (
              SELECT 1 FROM board_runs
              WHERE run_id = ?
@@ -1520,7 +1455,7 @@ export async function applyFailedBoard(
              SELECT 1 FROM refresh_runs AS refresh
              WHERE refresh.id = ?
                AND refresh.state = 'running'
-               AND ${currentRegistryRunGuard('refresh')}
+               AND ${currentSourceRunGuard('refresh')}
            )`,
       )
       .bind(
@@ -1552,7 +1487,7 @@ export async function claimRunFinalization(
        WHERE id = ?
          AND state = 'running'
          AND settled_count = expected_count
-         AND ${currentRegistryRunGuard('refresh_runs')}`,
+         AND ${currentSourceRunGuard('refresh_runs')}`,
     )
     .bind(runId)
     .run()
@@ -1563,7 +1498,9 @@ export async function listPublishableJobs(db: D1Database): Promise<PublishableJo
   const result = await db
     .prepare(
       `SELECT
-         board.sequence,
+         DENSE_RANK() OVER (
+           ORDER BY company.seed_sequence IS NULL, company.seed_sequence, company.id
+         ) AS sequence,
          board.company_id,
          job.id,
          job.title,
@@ -1586,9 +1523,10 @@ export async function listPublishableJobs(db: D1Database): Promise<PublishableJo
          ON board.company_id = job.company_id
          AND board.last_good_provider = job.provider
          AND board.last_good_board_id = job.board_id
+       JOIN companies AS company ON company.id = job.company_id
        WHERE job.active = 1
          AND job.role_eligible = 1
-       ORDER BY board.sequence, board.company_id, job.title COLLATE NOCASE, job.id`,
+       ORDER BY sequence, board.company_id, job.title COLLATE NOCASE, job.id`,
     )
     .all()
   return result.results.map(mapPublishableJob)
@@ -1599,43 +1537,49 @@ export async function listPublishedCompanies(
   runId: string,
 ): Promise<PublishedCompanyData[]> {
   assertText(runId, 'runId')
-  const [boardResult, jobs, activePlaceIds] = await Promise.all([
+  const [boardResult, jobs] = await Promise.all([
     db
       .prepare(
         `SELECT
-           registry.sequence, board.company_id, registry.company_name,
-           registry.company_domain, json_extract(registry.logo_json, '$.path') AS logo_path,
-           registry.anchor_kind, registry.anchor_confidence, registry.anchor_label,
-           registry.anchor_address, registry.anchor_borough,
-           registry.anchor_latitude, registry.anchor_longitude, registry.anchor_reviewed_at,
+           DENSE_RANK() OVER (
+             ORDER BY company.seed_sequence IS NULL, company.seed_sequence, company.id
+           ) AS sequence,
+           board.company_id,
+           company.display_name AS company_name,
+           company.canonical_domain AS company_domain,
+           json_extract(company.logo_json, '$.path') AS logo_path,
+           anchor.kind AS anchor_kind,
+           anchor.confidence AS anchor_confidence,
+           anchor.label AS anchor_label,
+           anchor.address AS anchor_address,
+           anchor.borough AS anchor_borough,
+           anchor.latitude AS anchor_latitude,
+           anchor.longitude AS anchor_longitude,
+           anchor.reviewed_at AS anchor_reviewed_at,
            board.last_good_run_id, board.last_good_provider,
            board.last_good_board_id, board.last_good_fetched_at
          FROM board_state AS board
-         JOIN registry_employers AS registry ON registry.company_id = board.company_id
+         JOIN companies AS company ON company.id = board.company_id
+         LEFT JOIN company_anchors AS anchor ON anchor.company_id = company.id
          JOIN board_runs AS current
            ON current.company_id = board.company_id
           AND current.run_id = ?
          WHERE board.last_good_run_id IS NOT NULL
-         ORDER BY board.sequence, board.company_id`,
+           AND company.status = 'active'
+         ORDER BY sequence, board.company_id`,
       )
       .bind(runId)
       .all(),
     listPublishableJobs(db),
-    readActivePlaceIds(db),
   ])
   const jobsByCompany = new Map<string, PublishableJobRow[]>()
   for (const job of jobs) {
     jobsByCompany.set(job.companyId, [...(jobsByCompany.get(job.companyId) ?? []), job])
   }
-  const placeIdsByCompany = new Map(
-    activePlaceIds.map(({ companyId, placeId }) => [companyId, placeId]),
-  )
-
   return boardResult.results.map((row): PublishedCompanyData => {
     const companyId = stringField(row, 'company_id')
     const lastGoodRunId = stringField(row, 'last_good_run_id')
-    const office = mapCompanyOffice(row)
-    const officePlaceId = office.kind === 'exact' ? undefined : placeIdsByCompany.get(companyId)
+    const anchorKind = nullableStringField(row, 'anchor_kind')
     return {
       sequence: integerField(row, 'sequence'),
       company: {
@@ -1645,8 +1589,9 @@ export async function listPublishedCompanies(
         ...(nullableStringField(row, 'logo_path') === null
           ? {}
           : { logoPath: stringField(row, 'logo_path') }),
-        ...(officePlaceId === undefined ? {} : { officePlaceId }),
-        location: { state: 'anchored', office },
+        location: anchorKind === null
+          ? { state: 'unanchored' }
+          : { state: 'anchored', office: mapCompanyOffice(row) },
       },
       source: {
         provider: enumValue(row, 'last_good_provider', BOARD_PROVIDERS),
@@ -1730,7 +1675,6 @@ export async function commitPublication(
   assertText(metadata.key, 'metadata.key')
   assertNonNegativeInteger(metadata.totalCompanies, 'metadata.totalCompanies')
   assertNonNegativeInteger(metadata.totalJobs, 'metadata.totalJobs')
-  assertNonNegativeInteger(metadata.placeGeneration, 'metadata.placeGeneration')
   if (!Number.isInteger(metadata.schemaVersion) || metadata.schemaVersion < 1) {
     throw new Error('metadata.schemaVersion must be a positive integer')
   }
@@ -1750,7 +1694,7 @@ export async function commitPublication(
            WHERE refresh.id = ?
              AND refresh.state = 'finalizing'
              AND refresh.settled_count = refresh.expected_count
-             AND ${currentRegistryRunGuard('refresh')}
+             AND ${currentSourceRunGuard('refresh')}
          )
          ON CONFLICT(singleton_id) DO UPDATE SET
            current_kv_key = excluded.current_kv_key,
@@ -1771,21 +1715,6 @@ export async function commitPublication(
       ),
     db
       .prepare(
-        `UPDATE office_place_state_generation
-         SET published_generation = MAX(published_generation, ?)
-         WHERE singleton_id = 1
-           AND EXISTS (
-             SELECT 1
-             FROM refresh_runs AS refresh
-             WHERE refresh.id = ?
-               AND refresh.state = 'finalizing'
-               AND refresh.settled_count = refresh.expected_count
-               AND ${currentRegistryRunGuard('refresh')}
-           )`,
-      )
-      .bind(metadata.placeGeneration, metadata.runId),
-    db
-      .prepare(
         `UPDATE refresh_runs
          SET state = CASE WHEN failed_count = 0 THEN 'completed' ELSE 'partial' END,
              completed_at = ?,
@@ -1795,7 +1724,7 @@ export async function commitPublication(
          WHERE id = ?
            AND state = 'finalizing'
            AND settled_count = expected_count
-           AND ${currentRegistryRunGuard('refresh_runs')}`,
+           AND ${currentSourceRunGuard('refresh_runs')}`,
       )
       .bind(
         metadata.generatedAt,

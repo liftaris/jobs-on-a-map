@@ -1,7 +1,7 @@
 import type { NycBorough } from '../types'
-import type { LocationOverride } from '../registry/types'
+import type { LocationOverride } from '../company-seed/types'
 
-export type { LocationOverride } from '../registry/types'
+export type { LocationOverride } from '../company-seed/types'
 
 export const LOCATION_RULE_VERSION = '2026-08-06.1'
 

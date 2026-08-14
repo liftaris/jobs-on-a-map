@@ -24,6 +24,10 @@ describe('validateCompletedResearchResult', () => {
     })
   })
 
+  it('rejects a candidate when the current-run fetch receipt is absent', () => {
+    expect(() => validateCompletedResearchResult(candidate, [])).toThrow('unknown-evidence-id')
+  })
+
   it.each([
     { evidence: [] },
     { evidence: [{ evidenceId: 'ev_other', sourceDomain: 'example.com', url: 'https://example.com/office' }] },

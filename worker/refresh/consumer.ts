@@ -2,19 +2,19 @@
 import {
   applyFailedBoard,
   applySuccessfulBoard,
-  cancelRefreshRunForRegistryDrift,
+  cancelRefreshRunForSourceDrift,
   claimBoardRunForConsumer,
   claimRunFinalization,
-  readRefreshRunRegistryStatus,
+  readRefreshRunSourceStatus,
   readRefreshRunState,
   refreshRunHasBoard,
   releaseBoardRunClaim,
 } from '../db/repository'
 import type { RefreshRunState } from '../db/types'
-import { getRegistryEmployer } from '../db/registry-repository'
+import { getSourceSnapshotCompany } from '../db/source-snapshot-repository'
 import {
   BoardOperationFailure,
-  fetchApprovedBoard,
+  fetchCompanySourceBoard,
   type FetchBoard,
   type OperationScheduler,
 } from './fetch-board'
@@ -37,18 +37,18 @@ type StructuredLogger = {
 
 type RefreshRepository = {
   claimBoardRunForConsumer: typeof claimBoardRunForConsumer
-  cancelRefreshRunForRegistryDrift: typeof cancelRefreshRunForRegistryDrift
+  cancelRefreshRunForSourceDrift: typeof cancelRefreshRunForSourceDrift
   applySuccessfulBoard: typeof applySuccessfulBoard
   applyFailedBoard: typeof applyFailedBoard
   releaseBoardRunClaim: typeof releaseBoardRunClaim
   claimRunFinalization: typeof claimRunFinalization
-  readRefreshRunRegistryStatus: typeof readRefreshRunRegistryStatus
+  readRefreshRunSourceStatus: typeof readRefreshRunSourceStatus
   readRefreshRunState: typeof readRefreshRunState
   refreshRunHasBoard: typeof refreshRunHasBoard
 }
 
 export type RefreshConsumerDependencies = {
-  getEmployer?: typeof getRegistryEmployer
+  getEmployer?: typeof getSourceSnapshotCompany
   fetchBoard?: FetchBoard
   scheduler?: OperationScheduler
   now?: () => string
@@ -65,12 +65,12 @@ type RefreshConsumerEnvironment = {
 
 const defaultRepository: RefreshRepository = {
   claimBoardRunForConsumer,
-  cancelRefreshRunForRegistryDrift,
+  cancelRefreshRunForSourceDrift,
   applySuccessfulBoard,
   applyFailedBoard,
   releaseBoardRunClaim,
   claimRunFinalization,
-  readRefreshRunRegistryStatus,
+  readRefreshRunSourceStatus,
   readRefreshRunState,
   refreshRunHasBoard,
 }
@@ -131,9 +131,9 @@ async function finalizeIfReady(
 
   const state = await repository.readRefreshRunState(db, runId)
   if (state === 'running') {
-    const registry = await repository.readRefreshRunRegistryStatus(db, runId)
-    if (registry !== null && !registry.current) {
-      const cancelled = await repository.cancelRefreshRunForRegistryDrift(db, runId, now)
+    const source = await repository.readRefreshRunSourceStatus(db, runId)
+    if (source !== null && !source.current) {
+      const cancelled = await repository.cancelRefreshRunForSourceDrift(db, runId, now)
       if (cancelled.status === 'missing') {
         throw new Error(`Stale refresh run disappeared during cancellation: ${runId}`)
       }
@@ -194,7 +194,7 @@ async function finishTerminalMessage(
   })
 }
 
-async function finishRegistryDriftMessage(
+async function finishSourceDriftMessage(
   message: RefreshMessageHandle,
   environment: RefreshConsumerEnvironment,
   queueMessage: RefreshQueueMessage,
@@ -202,7 +202,7 @@ async function finishRegistryDriftMessage(
   repository: RefreshRepository,
   logger: StructuredLogger,
 ): Promise<void> {
-  const cancellation = await repository.cancelRefreshRunForRegistryDrift(
+  const cancellation = await repository.cancelRefreshRunForSourceDrift(
     environment.DB,
     queueMessage.runId,
     now(dependencies.now),
@@ -222,7 +222,7 @@ async function finishRegistryDriftMessage(
 
   message.ack()
   log(logger, 'info', {
-    event: 'refresh-message-registry-drift',
+    event: 'refresh-message-source-drift',
     messageId: message.id,
     runId: queueMessage.runId,
     companyId: queueMessage.companyId,
@@ -230,7 +230,7 @@ async function finishRegistryDriftMessage(
   })
 }
 
-async function finishIfRegistryStale(
+async function finishIfSourceStale(
   message: RefreshMessageHandle,
   environment: RefreshConsumerEnvironment,
   queueMessage: RefreshQueueMessage,
@@ -238,12 +238,12 @@ async function finishIfRegistryStale(
   repository: RefreshRepository,
   logger: StructuredLogger,
 ): Promise<boolean> {
-  const status = await repository.readRefreshRunRegistryStatus(
+  const status = await repository.readRefreshRunSourceStatus(
     environment.DB,
     queueMessage.runId,
   )
   if (status === null || status.current) return false
-  await finishRegistryDriftMessage(
+  await finishSourceDriftMessage(
     message,
     environment,
     queueMessage,
@@ -276,7 +276,7 @@ export async function consumeRefreshMessage(
   }
 
   try {
-    const employer = await (dependencies.getEmployer ?? getRegistryEmployer)(
+    const employer = await (dependencies.getEmployer ?? getSourceSnapshotCompany)(
       environment.DB,
       queueMessage.companyId,
     )
@@ -297,7 +297,7 @@ export async function consumeRefreshMessage(
         })
         return
       }
-      await finishRegistryDriftMessage(
+      await finishSourceDriftMessage(
         message,
         environment,
         queueMessage,
@@ -328,8 +328,8 @@ export async function consumeRefreshMessage(
       })
       return
     }
-    if (claimOutcome.status === 'registry-drift') {
-      await finishRegistryDriftMessage(
+    if (claimOutcome.status === 'source-drift') {
+      await finishSourceDriftMessage(
         message,
         environment,
         queueMessage,
@@ -365,7 +365,7 @@ export async function consumeRefreshMessage(
     claim = claimOutcome
 
     try {
-      const result = await fetchApprovedBoard(employer, runtimeSignal(dependencies.signal), {
+      const result = await fetchCompanySourceBoard(employer, runtimeSignal(dependencies.signal), {
         fetchBoard: dependencies.fetchBoard,
         scheduler: dependencies.scheduler,
       })
@@ -380,7 +380,7 @@ export async function consumeRefreshMessage(
       )
       if (!applied) {
         if (
-          await finishIfRegistryStale(
+          await finishIfSourceStale(
             message,
             environment,
             queueMessage,
@@ -424,7 +424,7 @@ export async function consumeRefreshMessage(
       )
       if (!applied) {
         if (
-          await finishIfRegistryStale(
+          await finishIfSourceStale(
             message,
             environment,
             queueMessage,

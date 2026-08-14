@@ -161,28 +161,27 @@ describe('job browsing components', () => {
     }
   })
 
-  it('shows a centroid label as a location on job cards without an office address', () => {
-    const centroidCompany = testDataset.companies.find(
-      (candidate) =>
-        candidate.location.state === 'anchored' && candidate.location.office.kind !== 'exact',
+  it('shows an unanchored label as a location on job cards without an office address', () => {
+    const unanchoredCompany = testDataset.companies.find(
+      (candidate) => candidate.location.state === 'unanchored',
     )!
-    const centroidJob = testDataset.jobs.find(
-      (candidate) => candidate.companyId === centroidCompany.id,
+    const unanchoredJob = testDataset.jobs.find(
+      (candidate) => candidate.companyId === unanchoredCompany.id,
     )!
     const { container } = render(
       <JobCard
-        job={centroidJob}
-        company={centroidCompany}
+        job={unanchoredJob}
+        company={unanchoredCompany}
         onSelect={() => undefined}
         onHighlight={() => undefined}
       />,
     )
     const card = container.querySelector<HTMLElement>(
-      `[data-job-row="${centroidJob.id}"]`,
+      `[data-job-row="${unanchoredJob.id}"]`,
     )!
 
     expect(within(card).getByText('Location')).toBeInTheDocument()
-    expect(within(card).getByText(companyAnchorText(centroidCompany))).toBeInTheDocument()
+    expect(within(card).getByText(companyAnchorText(unanchoredCompany))).toBeInTheDocument()
     expect(within(card).queryByText('Office Address', { exact: true })).not.toBeInTheDocument()
   })
 
@@ -359,26 +358,25 @@ describe('job browsing components', () => {
     ).toBeTruthy()
   })
 
-  it('omits office media for non-exact anchors on desktop and mobile details', () => {
-    const nonExactCompany = testDataset.companies.find(
-      (candidate) =>
-        candidate.location.state === 'anchored' && candidate.location.office.kind !== 'exact',
+  it('omits office media for unanchored companies on desktop and mobile details', () => {
+    const unanchoredCompany = testDataset.companies.find(
+      (candidate) => candidate.location.state === 'unanchored',
     )!
-    const nonExactJob = testDataset.jobs.find(
-      (candidate) => candidate.companyId === nonExactCompany.id,
+    const unanchoredJob = testDataset.jobs.find(
+      (candidate) => candidate.companyId === unanchoredCompany.id,
     )!
     const { container } = renderJobDetails(
       <>
         <DesktopJobDetailPanel
-          job={nonExactJob}
-          company={nonExactCompany}
+          job={unanchoredJob}
+          company={unanchoredCompany}
           relatedJobs={[]}
           onBack={vi.fn()}
           onSelectRelatedJob={vi.fn()}
         />
         <JobDetailSheet
-          job={nonExactJob}
-          company={nonExactCompany}
+          job={unanchoredJob}
+          company={unanchoredCompany}
           relatedJobs={[]}
           onSelectRelatedJob={vi.fn()}
           onClose={vi.fn()}

@@ -139,12 +139,6 @@ function expectLogoPath(value: unknown, path: string): string {
   return logoPath
 }
 
-function expectOfficePlaceId(value: unknown, path: string): string {
-  const officePlaceId = expectString(value, path)
-  if (officePlaceId.length > 255) fail(path, 'must be at most 255 characters')
-  return officePlaceId
-}
-
 function expectCoordinate(
   value: unknown,
   path: string,
@@ -159,22 +153,16 @@ function expectCoordinate(
 
 function validateCompany(value: unknown, path: string): string {
   const company = expectRecord(value, path)
-  expectOnlyKeys(company, ['id', 'name', 'domain', 'logoPath', 'officePlaceId', 'location'], path)
+  expectOnlyKeys(company, ['id', 'name', 'domain', 'logoPath', 'location'], path)
   const companyId = expectString(company.id, `${path}.id`)
   expectString(company.name, `${path}.name`)
   if ('domain' in company) expectDomain(company.domain, `${path}.domain`)
   if ('logoPath' in company) expectLogoPath(company.logoPath, `${path}.logoPath`)
-  if ('officePlaceId' in company) {
-    expectOfficePlaceId(company.officePlaceId, `${path}.officePlaceId`)
-  }
 
   const locationPath = `${path}.location`
   const location = expectRecord(company.location, locationPath)
   if (location.state === 'unanchored') {
     expectOnlyKeys(location, ['state'], locationPath)
-    if ('officePlaceId' in company) {
-      fail(`${path}.officePlaceId`, 'must be omitted for an unanchored location')
-    }
     return companyId
   }
   if (location.state !== 'anchored') {
@@ -189,35 +177,16 @@ function validateCompany(value: unknown, path: string): string {
     ['kind', 'confidence', 'label', 'address', 'borough', 'latitude', 'longitude', 'evidenceDate'],
     officePath,
   )
-  if (!['exact', 'borough-centroid', 'city-centroid'].includes(String(office.kind))) {
-    fail(`${officePath}.kind`, 'must be a supported anchor kind')
+  if (office.kind !== 'exact') {
+    fail(`${officePath}.kind`, 'must be exact')
   }
-  if (!['verified', 'corroborated', 'likely', 'borough', 'city'].includes(String(office.confidence))) {
+  if (!['verified', 'corroborated', 'likely'].includes(String(office.confidence))) {
     fail(`${officePath}.confidence`, 'must be a supported anchor confidence')
   }
   expectString(office.label, `${officePath}.label`)
-  if (office.kind === 'exact') {
-    if ('officePlaceId' in company) {
-      fail(`${path}.officePlaceId`, 'must be omitted for an exact office')
-    }
-    expectString(office.address, `${officePath}.address`)
-    if (!['verified', 'corroborated', 'likely'].includes(String(office.confidence))) {
-      fail(`${officePath}.confidence`, 'is incompatible with an exact anchor')
-    }
-    if (typeof office.borough !== 'string' || !BOROUGHS.has(office.borough as NycBorough)) {
-      fail(`${officePath}.borough`, 'must be a supported NYC borough')
-    }
-  } else {
-    if (office.address !== null) fail(`${officePath}.address`, 'must be null for a centroid')
-    if (office.kind === 'borough-centroid') {
-      if (office.confidence !== 'borough') fail(`${officePath}.confidence`, 'must be borough')
-      if (typeof office.borough !== 'string' || !BOROUGHS.has(office.borough as NycBorough)) {
-        fail(`${officePath}.borough`, 'must be a supported NYC borough')
-      }
-    } else {
-      if (office.confidence !== 'city') fail(`${officePath}.confidence`, 'must be city')
-      if (office.borough !== null) fail(`${officePath}.borough`, 'must be null')
-    }
+  expectString(office.address, `${officePath}.address`)
+  if (typeof office.borough !== 'string' || !BOROUGHS.has(office.borough as NycBorough)) {
+    fail(`${officePath}.borough`, 'must be a supported NYC borough')
   }
   expectCoordinate(office.latitude, `${officePath}.latitude`, -90, 90)
   expectCoordinate(office.longitude, `${officePath}.longitude`, -180, 180)

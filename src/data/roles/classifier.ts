@@ -1,7 +1,7 @@
 import type { RoleFamily } from '../types'
-import type { RoleOverride } from '../registry/types'
+import type { RoleOverride } from '../company-seed/types'
 
-export type { RoleOverride } from '../registry/types'
+export type { RoleOverride } from '../company-seed/types'
 
 export const ROLE_RULE_VERSION = '2026-08-07.1'
 

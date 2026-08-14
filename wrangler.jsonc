@@ -18,6 +18,12 @@
     }
   ],
   "kv_namespaces": [{ "binding": "JOB_FEED" }],
+  "services": [
+    {
+      "binding": "OFFICE_ANCHOR_RESEARCH",
+      "service": "joam-office-anchor-research"
+    }
+  ],
   "queues": {
     "producers": [
       { "binding": "JOB_REFRESH_QUEUE", "queue": "joam-job-refresh" }

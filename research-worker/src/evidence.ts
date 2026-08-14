@@ -199,7 +199,7 @@ export async function fetchEvidence(
       }
       let decoded: string
       try {
-        decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+        decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes)
       } catch {
         return { status: 'failed', code: 'malformed-response' }
       }

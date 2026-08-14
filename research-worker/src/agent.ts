@@ -9,7 +9,10 @@ import type {
 import type { ToolSet } from 'ai'
 import { createWorkersAI } from 'workers-ai-provider'
 import { openai } from 'workers-ai-provider/openai'
-import { officeAnchorInputSchema, type OfficeAnchorInput } from './contracts'
+import {
+  type OfficeAnchorInput,
+  type ResearchEvidenceReference,
+} from './contracts'
 import type { EvidenceFetchResult, EvidenceSource } from './evidence'
 import { fetchAndRecordEvidence, type EvidenceFetchReceipt } from './evidence-receipt'
 import {
@@ -21,6 +24,7 @@ import {
   type ResearchBudgetKind,
 } from './research-tools'
 import { searchWeb } from './search'
+import { startStableOfficeAnchorWorkflow } from './workflow-start'
 
 const RESEARCH_MODEL = 'openai/gpt-5.6-luna'
 const RESEARCH_GATEWAY_ID = 'default'
@@ -135,26 +139,51 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
   }
 
   async startResearch(runId: string, input: OfficeAnchorInput): Promise<string> {
-    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(runId)) {
-      throw new Error('Invalid research run ID')
-    }
-    const checked = officeAnchorInputSchema.parse(input)
-    return this.runWorkflow('OFFICE_ANCHOR_WORKFLOW', checked, {
-      id: runId,
-      metadata: { caseId: checked.caseId },
-    })
+    return startStableOfficeAnchorWorkflow(this, runId, input)
   }
 
-  getEvidenceMetadata(evidenceIds: string[]): Array<{
-    evidenceId: string
-    sourceDomain: string
-    url: string
-  }> {
+  getSuccessfulEvidenceReferences(evidenceIds: string[]): ResearchEvidenceReference[] {
+    this.ensureResearchTables()
     return evidenceIds
       .slice(0, 3)
-      .map((evidenceId) => this.readEvidenceSource(evidenceId))
-      .filter((source): source is EvidenceSource => source !== null)
-      .map(({ evidenceId, sourceDomain, url }) => ({ evidenceId, sourceDomain, url }))
+      .map((evidenceId) => {
+        const rows = this.sql<EvidenceRow>`
+          SELECT evidence.evidence_id, evidence.title, evidence.url, evidence.source_domain
+          FROM office_research_evidence AS evidence
+          JOIN office_research_fetch_diagnostics AS fetch
+            ON fetch.evidence_id = evidence.evidence_id
+          WHERE evidence.evidence_id = ${evidenceId}
+            AND fetch.status = 'fetched'
+          LIMIT 1
+        `
+        const row = rows[0]
+        return row === undefined
+          ? null
+          : {
+              evidenceId: row.evidence_id,
+              sourceDomain: row.source_domain,
+              url: row.url,
+            }
+      })
+      .filter((source): source is ResearchEvidenceReference => source !== null)
+  }
+
+  getEvidenceMetadata(evidenceIds: string[]): ResearchEvidenceReference[] {
+    return this.getSuccessfulEvidenceReferences(evidenceIds)
+  }
+
+  verifyResearchCleanup(): boolean {
+    const rows = this.sql<{ name: string }>`
+      SELECT name
+      FROM sqlite_master
+      WHERE type = 'table' AND name LIKE 'office_research_%'
+      LIMIT 1
+    `
+    return rows.length === 0
+  }
+
+  async cleanupResearchStore(): Promise<void> {
+    await this._cf_scheduleDestroy()
   }
 
   getResearchMetrics(): ResearchMetrics {

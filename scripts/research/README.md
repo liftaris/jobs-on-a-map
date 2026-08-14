@@ -40,3 +40,19 @@ docs/research/2026-08-13-office-anchor-workflow-sample.md
 ```
 
 Raw provider responses are not written to the repository.
+
+## Local D1 driver
+
+```bash
+bun run research:d1:local
+```
+
+Set `OFFICE_ANCHOR_RESEARCH_TOKEN` in the local shell before use. The command calls the application Worker local route. It does not call D1 or the research Worker directly.
+
+Optional arguments:
+
+```bash
+bun run research:d1:local -- --company-id company-id --origin http://127.0.0.1:5173
+```
+
+The command prints the run ID, company ID, state, terminal code, pending proposal, and canonical evidence references only.

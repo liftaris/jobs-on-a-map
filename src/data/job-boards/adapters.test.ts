@@ -278,7 +278,7 @@ describe('job-board adapter contract', () => {
         company,
         fetchedAt,
       ),
-    ).toThrow(/approved employer or provider host/)
+    ).toThrow(/company or provider host/)
   })
 
   it('does not upgrade an unverified employer HTTP canonical', () => {

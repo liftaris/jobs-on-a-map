@@ -3,6 +3,8 @@ import {
   officeAnchorInputSchema,
   officeAnchorModelOutputSchema,
   officeAnchorProposalSchema,
+  researchServiceStatusSchema,
+  researchStartResultSchema,
 } from './contracts'
 
 const validInput = {
@@ -93,6 +95,46 @@ describe('officeAnchorModelOutputSchema', () => {
     })).toEqual({
       status: 'no-result',
       reasonCode: 'provider-unavailable',
+    })
+  })
+})
+
+describe('researchServiceStatusSchema', () => {
+  it('permits only canonical evidence references in service candidates', () => {
+    const value = {
+      runId: 'run-1',
+      state: 'candidate',
+      proposal: {
+        status: 'candidate',
+        address: '120 Broadway, New York, NY 10271',
+        evidenceIds: ['ev_one'],
+        claimedConfidence: 'likely',
+      },
+      evidence: [{
+        evidenceId: 'ev_one',
+        sourceDomain: 'example.com',
+        url: 'https://example.com/office',
+      }],
+    }
+
+    expect(researchServiceStatusSchema.parse(value)).toEqual(value)
+    expect(() => researchServiceStatusSchema.parse({
+      ...value,
+      evidence: [{ evidenceId: 'ev_one', sourceDomain: 'example.com', url: 'http://example.com/office' }],
+    })).toThrow()
+  })
+})
+
+describe('researchStartResultSchema', () => {
+  it('returns started or existing through the strict service contract', () => {
+    expect(researchStartResultSchema.parse({
+      runId: 'run-1',
+      workflowId: 'run-1',
+      state: 'existing',
+    })).toEqual({
+      runId: 'run-1',
+      workflowId: 'run-1',
+      state: 'existing',
     })
   })
 })
