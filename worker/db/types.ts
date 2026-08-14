@@ -8,6 +8,58 @@ import type {
   WorkplaceType,
 } from '../../src/data/types'
 
+export type RuntimeCompanyStatus = 'active' | 'merged' | 'suppressed'
+
+export type RuntimeCompany = {
+  id: string
+  displayName: string
+  canonicalDomain: string | null
+  logo: unknown | null
+  status: RuntimeCompanyStatus
+  firstSeenAt: string
+  lastSeenAt: string
+  createdByAdapter: string
+  mergedIntoCompanyId: string | null
+  seedSequence: number | null
+  revision: number
+}
+
+export type CompanySourceAlias = {
+  adapterId: string
+  sourceEmployerId: string
+  companyId: string
+  observedName: string
+  observedDomain: string | null
+  firstSeenAt: string
+  lastSeenAt: string
+}
+
+export type CompanySourceStatus = 'active' | 'disabled'
+
+export type CompanySource = {
+  companyId: string
+  adapterId: string
+  sourceKey: string
+  sourceConfig: Record<string, unknown>
+  status: CompanySourceStatus
+  firstSeenAt: string
+  lastSeenAt: string
+}
+
+export type CompanyAnchor = {
+  companyId: string
+  kind: 'exact' | 'borough-centroid' | 'city-centroid'
+  confidence: 'verified' | 'corroborated' | 'likely' | 'borough' | 'city'
+  label: string
+  address: string | null
+  borough: NycBorough | null
+  latitude: number
+  longitude: number
+  evidence: unknown
+  source: 'seed' | 'manual'
+  reviewedAt: string
+}
+
 export type RefreshSource = 'request' | 'scheduled' | 'bootstrap' | 'test'
 
 export type RefreshRunState =

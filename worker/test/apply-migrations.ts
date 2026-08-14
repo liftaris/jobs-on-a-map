@@ -21,5 +21,9 @@ beforeEach(async () => {
     env.DB.prepare('DELETE FROM refresh_runs'),
     env.DB.prepare('DELETE FROM registry_employers'),
     env.DB.prepare('DELETE FROM registry_state'),
+    env.DB.prepare('DELETE FROM company_anchors'),
+    env.DB.prepare('DELETE FROM company_sources'),
+    env.DB.prepare('DELETE FROM company_source_aliases'),
+    env.DB.prepare('DELETE FROM companies'),
   ])
 })

@@ -1,7 +1,7 @@
 import type { ApprovedEmployer } from '../../src/data/registry/types'
 import { assertApprovedEmployer, assertApprovedEmployerRegistry } from '../../src/data/registry/validation'
 
-const REGISTRY_CHUNK_SIZE = 250
+const REGISTRY_CHUNK_SIZE = 300
 const MAX_BATCH_STATEMENTS = 50
 
 export type RegistrySnapshot = {
@@ -119,13 +119,26 @@ export async function replaceEmployerRegistry(
 ): Promise<void> {
   const employers = assertApprovedEmployerRegistry(registry)
   if (!registryVersion || !generatedOn) throw new Error('Registry version and date are required')
+  const incomingMaximumSequence = employers.reduce(
+    (maximum, employer) => Math.max(maximum, employer.sequence),
+    0,
+  )
   const chunks: string[] = []
   for (let offset = 0; offset < employers.length; offset += REGISTRY_CHUNK_SIZE) {
     chunks.push(JSON.stringify(employers.slice(offset, offset + REGISTRY_CHUNK_SIZE).map((item) => row(item, registryVersion))))
   }
-  if (chunks.length + 2 > MAX_BATCH_STATEMENTS) throw new Error('Generated registry exceeds D1 batch budget')
-  const statements: D1PreparedStatement[] = chunks.map((chunk) =>
+  if (chunks.length + 3 > MAX_BATCH_STATEMENTS) {
+    throw new Error('Generated registry exceeds D1 batch budget')
+  }
+  const statements: D1PreparedStatement[] = [
     db.prepare(
+      `UPDATE registry_employers
+       SET sequence = sequence +
+         (SELECT COALESCE(MAX(sequence), 0) FROM registry_employers) + ?
+       WHERE EXISTS (SELECT 1 FROM registry_employers)`,
+    ).bind(incomingMaximumSequence),
+    ...chunks.map((chunk) =>
+      db.prepare(
       `INSERT INTO registry_employers (
          company_id, registry_version, sequence, company_name, company_domain,
          evidence_domains_json, logo_json, anchor_kind, anchor_confidence, anchor_label,
@@ -152,7 +165,8 @@ export async function replaceEmployerRegistry(
        ON CONFLICT(company_id) DO UPDATE SET
          registry_version = excluded.registry_version, sequence = excluded.sequence,
          company_name = excluded.company_name, company_domain = excluded.company_domain,
-         evidence_domains_json = excluded.evidence_domains_json, logo_json = excluded.logo_json,
+         evidence_domains_json = excluded.evidence_domains_json,
+         logo_json = COALESCE(excluded.logo_json, registry_employers.logo_json),
          anchor_kind = excluded.anchor_kind, anchor_confidence = excluded.anchor_confidence,
          anchor_label = excluded.anchor_label, anchor_address = excluded.anchor_address,
          anchor_borough = excluded.anchor_borough, anchor_latitude = excluded.anchor_latitude,
@@ -163,9 +177,15 @@ export async function replaceEmployerRegistry(
          representative_role_json = excluded.representative_role_json,
          location_overrides_json = excluded.location_overrides_json,
          role_overrides_json = excluded.role_overrides_json`,
-    ).bind(chunk),
+      ).bind(chunk),
+    ),
+  ]
+  statements.push(
+    db.prepare(
+      `DELETE FROM registry_employers
+       WHERE company_id NOT IN (SELECT value FROM json_each(?))`,
+    ).bind(JSON.stringify(employers.map(({ id }) => id))),
   )
-  statements.push(db.prepare('DELETE FROM registry_employers WHERE registry_version <> ?').bind(registryVersion))
   statements.push(
     db.prepare(
       `INSERT INTO registry_state (singleton_id, registry_version, generated_on, employer_count)
