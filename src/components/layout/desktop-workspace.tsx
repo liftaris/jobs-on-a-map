@@ -14,6 +14,7 @@ export type DesktopWorkspaceProps = {
   selectedJobCompany?: Company
   selectedCompanyJobs: Job[]
   onSelectCompany: (companyId: string) => void
+  onSelectUnanchoredCompany: (companyId: string) => void
   onClearCompany: () => void
   onClearSelectedJob: () => void
   onReset: () => void
@@ -68,6 +69,7 @@ export const DesktopWorkspace = memo(function DesktopWorkspace(props: DesktopWor
           showViewModeControl={detailOpen}
           highlightedCompanyId={props.highlightedCompanyId}
           onSelectCompany={props.onSelectCompany}
+          onSelectUnanchoredCompany={props.onSelectUnanchoredCompany}
           onClearCompany={props.onClearCompany}
           onHighlightCompany={props.onHighlightCompany}
           onResolveOffice={props.onResolveOffice}

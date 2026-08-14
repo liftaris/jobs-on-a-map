@@ -34,6 +34,7 @@ export type MobileWorkspaceProps = {
   companyFocusRevision: number
   highlightedCompanyId?: string
   onSelectCompany: (companyId: string) => void
+  onSelectUnanchoredCompany: (companyId: string) => void
   onClearCompany: () => void
   onReset: () => void
   onSelectJob: (job: Job) => void
@@ -101,6 +102,7 @@ export const MobileWorkspace = memo(function MobileWorkspace(props: MobileWorksp
                 selectedCompanyId={props.selectedCompanyId}
                 highlightedCompanyId={props.highlightedCompanyId}
                 onSelectCompany={props.onSelectCompany}
+                onSelectUnanchoredCompany={props.onSelectUnanchoredCompany}
                 onClearCompany={props.onClearCompany}
                 onHighlightCompany={props.onHighlightCompany}
                 onResolveOffice={props.onResolveOffice}

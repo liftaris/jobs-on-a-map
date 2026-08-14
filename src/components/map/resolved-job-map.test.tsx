@@ -168,6 +168,7 @@ const productionRuntime: MapRuntimeContextValue = {
 
 const callbacks = {
   onSelectCompany: vi.fn(),
+  onSelectUnanchoredCompany: vi.fn(),
   onClearCompany: vi.fn(),
   onHighlightCompany: vi.fn(),
   onResolveOffice: vi.fn(),
@@ -203,6 +204,14 @@ describe('ResolvedJobMap', () => {
 
     expect(screen.queryByTestId('office-unanchored')).not.toBeInTheDocument()
     expect(screen.getByTestId('office-anchored')).toHaveAttribute('data-kind', 'borough-centroid')
+    const rail = screen.getByRole('region', { name: 'Companies without mapped offices' })
+    expect(rail).toHaveAttribute('data-unanchored-company-rail')
+    expect(
+      screen.getByRole('button', {
+        name: 'Company unanchored, 0 matching jobs, office address pending',
+      }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Company anchored.*office address pending/ })).toBeNull()
     await waitFor(() => expect(mapsMock.fetchFields).toHaveBeenCalledOnce())
     expect(mapsMock.constructPlace).toHaveBeenCalledWith('place-anchored')
   })

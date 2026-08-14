@@ -507,10 +507,11 @@ function StackControl({
 }
 
 function TestJobMap({
+  hidden,
   rootRef,
   cameraRequest,
   ...props
-}: MarkerSurfaceProps & { cameraRequest?: MapCameraRequest }) {
+}: MarkerSurfaceProps & { cameraRequest?: MapCameraRequest; hidden?: boolean }) {
   const mapSurfaceRef = useRef<HTMLDivElement>(null)
   const handledRevisionRef = useRef<number | undefined>(undefined)
   const [viewport, setViewport] = useState<ViewportSize>({ width: 0, height: 0 })
@@ -607,9 +608,11 @@ function TestJobMap({
     <div
       ref={mapSurfaceRef}
       data-testid="test-map"
+      data-camera-request-revision={cameraRequest?.revision}
       data-camera-kind={cameraState.kind}
       data-camera-company-ids={cameraState.companyIds.join(',')}
       data-camera-zoom={zoomLevel}
+      hidden={hidden}
       className="absolute inset-0 overflow-hidden bg-muted"
     >
       <div className="absolute top-3 right-3 z-[10000] flex flex-col gap-1">
@@ -1039,11 +1042,17 @@ export function JobMap(props: JobMapProps) {
         <MapError message={runtime.error.message} />
       ) : runtime.testMode ? (
         import.meta.env.DEV ? (
-          streetViewActive && streetViewGroup ? (
-            <TestStreetView group={streetViewGroup} />
-          ) : (
-            <TestJobMap {...props} rootRef={rootRef} cameraRequest={cameraRequest} />
-          )
+          <>
+            <TestJobMap
+              {...props}
+              rootRef={rootRef}
+              cameraRequest={cameraRequest}
+              hidden={streetViewActive}
+            />
+            {streetViewActive && streetViewGroup ? (
+              <TestStreetView group={streetViewGroup} />
+            ) : null}
+          </>
         ) : (
           <MapError message="Test map mode is unavailable in production builds" />
         )

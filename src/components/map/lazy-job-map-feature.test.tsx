@@ -31,6 +31,7 @@ describe('JobMapFeatureBoundary', () => {
       <JobMapFeatureBoundary
         groups={[]}
         onSelectCompany={vi.fn()}
+        onSelectUnanchoredCompany={vi.fn()}
         onClearCompany={vi.fn()}
         onHighlightCompany={vi.fn()}
       />,

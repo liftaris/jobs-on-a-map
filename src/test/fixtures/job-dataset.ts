@@ -80,6 +80,67 @@ const companies: Company[] = [
       },
     },
   },
+  {
+    id: 'axiom-systems',
+    name: 'Axiom Systems',
+    domain: 'axiom.example',
+    logoPath: '/logos/algolia.png',
+    location: { state: 'unanchored' },
+  },
+  {
+    id: 'boreal-studio',
+    name: 'Boreal Studio',
+    domain: 'boreal.example',
+    location: { state: 'unanchored' },
+  },
+  {
+    id: 'cipher-health',
+    name: 'Cipher Health',
+    domain: 'cipher.example',
+    location: { state: 'unanchored' },
+  },
+  {
+    id: 'delta-works',
+    name: 'Delta Works',
+    domain: 'delta.example',
+    location: { state: 'unanchored' },
+  },
+  {
+    id: 'ember-labs',
+    name: 'Ember Labs',
+    domain: 'ember.example',
+    location: { state: 'unanchored' },
+  },
+  {
+    id: 'fathom-ai',
+    name: 'Fathom AI',
+    domain: 'fathom.example',
+    location: { state: 'unanchored' },
+  },
+  {
+    id: 'gossamer-cloud',
+    name: 'Gossamer Cloud',
+    domain: 'gossamer.example',
+    location: { state: 'unanchored' },
+  },
+  {
+    id: 'helios-data',
+    name: 'Helios Data',
+    domain: 'helios.example',
+    location: { state: 'unanchored' },
+  },
+  {
+    id: 'ion-security',
+    name: 'Ion Security',
+    domain: 'ion.example',
+    location: { state: 'unanchored' },
+  },
+  {
+    id: 'juniper-robotics',
+    name: 'Juniper Robotics',
+    domain: 'juniper.example',
+    location: { state: 'unanchored' },
+  },
 ]
 
 function createFixtureJob(companyId: string, fixtureJobId: string, title: string): Job {
@@ -111,6 +172,17 @@ const jobs: Job[] = [
     'Account Executive, Mid-Enterprise',
   ),
   createFixtureJob('mixpanel', 'data-analyst', 'Data Analyst'),
+  createFixtureJob('axiom-systems', 'platform-engineer', 'Platform Engineer'),
+  createFixtureJob('axiom-systems', 'product-engineer', 'Product Engineer'),
+  createFixtureJob('boreal-studio', 'design-engineer', 'Design Engineer'),
+  createFixtureJob('cipher-health', 'security-engineer', 'Security Engineer'),
+  createFixtureJob('delta-works', 'data-engineer', 'Data Engineer'),
+  createFixtureJob('ember-labs', 'site-reliability-engineer', 'Site Reliability Engineer'),
+  createFixtureJob('fathom-ai', 'machine-learning-engineer', 'Machine Learning Engineer'),
+  createFixtureJob('gossamer-cloud', 'cloud-engineer', 'Cloud Engineer'),
+  createFixtureJob('helios-data', 'analytics-engineer', 'Analytics Engineer'),
+  createFixtureJob('ion-security', 'application-security-engineer', 'Application Security Engineer'),
+  createFixtureJob('juniper-robotics', 'robotics-engineer', 'Robotics Engineer'),
 ]
 
 export const testDataset: Dataset = {

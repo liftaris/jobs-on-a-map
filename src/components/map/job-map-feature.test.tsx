@@ -29,6 +29,7 @@ describe('JobMapFeature', () => {
       groups,
       selectedCompanyId: 'acme',
       onSelectCompany: vi.fn(),
+      onSelectUnanchoredCompany: vi.fn(),
       onClearCompany: vi.fn(),
       onHighlightCompany: vi.fn(),
     }

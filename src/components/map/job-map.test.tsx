@@ -443,7 +443,7 @@ describe('JobMap', () => {
     streetViewButton.focus()
     await user.click(streetViewButton)
 
-    expect(screen.queryByTestId('test-map')).not.toBeInTheDocument()
+    expect(screen.getByTestId('test-map')).not.toBeVisible()
     expect(screen.getByTestId('test-street-view')).toHaveTextContent(
       'Street View preview for Acme Labs',
     )
@@ -451,7 +451,7 @@ describe('JobMap', () => {
     expect(streetViewButton).toHaveFocus()
 
     await user.click(mapButton)
-    expect(screen.getByTestId('test-map')).toBeInTheDocument()
+    expect(screen.getByTestId('test-map')).toBeVisible()
     expect(screen.queryByTestId('test-street-view')).not.toBeInTheDocument()
     expect(mapButton).toHaveAttribute('aria-pressed', 'true')
   })

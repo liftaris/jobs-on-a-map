@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -6,6 +6,7 @@ import type { FeedError, JobDataSource, JobDataState } from '@/data/job-boards/d
 import type { CompanyOffice } from '@/data/types'
 import {
   OfficeViewProvider,
+  useOfficeViewActions,
   useOfficeViewState,
   type MapCameraRequest,
 } from '@/components/map/office-view-context'
@@ -105,18 +106,74 @@ function readyState(): Extract<JobDataState, { status: 'ready' }> {
   }
 }
 
-function createReadySource(): JobDataSource {
+function createReadySource(state = readyState()): JobDataSource {
   return {
     load(signal, emit) {
-      if (!signal.aborted) emit(readyState())
+      if (!signal.aborted) emit(state)
       return Promise.resolve()
     },
   }
 }
 
+function readyStateWithUnanchoredCompany(): Extract<JobDataState, { status: 'ready' }> {
+  const state = readyState()
+  const pendingCompany = {
+    id: 'pending-works',
+    name: 'Pending Works',
+    location: { state: 'unanchored' as const },
+  }
+  const pendingJobs = [
+    {
+      id: 'pending-works-platform-engineer',
+      companyId: pendingCompany.id,
+      title: 'Platform Engineer',
+      locationLabel: 'New York, NY',
+      workplaceType: 'unknown' as const,
+      source: 'company' as const,
+      sourceUrl: 'https://pending.example/jobs/platform-engineer',
+      capturedAt: '2026-08-13',
+    },
+    {
+      id: 'pending-works-product-engineer',
+      companyId: pendingCompany.id,
+      title: 'Product Engineer',
+      locationLabel: 'New York, NY',
+      workplaceType: 'unknown' as const,
+      source: 'company' as const,
+      sourceUrl: 'https://pending.example/jobs/product-engineer',
+      capturedAt: '2026-08-13',
+    },
+  ]
+  const dataset = {
+    ...state.dataset,
+    companies: [...state.dataset.companies, pendingCompany],
+    jobs: [...state.dataset.jobs, ...pendingJobs],
+  }
+  return {
+    ...state,
+    dataset,
+    progress: {
+      ...state.progress,
+      companyCount: dataset.companies.length,
+      jobCount: dataset.jobs.length,
+    },
+  }
+}
+
 function CameraStateProbe() {
-  const { cameraRequest } = useOfficeViewState()
-  return <div data-testid="camera-state">{JSON.stringify(cameraRequest ?? null)}</div>
+  const { cameraRequest, mode, streetViewCompanyId } = useOfficeViewState()
+  const { openStreetView } = useOfficeViewActions()
+  return (
+    <>
+      <div data-testid="camera-state">{JSON.stringify(cameraRequest ?? null)}</div>
+      <div data-testid="office-view-state">
+        {JSON.stringify({ mode, streetViewCompanyId: streetViewCompanyId ?? null })}
+      </div>
+      <button type="button" onClick={() => openStreetView('squarespace')}>
+        Open test Street View
+      </button>
+    </>
+  )
 }
 
 function renderApp(jobDataSource: JobDataSource) {
@@ -310,6 +367,93 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: /View \d+ jobs/ }))
 
     await waitFor(() => expect(jobListScrollTo).toHaveBeenCalledOnce())
+  })
+
+  it('selects an unanchored desktop company and scrolls its open group without moving the camera', async () => {
+    const user = userEvent.setup()
+    setDesktop(true)
+    window.history.replaceState(null, '', '/')
+    renderApp(createReadySource(readyStateWithUnanchoredCompany()))
+
+    const companyHeader = await findCompanyHeader('Pending Works')
+    await user.click(companyHeader)
+    expect(companyHeader).toHaveAttribute('aria-expanded', 'false')
+    expect(readCameraRequest()).toBeNull()
+
+    const rail = screen.getByRole('region', { name: 'Companies without mapped offices' })
+    const railButton = within(rail).getByRole('button', {
+      name: 'Pending Works, 2 matching jobs, office address pending',
+    })
+    await user.click(railButton)
+    await flushAnimationFrame()
+
+    expect(railButton).toHaveAttribute('aria-pressed', 'true')
+    expect(companyHeader).toHaveAttribute('aria-expanded', 'true')
+    expect(jobListScrollTo).toHaveBeenCalledOnce()
+    expect(readCameraRequest()).toBeNull()
+    expect(window.location.search).toBe('?company=pending-works')
+  })
+
+  it('returns from Street View when an unanchored company is selected without revising the camera request', async () => {
+    const user = userEvent.setup()
+    setDesktop(true)
+    window.history.replaceState(null, '', '/')
+    renderApp(createReadySource(readyStateWithUnanchoredCompany()))
+
+    await user.click(await screen.findByRole('button', { name: 'Select Squarespace marker' }))
+    const cameraRequestBeforeStreetView = readCameraRequest()
+    expect(cameraRequestBeforeStreetView).toEqual({
+      kind: 'office',
+      companyId: 'squarespace',
+      revision: 1,
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Open test Street View' }))
+    expect(screen.getByTestId('office-view-state')).toHaveTextContent(
+      JSON.stringify({ mode: 'street-view', streetViewCompanyId: 'squarespace' }),
+    )
+
+    const pendingHeader = await findCompanyHeader('Pending Works')
+    await user.click(pendingHeader)
+    jobListScrollTo.mockClear()
+    const rail = screen.getByRole('region', { name: 'Companies without mapped offices' })
+    await user.click(
+      within(rail).getByRole('button', {
+        name: 'Pending Works, 2 matching jobs, office address pending',
+      }),
+    )
+    await flushAnimationFrame()
+
+    expect(screen.getByTestId('office-view-state')).toHaveTextContent(
+      JSON.stringify({ mode: 'map', streetViewCompanyId: null }),
+    )
+    expect(readCameraRequest()).toEqual(cameraRequestBeforeStreetView)
+    expect(pendingHeader).toHaveAttribute('aria-expanded', 'true')
+    expect(jobListScrollTo).toHaveBeenCalledOnce()
+  })
+
+  it('keeps mobile rail selection camera-free and scrolls when the normal list returns', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState(null, '', '/')
+    renderApp(createReadySource(readyStateWithUnanchoredCompany()))
+
+    const companyHeader = await findCompanyHeader('Pending Works')
+    await user.click(companyHeader)
+    await user.click(screen.getByRole('radio', { name: 'Show office map' }))
+    const railButton = await screen.findByRole('button', {
+      name: 'Pending Works, 2 matching jobs, office address pending',
+    })
+    await user.click(railButton)
+    await flushAnimationFrame()
+
+    expect(jobListScrollTo).not.toHaveBeenCalled()
+    expect(readCameraRequest()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'View 2 jobs' }))
+
+    await waitFor(() => expect(jobListScrollTo).toHaveBeenCalledOnce())
+    expect(companyHeader).toHaveAttribute('aria-expanded', 'true')
+    expect(readCameraRequest()).toBeNull()
+    expect(screen.getByRole('radio', { name: 'Show job list' })).toHaveFocus()
   })
 
   it('preserves mobile list collapse state across map toggles', async () => {

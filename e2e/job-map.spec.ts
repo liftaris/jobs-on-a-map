@@ -96,6 +96,237 @@ test.describe('job map workflow', () => {
     })
   })
 
+  test('unanchored company rail reserves map space and keeps activation camera-free', async ({ page }, testInfo) => {
+    await page.goto('/')
+    const axiomHeader = page.locator('[data-company-header="axiom-systems"] > button')
+    await expect(axiomHeader).toBeVisible()
+    await axiomHeader.click()
+    await expect(axiomHeader).toHaveAttribute('aria-expanded', 'false')
+
+    if (testInfo.project.name === 'mobile-chromium') {
+      await page.getByRole('radio', { name: 'Show office map' }).click()
+    }
+    await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
+
+    const rail = page.getByRole('region', { name: 'Companies without mapped offices' })
+    const axiom = rail.getByRole('button', {
+      name: 'Axiom Systems, 2 matching jobs, office address pending',
+    })
+    const boreal = rail.getByRole('button', {
+      name: 'Boreal Studio, 1 matching job, office address pending',
+    })
+    await expect(rail.getByRole('button')).toHaveCount(10)
+    await expect(axiom).toBeVisible()
+
+    const reservedGeometry = await page.evaluate(() => {
+      const workspace = document.querySelector<HTMLElement>('[data-map-workspace]')!
+      const canvas = workspace.querySelector<HTMLElement>('[data-map-canvas-slot]')!
+      const rail = workspace.querySelector<HTMLElement>('[data-unanchored-company-rail]')!
+      const zoomIn = workspace.querySelector<HTMLElement>('[aria-label="Zoom in"]')!
+      const workspaceRect = workspace.getBoundingClientRect()
+      const canvasRect = canvas.getBoundingClientRect()
+      const railRect = rail.getBoundingClientRect()
+      const zoomRect = zoomIn.getBoundingClientRect()
+      return {
+        canvasRight: canvasRect.right,
+        railLeft: railRect.left,
+        railRight: railRect.right,
+        workspaceRight: workspaceRect.right,
+        railWidth: railRect.width,
+        zoomRight: zoomRect.right,
+      }
+    })
+    expect(Math.abs(reservedGeometry.canvasRight - reservedGeometry.railLeft)).toBeLessThan(1)
+    expect(Math.abs(reservedGeometry.railRight - reservedGeometry.workspaceRight)).toBeLessThan(1)
+    expect(reservedGeometry.railWidth).toBeGreaterThanOrEqual(44)
+    expect(reservedGeometry.zoomRight).toBeLessThanOrEqual(reservedGeometry.canvasRight)
+
+    await axiom.focus()
+    await axiom.press('ArrowDown')
+    await expect(boreal).toBeFocused()
+    await boreal.press('ArrowUp')
+    await expect(axiom).toBeFocused()
+    await axiom.press('Enter')
+
+    const selectedAxiom = page.locator(
+      '[data-unanchored-company-rail-button="axiom-systems"]',
+    )
+    await expect(selectedAxiom).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('[data-unanchored-company-name]')).toHaveCount(1)
+    await expect(page.locator('[data-unanchored-company-name="axiom-systems"]')).toContainText(
+      'Axiom Systems',
+    )
+    await expect(page.getByTestId('test-map')).toHaveAttribute('data-camera-company-ids', '')
+    await expect(page.getByTestId('test-map')).toHaveAttribute('data-camera-zoom', '0')
+    await expect(page).toHaveURL(/company=axiom-systems/)
+
+    await page.screenshot({
+      path:
+        testInfo.project.name === 'mobile-chromium'
+          ? 'artifacts/joam-unanchored-mobile.png'
+          : 'artifacts/joam-unanchored-desktop.png',
+      fullPage: true,
+    })
+
+    if (testInfo.project.name === 'mobile-chromium') {
+      await page.getByRole('button', { name: 'View 2 jobs' }).click()
+      await expect(page.getByRole('radio', { name: 'Show job list' })).toBeFocused()
+    }
+    await expect(axiomHeader).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  test('unanchored rail selection exits Street View without revising the camera request', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop-chromium', 'Desktop detail controls own Street View')
+    await page.goto('/')
+    await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
+
+    await page.getByRole('button', { name: 'Account Executive, Large Enterprise' }).click()
+    const mapBeforeStreetView = page.getByTestId('test-map')
+    await expect(mapBeforeStreetView).toHaveAttribute('data-camera-request-revision', '1')
+    await expect(mapBeforeStreetView).toHaveAttribute('data-camera-company-ids', 'klaviyo')
+
+    await page.getByRole('button', { name: 'Street View' }).click()
+    await expect(page.getByTestId('test-street-view')).toHaveAttribute(
+      'aria-label',
+      'Street View preview for Klaviyo',
+    )
+
+    const unanchoredButton = page
+      .getByRole('region', { name: 'Companies without mapped offices' })
+      .getByRole('button', {
+        name: 'Axiom Systems, 2 matching jobs, office address pending',
+      })
+    await unanchoredButton.click()
+
+    const resumedMap = page.getByTestId('test-map')
+    await expect(page.getByTestId('test-street-view')).toHaveCount(0)
+    await expect(resumedMap).toBeVisible()
+    await expect(resumedMap).toHaveAttribute('data-camera-request-revision', '1')
+    await expect(resumedMap).toHaveAttribute('data-camera-company-ids', 'klaviyo')
+    await expect(page).toHaveURL(/company=axiom-systems/)
+    await expect(page.getByRole('complementary', { name: 'Job results' })).toBeVisible()
+  })
+
+  test('dense scrolled rail keeps selected labels outside all map geometry', async ({ page }, testInfo) => {
+    await page.setViewportSize({
+      width: testInfo.project.name === 'mobile-chromium' ? 320 : 1440,
+      height: 568,
+    })
+    await page.goto('/')
+    if (testInfo.project.name === 'mobile-chromium') {
+      await page.getByRole('radio', { name: 'Show office map' }).click()
+    }
+    await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
+
+    const rail = page.getByRole('region', { name: 'Companies without mapped offices' })
+    const buttons = rail.getByRole('button')
+    await expect(buttons).toHaveCount(10)
+    const railElement = page.locator('[data-unanchored-company-rail]')
+    const buttonIds = await buttons.evaluateAll((elements) =>
+      elements.map((element) =>
+        (element as HTMLElement).dataset.unanchoredCompanyRailButton,
+      ),
+    )
+    await expect
+      .poll(() =>
+        railElement.evaluate((element) => {
+          const scrollRoot = element.firstElementChild as HTMLElement | null
+          return Boolean(scrollRoot && scrollRoot.scrollHeight > scrollRoot.clientHeight)
+        }),
+      )
+      .toBe(true)
+
+    for (const index of [4, 9]) {
+      const selectedId = buttonIds[index]
+      if (!selectedId) throw new Error(`Missing rail button ID ${index}`)
+      await page.evaluate((companyId) => {
+        document.querySelector<HTMLButtonElement>(
+          `[data-unanchored-company-rail-button="${companyId}"]`,
+        )?.click()
+      }, selectedId)
+      await railElement.evaluate((element, buttonIndex) => {
+        const scrollRoot = element.firstElementChild as HTMLElement | null
+        if (!scrollRoot) throw new Error('Missing rail scroll root')
+        const target = scrollRoot.querySelectorAll<HTMLElement>(
+          '[data-unanchored-company-rail-button]',
+        )[buttonIndex]
+        if (!target) throw new Error(`Missing rail button ${buttonIndex}`)
+        const desiredTop = buttonIndex === 4
+          ? target.offsetTop
+          : target.offsetTop - scrollRoot.clientHeight + target.offsetHeight
+        scrollRoot.scrollTop = desiredTop
+        scrollRoot.dispatchEvent(new Event('scroll'))
+      }, index)
+
+      const label = page.locator(`[data-unanchored-company-name="${selectedId}"]`)
+      await expect(label).toBeVisible()
+      const geometry = await page.evaluate(() => {
+        const rectOf = (element: Element) => {
+          const rect = element.getBoundingClientRect()
+          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
+        }
+        const overlaps = (
+          left: ReturnType<typeof rectOf>,
+          right: ReturnType<typeof rectOf>,
+        ) => !(
+          left.right <= right.left + 0.5 ||
+          right.right <= left.left + 0.5 ||
+          left.bottom <= right.top + 0.5 ||
+          right.bottom <= left.top + 0.5
+        )
+        const workspace = document.querySelector<HTMLElement>('[data-map-workspace]')!
+        const canvas = workspace.querySelector<HTMLElement>('[data-map-canvas-slot]')!
+        const rail = workspace.querySelector<HTMLElement>('[data-unanchored-company-rail]')!
+        const label = workspace.querySelector<HTMLElement>('[data-unanchored-company-name]')!
+        const selectedButton = workspace.querySelector<HTMLElement>(
+          '[data-unanchored-company-rail-button][aria-pressed="true"]',
+        )!
+        const canvasRect = rectOf(canvas)
+        const labelRect = rectOf(label)
+        const workspaceRect = rectOf(workspace)
+        const railRect = rectOf(rail)
+        const buttonRect = rectOf(selectedButton)
+        const protectedElements = Array.from(
+          canvas.querySelectorAll<HTMLElement>(
+            '[aria-label="Zoom in"], [aria-label="Zoom out"], [data-map-node-id], [data-company-location-point], [aria-label="Place data attributions"], .gm-style-cc',
+          ),
+        )
+        return {
+          bodyWidth: document.body.scrollWidth,
+          rootWidth: document.documentElement.scrollWidth,
+          canvasWidth: canvasRect.right - canvasRect.left,
+          canvasRight: canvasRect.right,
+          labelLeft: labelRect.left,
+          labelWidth: labelRect.right - labelRect.left,
+          railRight: railRect.right,
+          workspaceRight: workspaceRect.right,
+          buttonRight: buttonRect.right,
+          viewportWidth: window.innerWidth,
+          protectedOverlaps: protectedElements
+            .filter((element) => overlaps(labelRect, rectOf(element)))
+            .map((element) =>
+              element.getAttribute('aria-label')
+              ?? element.getAttribute('data-map-node-id')
+              ?? element.getAttribute('data-company-location-point')
+              ?? element.className,
+            ),
+        }
+      })
+
+      expect(geometry.labelLeft).toBeGreaterThanOrEqual(geometry.canvasRight - 0.5)
+      expect(geometry.protectedOverlaps).toEqual([])
+      expect(Math.abs(geometry.railRight - geometry.workspaceRight)).toBeLessThan(1)
+      expect(geometry.buttonRight).toBeGreaterThanOrEqual(geometry.workspaceRight - 8)
+      expect(geometry.bodyWidth).toBeLessThanOrEqual(geometry.viewportWidth)
+      expect(geometry.rootWidth).toBeLessThanOrEqual(geometry.viewportWidth)
+      if (testInfo.project.name === 'desktop-chromium') {
+        expect(geometry.labelWidth).toBeGreaterThanOrEqual(175)
+      } else {
+        expect(geometry.canvasWidth).toBeGreaterThanOrEqual(160)
+      }
+    }
+  })
+
   test('keyboard navigation stays within markers visible after zoom', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop-chromium', 'Desktop-specific map keyboard flow')
     await page.goto('/')
@@ -137,14 +368,16 @@ test.describe('job map workflow', () => {
   test('minimum desktop rail keeps cards compact and inside the map boundary', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop-chromium', 'Desktop-specific geometry check')
     await page.setViewportSize({ width: 1024, height: 768 })
-    await page.goto('/?q=Klaviyo')
+    await page.goto('/')
 
     const rail = page.getByRole('complementary', { name: 'Job results' })
     const map = page.getByLabel('Company office map')
+    const unanchoredRail = page.getByRole('region', { name: 'Companies without mapped offices' })
     const companyHeader = page.locator('[data-company-header] > button').first()
     const jobRow = page.locator('[data-job-row]').first()
     await expect(rail).toBeVisible()
     await expect(map).toBeVisible()
+    await expect(unanchoredRail).toBeVisible()
 
     await expect.poll(() => renderedGridColumnCount(companyHeader)).toBe(3)
     await expect
@@ -157,18 +390,30 @@ test.describe('job map workflow', () => {
     const geometry = await page.evaluate(() => {
       const rail = document.querySelector<HTMLElement>('aside[aria-label="Job results"]')!
       const map = document.querySelector<HTMLElement>('section[aria-label="Company office map"]')!
+      const mapWorkspace = map.querySelector<HTMLElement>('[data-map-workspace]')!
+      const mapCanvas = map.querySelector<HTMLElement>('[data-map-canvas-slot]')!
+      const unanchoredRail = map.querySelector<HTMLElement>('[data-unanchored-company-rail]')!
       const railRect = rail.getBoundingClientRect()
       const mapRect = map.getBoundingClientRect()
+      const mapWorkspaceRect = mapWorkspace.getBoundingClientRect()
+      const mapCanvasRect = mapCanvas.getBoundingClientRect()
+      const unanchoredRailRect = unanchoredRail.getBoundingClientRect()
       const overflow = Array.from(
         rail.querySelectorAll<HTMLElement>('[data-company-header], [data-job-row]'),
       ).some((element) => element.getBoundingClientRect().right > railRect.right + 0.5)
       return {
         railRight: railRect.right,
         mapLeft: mapRect.left,
+        mapCanvasRight: mapCanvasRect.right,
+        unanchoredRailLeft: unanchoredRailRect.left,
+        unanchoredRailRight: unanchoredRailRect.right,
+        mapWorkspaceRight: mapWorkspaceRect.right,
         overflow,
       }
     })
     expect(Math.abs(geometry.railRight - geometry.mapLeft)).toBeLessThan(1)
+    expect(Math.abs(geometry.mapCanvasRight - geometry.unanchoredRailLeft)).toBeLessThan(1)
+    expect(Math.abs(geometry.unanchoredRailRight - geometry.mapWorkspaceRight)).toBeLessThan(1)
     expect(geometry.overflow).toBe(false)
   })
 
@@ -349,6 +594,35 @@ test.describe('job map workflow', () => {
       .toBe('column')
     const detailsButton = page.getByRole('button', { name: 'View details' }).first()
     await expect(detailsButton).toBeVisible()
+
+    await page.getByLabel('Search job titles or companies').fill('')
+    await page.getByRole('radio', { name: 'Show office map' }).click()
+    await expect(page.getByText('Loading map…')).toBeHidden({ timeout: 20_000 })
+    const mapRail = page.getByRole('region', { name: 'Companies without mapped offices' })
+    await expect(mapRail).toBeVisible()
+    const narrowMapGeometry = await page.evaluate(() => {
+      const workspace = document.querySelector<HTMLElement>('[data-map-workspace]')!
+      const canvas = workspace.querySelector<HTMLElement>('[data-map-canvas-slot]')!
+      const rail = workspace.querySelector<HTMLElement>('[data-unanchored-company-rail]')!
+      const workspaceRect = workspace.getBoundingClientRect()
+      const canvasRect = canvas.getBoundingClientRect()
+      const railRect = rail.getBoundingClientRect()
+      return {
+        viewport: window.innerWidth,
+        body: document.body.scrollWidth,
+        root: document.documentElement.scrollWidth,
+        canvasRight: canvasRect.right,
+        railLeft: railRect.left,
+        railRight: railRect.right,
+        workspaceRight: workspaceRect.right,
+      }
+    })
+    expect(narrowMapGeometry.body).toBeLessThanOrEqual(narrowMapGeometry.viewport)
+    expect(narrowMapGeometry.root).toBeLessThanOrEqual(narrowMapGeometry.viewport)
+    expect(Math.abs(narrowMapGeometry.canvasRight - narrowMapGeometry.railLeft)).toBeLessThan(1)
+    expect(Math.abs(narrowMapGeometry.railRight - narrowMapGeometry.workspaceRight)).toBeLessThan(1)
+
+    await page.getByRole('radio', { name: 'Show job list' }).click()
     await detailsButton.click()
 
     const detailScroller = page.locator('[data-mobile-detail-scroll]')

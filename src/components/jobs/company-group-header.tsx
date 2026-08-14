@@ -64,7 +64,12 @@ export function CompanyGroupHeader({
           >
             {company.name}
           </span>
-          <span className="block truncate text-xs text-muted-foreground">
+          <span
+            className={cn(
+              'block truncate text-xs',
+              selected ? 'text-foreground' : 'text-muted-foreground',
+            )}
+          >
             {companyAnchorText(company)}
           </span>
         </span>

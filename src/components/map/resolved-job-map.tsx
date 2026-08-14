@@ -1,7 +1,7 @@
 /// <reference types="google.maps" />
 
 import { useMapsLibrary } from '@vis.gl/react-google-maps'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 
 import {
   isAnchoredCompanyWithJobs,
@@ -9,9 +9,9 @@ import {
   type CompanyOffice,
   type CompanyWithJobs,
 } from '@/data/types'
-
 import { JobMap, type JobMapProps } from './job-map'
 import { useMapRuntime } from './map-runtime-context'
+import { UnanchoredCompanyRail } from './unanchored-company-rail'
 import {
   normalizePlaceAttributions,
   resolvePlaceOffice,
@@ -35,6 +35,7 @@ const MAX_CONCURRENT_PLACE_REQUESTS = 4
 
 export type ResolvedJobMapProps = Omit<JobMapProps, 'groups'> & {
   groups: CompanyWithJobs[]
+  onSelectUnanchoredCompany: (companyId: string) => void
 }
 
 class PlaceRequestPool {
@@ -353,18 +354,54 @@ function ProductionResolvedJobMap(props: JobMapProps) {
   )
 }
 
-export function ResolvedJobMap(props: ResolvedJobMapProps) {
+export function ResolvedJobMap({
+  groups,
+  onSelectUnanchoredCompany,
+  ...mapProps
+}: ResolvedJobMapProps) {
   const runtime = useMapRuntime()
   const anchoredGroups = useMemo(
-    () => props.groups.filter(isAnchoredCompanyWithJobs),
-    [props.groups],
+    () => groups.filter(isAnchoredCompanyWithJobs),
+    [groups],
   )
-  const anchoredProps = { ...props, groups: anchoredGroups }
+  const unanchoredCount = groups.length - anchoredGroups.length
+  const selectedUnanchoredCompany = groups.some(
+    ({ company }) =>
+      company.id === mapProps.selectedCompanyId && company.location.state === 'unanchored',
+  )
+  const anchoredProps: JobMapProps = { ...mapProps, groups: anchoredGroups }
   const hasPlaceIds = anchoredGroups.some((group) => normalizedPlaceId(group) !== undefined)
+  const mapSurface =
+    runtime.status === 'error' || runtime.testMode || !hasPlaceIds ? (
+      <JobMap {...anchoredProps} />
+    ) : (
+      <ProductionResolvedJobMap {...anchoredProps} />
+    )
 
-  if (runtime.status === 'error' || runtime.testMode || !hasPlaceIds) {
-    return <JobMap {...anchoredProps} />
-  }
-
-  return <ProductionResolvedJobMap {...anchoredProps} />
+  return (
+    <div
+      data-map-workspace
+      className="grid h-full min-h-96 w-full min-w-0 grid-cols-1"
+      style={
+        unanchoredCount > 0
+          ? ({
+              '--unanchored-company-name-width': 'min(11rem, 32vw)',
+              gridTemplateColumns: selectedUnanchoredCompany
+                ? 'minmax(0, 1fr) calc(var(--unanchored-company-name-width) + 3.125rem)'
+                : 'minmax(0, 1fr) 3.5rem',
+            } as CSSProperties)
+          : undefined
+      }
+    >
+      <div data-map-canvas-slot className="relative min-h-0 min-w-0">
+        {mapSurface}
+      </div>
+      <UnanchoredCompanyRail
+        groups={groups}
+        selectedCompanyId={mapProps.selectedCompanyId}
+        onSelectCompany={onSelectUnanchoredCompany}
+        onHighlightCompany={mapProps.onHighlightCompany}
+      />
+    </div>
+  )
 }

@@ -57,7 +57,7 @@ function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
     selectJob: selectSearchJob,
     setQuery,
   } = search
-  const { focusOffice } = useOfficeViewActions()
+  const { focusOffice, showMap } = useOfficeViewActions()
   const isDesktop = useMediaQuery('(min-width: 1024px)')
   const [resolvedOffices, setResolvedOffices] = useState<
     ReadonlyMap<string, ResolvedOfficeEntry>
@@ -103,12 +103,20 @@ function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
     clearCompany()
   }, [clearCompany, setQuery])
 
-  const selectCompany = useCallback(
+  const selectCompanyWithCamera = useCallback(
     (companyId: string) => {
       selectSearchCompany(companyId)
       focusOffice(companyId)
     },
     [focusOffice, selectSearchCompany],
+  )
+
+  const selectCompanyWithoutCamera = useCallback(
+    (companyId: string) => {
+      showMap()
+      selectSearchCompany(companyId)
+    },
+    [selectSearchCompany, showMap],
   )
 
   const selectJob = useCallback(
@@ -127,7 +135,8 @@ function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
     selectedJob: search.selectedJob,
     selectedJobCompany,
     selectedCompanyJobs: search.selectedCompanyJobs,
-    onSelectCompany: selectCompany,
+    onSelectCompany: selectCompanyWithCamera,
+    onSelectUnanchoredCompany: selectCompanyWithoutCamera,
     onClearCompany: search.clearCompany,
     onClearSelectedJob: search.clearSelectedJob,
     onReset: resetSearch,
