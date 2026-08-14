@@ -422,7 +422,7 @@ describe('D1 Google Places office anchor repository', () => {
     ).toBe('company-5')
   })
 
-  it('preserves daily admissions after employer cascades and still denies the fifth run', async () => {
+  it('preserves daily admissions and run history after seed removal and still denies the fifth run', async () => {
     const registry = Array.from({ length: 5 }, (_, index) => employer(`durable-${index + 1}`, index + 1))
     await installRegistry(registry)
 
@@ -435,7 +435,7 @@ describe('D1 Google Places office anchor repository', () => {
 
     await installRegistry([registry[4]!], 'registry-v2')
 
-    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM office_place_runs').first('count')).toBe(0)
+    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM office_place_runs').first('count')).toBe(4)
     expect(
       await env.DB.prepare('SELECT run_id, admitted_day, admitted_at FROM office_place_admissions ORDER BY run_id').all(),
     ).toMatchObject({
@@ -1010,20 +1010,26 @@ describe('D1 Google Places office anchor repository', () => {
     expect(await readActivePlaceIds(env.DB)).toEqual([])
   })
 
-  it('rejects selection after a missing employer cascades its active run', async () => {
+  it('marks selection stale after seed removal while preserving its active run', async () => {
     await installRegistry([employer('removed-while-running', 1)])
     const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-removed-while-running'))
 
     await installRegistry([], 'registry-empty')
 
-    expect(await completePlaceRunWithSelection(env.DB, run.id, 'place-not-selected', T1)).toEqual({
-      status: 'not-completed',
-      reason: 'not-found',
+    expect(await completePlaceRunWithSelection(env.DB, run.id, 'place-not-selected', T1)).toMatchObject({
+      status: 'stale',
+      run: {
+        id: run.id,
+        companyId: 'removed-while-running',
+        state: 'stale',
+        outcome: 'stale-registry',
+        selectedPlaceId: null,
+      },
     })
     expect(await readActivePlaceIds(env.DB)).toEqual([])
   })
 
-  it.each(terminalCallers)('releases a cascaded matching lease through %s settlement', async (_name, settle) => {
+  it.each(terminalCallers)('releases a retained matching lease through %s settlement', async (name, settle, expectedStatus) => {
     await installRegistry([employer('leased-a', 1)])
     const runA = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-leased-a'))
     await env.DB.prepare('DELETE FROM registry_employers WHERE company_id = ?').bind('leased-a').run()
@@ -1033,9 +1039,9 @@ describe('D1 Google Places office anchor repository', () => {
       status: 'not-reserved',
       reason: 'active-run',
     })
-    expect(await settle(runA.id)).toEqual({
-      status: 'not-completed',
-      reason: 'not-found',
+    expect(await settle(runA.id)).toMatchObject({
+      status: name === 'selection' ? 'stale' : expectedStatus,
+      run: { id: runA.id, companyId: 'leased-a' },
     })
     expect(await env.DB.prepare('SELECT run_id FROM office_place_active_lease').first('run_id')).toBeNull()
     expect(
@@ -1078,16 +1084,26 @@ describe('D1 Google Places office anchor repository', () => {
     },
   )
 
-  it('cascades active state and append-only history when an employer is removed', async () => {
+  it('hides removed seed state from the active projection while preserving Place history', async () => {
     await installRegistry([employer('removed', 1)])
     const run = reservedRun(await reserveNextPlaceRun(env.DB, 'test', T0, () => 'run-removed'))
     await completePlaceRunWithSelection(env.DB, run.id, 'place-removed', T1)
+    const generationBefore = await readPlaceStateGeneration(env.DB)
 
     await installRegistry([], 'registry-empty')
 
     expect(await readActivePlaceIds(env.DB)).toEqual([])
-    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM office_place_runs').first('count')).toBe(0)
-    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM registry_place_state').first('count')).toBe(0)
+    expect(await env.DB.prepare('SELECT id, company_id, selected_place_id FROM office_place_runs').first()).toEqual({
+      id: run.id,
+      company_id: 'removed',
+      selected_place_id: 'place-removed',
+    })
+    expect(await env.DB.prepare('SELECT company_id, place_id, selected_run_id FROM registry_place_state').first()).toEqual({
+      company_id: 'removed',
+      place_id: 'place-removed',
+      selected_run_id: run.id,
+    })
+    expect(await readPlaceStateGeneration(env.DB)).toBe(generationBefore)
   })
 
   it('skips an oversized oldest company ID and reserves the next valid centroid', async () => {

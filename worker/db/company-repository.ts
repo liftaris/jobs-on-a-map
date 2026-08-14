@@ -32,7 +32,7 @@ const BOROUGHS = new Set<NonNullable<CompanyAnchor['borough']>>([
   'bronx',
   'staten-island',
 ])
-const ATTACH_ALIAS_MERGE_RETRY_LIMIT = 3
+const COMPANY_MERGE_HOP_LIMIT = 3
 
 export type ResolveRuntimeCompanyInput = {
   adapterId: string
@@ -265,12 +265,32 @@ async function readAliasCompany(
       `SELECT company.*
        FROM company_source_aliases AS alias
        JOIN companies AS company ON company.id = alias.company_id
-       WHERE alias.adapter_id = ? AND alias.source_employer_id = ?
-         AND company.status <> 'merged'`,
+       WHERE alias.adapter_id = ? AND alias.source_employer_id = ?`,
     )
     .bind(adapterId, sourceEmployerId)
     .first()
   return value === null ? null : mapCompany(value)
+}
+
+async function followCompanyMergeChain(
+  db: D1Database,
+  company: RuntimeCompany,
+  hopsRemaining: number,
+  limitMessage: string,
+): Promise<{ company: RuntimeCompany; hopsRemaining: number }> {
+  let current = company
+  let remaining = hopsRemaining
+  while (current.status === 'merged') {
+    if (remaining <= 0) throw new Error(limitMessage)
+    if (current.mergedIntoCompanyId === null) {
+      throw new Error('Merged company target is missing')
+    }
+    const target = await getRuntimeCompany(db, current.mergedIntoCompanyId)
+    if (target === null) throw new Error('Company merge target is missing')
+    current = target
+    remaining -= 1
+  }
+  return { company: current, hopsRemaining: remaining }
 }
 
 async function readCompanyByDomain(
@@ -279,26 +299,26 @@ async function readCompanyByDomain(
 ): Promise<RuntimeCompany | null> {
   const value = await db
     .prepare(
-      `SELECT resolved.*
-       FROM companies AS evidence
-       JOIN companies AS resolved
-         ON resolved.id = CASE
-           WHEN evidence.status = 'merged' THEN evidence.merged_into_company_id
-           ELSE evidence.id
-         END
-       WHERE evidence.canonical_domain = ? AND resolved.status <> 'merged'`,
+      `SELECT * FROM companies WHERE canonical_domain = ?`,
     )
     .bind(canonicalDomain)
     .first()
-  return value === null ? null : mapCompany(value)
+  if (value === null) return null
+  return (await followCompanyMergeChain(
+    db,
+    mapCompany(value),
+    COMPANY_MERGE_HOP_LIMIT,
+    'Company merge chain exceeded the domain resolution limit',
+  )).company
 }
 
 async function updateAliasObservation(
   db: D1Database,
   company: RuntimeCompany,
   input: ResolveRuntimeCompanyInput,
+  mergeRetriesRemaining = COMPANY_MERGE_HOP_LIMIT,
 ): Promise<RuntimeCompany> {
-  await db.batch([
+  const results = await db.batch([
     db.prepare(
       `UPDATE company_source_aliases
        SET observed_name = ?, observed_domain = ?,
@@ -319,18 +339,41 @@ async function updateAliasObservation(
        WHERE id = ? AND status <> 'merged' AND last_seen_at < ?`,
     ).bind(input.observedAt, company.id, input.observedAt),
   ])
-  const current = await getRuntimeCompany(db, company.id)
-  if (current === null || current.status === 'merged') {
+
+  const currentAliasOwner = await readAliasCompany(db, input.adapterId, input.sourceEmployerId)
+  if (currentAliasOwner === null) {
     throw new Error('Company source alias points to an unavailable company')
   }
-  return current
+  const resolvedOwner = await followCompanyMergeChain(
+    db,
+    currentAliasOwner,
+    mergeRetriesRemaining,
+    'Company merge chain exceeded the alias retry limit',
+  )
+  const aliasUpdate = results[0]
+  if (
+    aliasUpdate?.success &&
+    aliasUpdate.meta.changes === 1 &&
+    resolvedOwner.company.id === company.id
+  ) {
+    return resolvedOwner.company
+  }
+  if (resolvedOwner.hopsRemaining <= 0) {
+    throw new Error('Company merge chain exceeded the alias retry limit')
+  }
+  return updateAliasObservation(
+    db,
+    resolvedOwner.company,
+    input,
+    resolvedOwner.hopsRemaining - 1,
+  )
 }
 
 async function attachAlias(
   db: D1Database,
   company: RuntimeCompany,
   input: ResolveRuntimeCompanyInput,
-  mergeRetriesRemaining = ATTACH_ALIAS_MERGE_RETRY_LIMIT,
+  mergeRetriesRemaining = COMPANY_MERGE_HOP_LIMIT,
 ): Promise<ResolveRuntimeCompanyResult> {
   const retryMergeTarget = async (): Promise<ResolveRuntimeCompanyResult> => {
     if (mergeRetriesRemaining <= 0) {

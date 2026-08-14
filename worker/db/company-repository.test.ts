@@ -150,6 +150,52 @@ describe('D1 dynamic company repository', () => {
     ).toEqual({ count: 0 })
   })
 
+  it('follows an existing alias owner that merges before its observation update', async () => {
+    const source = await resolve('fake-a', 'source-1', 'Alias Race Source', null, 'company-source')
+    const target = await resolve('fake-b', 'source-2', 'Alias Race Target', null, 'company-target')
+    const racedDb = runBeforeNextBatch(env.DB, async () => {
+      const merged = await mergeRuntimeCompanies(env.DB, {
+        sourceCompanyId: source.company.id,
+        targetCompanyId: target.company.id,
+        expectedSourceRevision: source.company.revision,
+        expectedTargetRevision: target.company.revision,
+        mergedAt: T1,
+      })
+      expect(merged.status).toBe('merged')
+    })
+
+    const result = await resolveRuntimeCompany(
+      racedDb,
+      {
+        adapterId: 'fake-a',
+        sourceEmployerId: 'source-1',
+        observedName: 'Alias Race Renamed',
+        observedDomain: null,
+        observedAt: T2,
+      },
+      () => 'must-not-be-created',
+    )
+
+    expect(result).toMatchObject({
+      company: { id: target.company.id, status: 'active', lastSeenAt: T2 },
+      created: false,
+      aliasCreated: false,
+    })
+    expect(await listCompanySourceAliases(env.DB, source.company.id)).toEqual([])
+    expect(await listCompanySourceAliases(env.DB, target.company.id)).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        adapterId: 'fake-a',
+        sourceEmployerId: 'source-1',
+        companyId: target.company.id,
+        observedName: 'Alias Race Renamed',
+        lastSeenAt: T2,
+      }),
+    ]))
+    expect(
+      await env.DB.prepare("SELECT COUNT(*) AS count FROM companies WHERE id = 'must-not-be-created'").first(),
+    ).toEqual({ count: 0 })
+  })
+
   it('links different source aliases only through a validated canonical domain', async () => {
     const first = await resolve('fake-a', 'source-1', 'One Name', 'shared-company.com', 'company-shared')
     const second = await resolve('fake-b', 'source-2', 'A Different Name', 'shared-company.com', 'unused-id', T1)
@@ -157,6 +203,80 @@ describe('D1 dynamic company repository', () => {
     expect(second).toMatchObject({ created: false, aliasCreated: true })
     expect(second.company.id).toBe(first.company.id)
     expect(await listCompanySourceAliases(env.DB, first.company.id)).toHaveLength(2)
+  })
+
+  it('resolves a canonical domain through two company merges', async () => {
+    const first = await resolve('fake-a', 'source-1', 'Domain First', 'merge-chain.example', 'company-first')
+    const second = await resolve('fake-b', 'source-2', 'Domain Second', null, 'company-second')
+    const third = await resolve('fake-c', 'source-3', 'Domain Third', null, 'company-third')
+
+    expect(await mergeRuntimeCompanies(env.DB, {
+      sourceCompanyId: first.company.id,
+      targetCompanyId: second.company.id,
+      expectedSourceRevision: first.company.revision,
+      expectedTargetRevision: second.company.revision,
+      mergedAt: T1,
+    })).toMatchObject({ status: 'merged' })
+    const currentSecond = await getRuntimeCompany(env.DB, second.company.id)
+    if (currentSecond === null) throw new Error('Expected the first merge target')
+    expect(await mergeRuntimeCompanies(env.DB, {
+      sourceCompanyId: currentSecond.id,
+      targetCompanyId: third.company.id,
+      expectedSourceRevision: currentSecond.revision,
+      expectedTargetRevision: third.company.revision,
+      mergedAt: T2,
+    })).toMatchObject({ status: 'merged' })
+
+    const resolution = await resolve(
+      'fake-d',
+      'source-4',
+      'Domain Final',
+      'merge-chain.example',
+      'must-not-be-created',
+      T2,
+    )
+
+    expect(resolution).toMatchObject({
+      company: { id: third.company.id, status: 'active' },
+      created: false,
+      aliasCreated: true,
+    })
+    expect(await listCompanySourceAliases(env.DB, third.company.id)).toHaveLength(4)
+  })
+
+  it('rejects domain merge chains that exceed the resolution bound', async () => {
+    const companies = [
+      await resolve('fake-a', 'source-1', 'Bound Zero', 'bounded-chain.example', 'company-0'),
+      await resolve('fake-b', 'source-2', 'Bound One', null, 'company-1'),
+      await resolve('fake-c', 'source-3', 'Bound Two', null, 'company-2'),
+      await resolve('fake-d', 'source-4', 'Bound Three', null, 'company-3'),
+      await resolve('fake-e', 'source-5', 'Bound Four', null, 'company-4'),
+    ]
+
+    for (let index = 0; index < companies.length - 1; index += 1) {
+      const source = await getRuntimeCompany(env.DB, companies[index]!.company.id)
+      const target = await getRuntimeCompany(env.DB, companies[index + 1]!.company.id)
+      if (source === null || target === null) throw new Error('Expected bounded merge companies')
+      expect(await mergeRuntimeCompanies(env.DB, {
+        sourceCompanyId: source.id,
+        targetCompanyId: target.id,
+        expectedSourceRevision: source.revision,
+        expectedTargetRevision: target.revision,
+        mergedAt: T1,
+      })).toMatchObject({ status: 'merged' })
+    }
+
+    await expect(resolve(
+      'fake-f',
+      'source-6',
+      'Bound Overflow',
+      'bounded-chain.example',
+      'must-not-be-created',
+      T2,
+    )).rejects.toThrow(/Company merge chain exceeded the domain resolution limit/)
+    expect(
+      await env.DB.prepare("SELECT COUNT(*) AS count FROM companies WHERE id = 'must-not-be-created'").first(),
+    ).toEqual({ count: 0 })
   })
 
   it('follows a merge that commits after the domain read and before alias insertion', async () => {

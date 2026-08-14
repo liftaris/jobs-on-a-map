@@ -26,7 +26,7 @@ const T1 = '2026-08-13T10:01:00.000Z'
 const FINGERPRINT = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 
 describe('registry bootstrap SQL', () => {
-  it('reconciles removals and reordering without deleting runtime data or Place state', () => {
+  it('reconciles removals and reordering without deleting removed-seed runtime data or Place state', () => {
     const db = new DatabaseSync(':memory:')
     try {
       for (const name of MIGRATIONS) db.exec(migration(name))
@@ -73,17 +73,20 @@ describe('registry bootstrap SQL', () => {
           query_variant, state, outcome, selected_place_id, attempt_count,
           started_at, completed_at
         ) VALUES (
-          'retained-place-run', '${first.id}', 'test', 'bootstrap-stable', '${FINGERPRINT}',
+          'retained-place-run', '${removed.id}', 'test', 'bootstrap-stable', '${FINGERPRINT}',
           'office', 'selected', 'selected', 'retained-place-id', 1, '${T0}', '${T1}'
         );
         INSERT INTO registry_place_state (
           company_id, place_id, selected_run_id, selected_at, registry_version,
           baseline_anchor_fingerprint, next_recheck_at, suppressed, updated_at
         ) VALUES (
-          '${first.id}', 'retained-place-id', 'retained-place-run', '${T1}',
+          '${removed.id}', 'retained-place-id', 'retained-place-run', '${T1}',
           'bootstrap-stable', '${FINGERPRINT}', '2026-09-13T10:01:00.000Z', 0, '${T1}'
         );
       `)
+      const placeGenerationBefore = db
+        .prepare('SELECT generation FROM office_place_state_generation WHERE singleton_id = 1')
+        .get()
 
       const bootstrapSql = buildRegistryBootstrapSql({
         registryVersion: 'bootstrap-stable',
@@ -107,10 +110,22 @@ describe('registry bootstrap SQL', () => {
         company_id: 'runtime-only',
         active: 1,
       })
+      expect(db.prepare('SELECT display_name, status, seed_sequence FROM companies WHERE id = ?').get(removed.id)).toEqual({
+        display_name: removed.name,
+        status: 'active',
+        seed_sequence: 3,
+      })
+      expect(db.prepare("SELECT company_id, selected_place_id FROM office_place_runs WHERE id = 'retained-place-run'").get()).toEqual({
+        company_id: removed.id,
+        selected_place_id: 'retained-place-id',
+      })
       expect(db.prepare('SELECT company_id, place_id FROM registry_place_state').get()).toEqual({
-        company_id: first.id,
+        company_id: removed.id,
         place_id: 'retained-place-id',
       })
+      expect(db.prepare('SELECT generation FROM office_place_state_generation WHERE singleton_id = 1').get()).toEqual(
+        placeGenerationBefore,
+      )
       expect(db.prepare('SELECT company_id, sequence FROM registry_employers ORDER BY sequence').all()).toEqual([
         { company_id: second.id, sequence: 1 },
         { company_id: first.id, sequence: 2 },
@@ -135,6 +150,18 @@ describe('registry bootstrap SQL', () => {
       })
       expect(db.prepare('SELECT COUNT(*) AS count FROM registry_bootstrap_stage').get()).toEqual({ count: 0 })
       expect(db.prepare('SELECT COUNT(*) AS count FROM registry_bootstrap_apply').get()).toEqual({ count: 0 })
+      expect(
+        db.prepare("PRAGMA foreign_key_list('office_place_runs')").all(),
+      ).toEqual(expect.arrayContaining([
+        expect.objectContaining({ table: 'companies', from: 'company_id', to: 'id', on_delete: 'CASCADE' }),
+      ]))
+      expect(
+        db.prepare("PRAGMA foreign_key_list('registry_place_state')").all(),
+      ).toEqual(expect.arrayContaining([
+        expect.objectContaining({ table: 'companies', from: 'company_id', to: 'id', on_delete: 'CASCADE' }),
+        expect.objectContaining({ table: 'office_place_runs', from: 'selected_run_id', to: 'id', on_delete: 'CASCADE' }),
+        expect.objectContaining({ table: 'office_place_runs', from: 'company_id', to: 'company_id', on_delete: 'CASCADE' }),
+      ]))
       expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     } finally {
       db.close()

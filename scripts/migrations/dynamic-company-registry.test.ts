@@ -91,6 +91,14 @@ function seedPopulatedPreMigrationDatabase(db: DatabaseSync): void {
       '${T0}', '${T1}'
     );
 
+    INSERT INTO office_place_runs (
+      id, company_id, run_trigger, registry_version, baseline_anchor_fingerprint,
+      state, started_at
+    ) VALUES (
+      'active-place-run', 'exact-seed', 'test', 'pre-dynamic', '${FINGERPRINT}',
+      'running', '${T0}'
+    );
+
     INSERT INTO registry_place_state (
       company_id, place_id, selected_run_id, selected_at, registry_version,
       baseline_anchor_fingerprint, next_recheck_at, suppressed, updated_at
@@ -110,6 +118,18 @@ describe('dynamic company registry migration upgrade', () => {
         .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name")
         .all()
         .map(({ name }) => name)
+      const indexesBefore = db
+        .prepare(
+          `SELECT name FROM sqlite_master
+           WHERE type = 'index' AND tbl_name IN ('office_place_runs', 'registry_place_state')
+           ORDER BY name`,
+        )
+        .all()
+        .map(({ name }) => name)
+      const placeRunsBefore = db.prepare('SELECT * FROM office_place_runs ORDER BY id').all()
+      const placeStateBefore = db.prepare('SELECT * FROM registry_place_state ORDER BY company_id').all()
+      const placeAdmissionsBefore = db.prepare('SELECT * FROM office_place_admissions ORDER BY run_id').all()
+      const activeLeaseBefore = db.prepare('SELECT * FROM office_place_active_lease').get()
       const placeGenerationBefore = db
         .prepare('SELECT generation FROM office_place_state_generation WHERE singleton_id = 1')
         .get()
@@ -217,6 +237,10 @@ describe('dynamic company registry migration upgrade', () => {
         state: 'completed',
         registry_version: 'pre-dynamic',
       })
+      expect(db.prepare('SELECT * FROM office_place_runs ORDER BY id').all()).toEqual(placeRunsBefore)
+      expect(db.prepare('SELECT * FROM registry_place_state ORDER BY company_id').all()).toEqual(placeStateBefore)
+      expect(db.prepare('SELECT * FROM office_place_admissions ORDER BY run_id').all()).toEqual(placeAdmissionsBefore)
+      expect(db.prepare('SELECT * FROM office_place_active_lease').get()).toEqual(activeLeaseBefore)
       expect(
         db.prepare("SELECT place_id, selected_run_id, suppressed FROM registry_place_state WHERE company_id = 'centroid-seed'").get(),
       ).toEqual({ place_id: 'place-id-only-google-content', selected_run_id: 'old-place-run', suppressed: 0 })
@@ -229,6 +253,23 @@ describe('dynamic company registry migration upgrade', () => {
         .all()
         .map(({ name }) => name)
       expect(triggersAfter).toEqual(expect.arrayContaining(triggersBefore))
+      const indexesAfter = db
+        .prepare(
+          `SELECT name FROM sqlite_master
+           WHERE type = 'index' AND tbl_name IN ('office_place_runs', 'registry_place_state')
+           ORDER BY name`,
+        )
+        .all()
+        .map(({ name }) => name)
+      expect(indexesAfter).toEqual(expect.arrayContaining(indexesBefore))
+      expect(db.prepare("PRAGMA foreign_key_list('office_place_runs')").all()).toEqual(expect.arrayContaining([
+        expect.objectContaining({ table: 'companies', from: 'company_id', to: 'id', on_delete: 'CASCADE' }),
+      ]))
+      expect(db.prepare("PRAGMA foreign_key_list('registry_place_state')").all()).toEqual(expect.arrayContaining([
+        expect.objectContaining({ table: 'companies', from: 'company_id', to: 'id', on_delete: 'CASCADE' }),
+        expect.objectContaining({ table: 'office_place_runs', from: 'selected_run_id', to: 'id', on_delete: 'CASCADE' }),
+        expect.objectContaining({ table: 'office_place_runs', from: 'company_id', to: 'company_id', on_delete: 'CASCADE' }),
+      ]))
       expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
 
       const anchorColumns = db.prepare("PRAGMA table_info('company_anchors')").all().map(({ name }) => name)
