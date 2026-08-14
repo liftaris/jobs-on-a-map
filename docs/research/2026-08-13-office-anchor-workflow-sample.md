@@ -11,7 +11,7 @@
   "total": 1,
   "completed": 1,
   "outcomes": {
-    "budget-exhausted": 1
+    "no-result": 1
   },
   "google": {
     "skipped": 1
@@ -35,7 +35,7 @@
 
 Case | Expected class | Workflow | Outcome | Expected address | Address | Address match | Evidence | Source domains | Google | Geoclient | Searches | Fetches | Model steps | Input tokens | Output tokens | Estimated cost USD | Borough agreement | Coordinate distance m | Wall ms | Failure
 --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---
-control-airtable | candidate | complete | budget-exhausted | 114 Crosby Street, New York, NY 10012 |  | not-reported | 0 |  | skipped:not-a-candidate | skipped:not-a-candidate | 2 | 0 | 2 | 1991 | 114 | not-reported | not-reported | not-reported | 7811 | 
+control-airtable | candidate | complete | no-result | 114 Crosby Street, New York, NY 10012 |  | not-reported | 0 |  | skipped:not-a-candidate | skipped:not-a-candidate | 2 | 3 | 6 | 10442 | 179 | not-reported | not-reported | not-reported | 18738 | none
 
 ## Notes
 

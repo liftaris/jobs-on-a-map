@@ -13,9 +13,6 @@ describe('research runtime policy', () => {
       maxSteps: 6,
       sendReasoning: false,
       maxRetries: 0,
-      providerOptions: {
-        openai: { reasoningEffort: 'none' },
-      },
     })
   })
 

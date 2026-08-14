@@ -181,7 +181,7 @@ export function renderSampleReport(input: readonly SampleResult[]): string {
     result.boroughAgreement,
     result.coordinateDistanceMeters,
     result.wallTimeMs,
-    result.failureCode ?? '',
+    result.failureCode ?? 'none',
   ].map(cell).join(' | '))
 
   return `# Office Anchor Workflow Sample

@@ -1,40 +1,44 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
-  parseCloudflareWebSearchResults,
+  parseAiGatewayWebSearchResults,
   searchWeb,
-  type CloudflareWebSearchBinding,
 } from './search'
 
 const rawSearchResults = {
-  items: [
+  output: [
     {
-      title: 'Example Systems offices',
-      url: 'https://example.com/offices#new-york',
-      description: 'Example Systems lists its New York office at 120 Broadway.',
-      lastModifiedDate: '2026-08-01T00:00:00',
-    },
-    {
-      title: 'Duplicate offices',
-      url: 'https://example.com/offices',
-      description: 'Duplicate result.',
+      type: 'message',
+      content: [
+        {
+          type: 'output_text',
+          text: 'Example Systems has an office page.',
+          annotations: [
+            {
+              type: 'url_citation',
+              title: 'Example Systems offices',
+              url: 'https://example.com/offices?utm_source=openai#new-york',
+            },
+            {
+              type: 'url_citation',
+              title: 'Duplicate offices',
+              url: 'https://example.com/offices',
+            },
+          ],
+        },
+      ],
     },
   ],
-  metadata: {
-    query: 'Example Systems New York office address',
-    requestId: 'request-1',
-    latencyMs: 25,
-  },
 }
 
-describe('parseCloudflareWebSearchResults', () => {
-  it('bounds, canonicalizes, and deduplicates discovery results', async () => {
-    const results = await parseCloudflareWebSearchResults(rawSearchResults)
+describe('parseAiGatewayWebSearchResults', () => {
+  it('bounds, canonicalizes, and deduplicates cited results', async () => {
+    const results = await parseAiGatewayWebSearchResults(rawSearchResults)
     expect(results).toHaveLength(1)
     expect(results[0]).toMatchObject({
       title: 'Example Systems offices',
       url: 'https://example.com/offices',
       sourceDomain: 'example.com',
-      extract: 'Example Systems lists its New York office at 120 Broadway.',
+      extract: 'Example Systems offices',
     })
     expect(results[0]?.evidenceId).toMatch(/^ev_[A-Za-z0-9_-]{16}$/)
   })
@@ -42,31 +46,46 @@ describe('parseCloudflareWebSearchResults', () => {
   it.each([
     null,
     {},
-    { items: [], metadata: {} },
-    { items: [{ title: '', url: 'https://example.com/' }], metadata: {} },
-    { items: [{ title: 'Unsafe', url: 'http://example.com/' }], metadata: {} },
-  ])('rejects malformed or empty search output %#', async (value) => {
-    await expect(parseCloudflareWebSearchResults(value)).rejects.toThrow('usable results')
+    { output: [] },
+    { output: [{ type: 'output_text', text: 'No citations', annotations: [] }] },
+    {
+      output: [{
+        type: 'output_text',
+        annotations: [{ type: 'url_citation', title: 'Unsafe', url: 'http://example.com/' }],
+      }],
+    },
+  ])('rejects malformed or uncited search output %#', async (value) => {
+    await expect(parseAiGatewayWebSearchResults(value)).rejects.toThrow('usable results')
   })
 })
 
 describe('searchWeb', () => {
-  it('calls the Cloudflare Web Search binding and returns normalized candidates', async () => {
-    const calls: unknown[] = []
-    const webSearch: CloudflareWebSearchBinding = {
-      async search(options) {
-        calls.push(options)
-        return rawSearchResults
-      },
-    }
+  it('calls OpenAI native web search through AI Gateway and returns cited candidates', async () => {
+    const run = vi.fn(async () => rawSearchResults)
+    const ai = { run } as unknown as Ai
 
-    const results = await searchWeb(webSearch, 'Example Systems New York office address')
+    const results = await searchWeb(ai, 'Example Systems New York office address')
     expect(results).toHaveLength(1)
-    expect(calls).toEqual([
+    expect(run).toHaveBeenCalledWith(
+      'openai/gpt-4o-mini',
+      expect.objectContaining({
+        input: expect.stringContaining('Example Systems New York office address'),
+        max_tool_calls: 1,
+        tools: [{ type: 'web_search_preview' }],
+      }),
       {
-        query: 'Example Systems New York office address',
-        limit: 10,
+        gateway: {
+          id: 'default',
+          collectLog: false,
+          requestTimeoutMs: 30_000,
+        },
       },
-    ])
+    )
+  })
+
+  it.each(['', 'x'.repeat(501)])('rejects an invalid query before provider I/O', async (query) => {
+    const run = vi.fn()
+    await expect(searchWeb({ run } as unknown as Ai, query)).rejects.toThrow('between 1 and 500')
+    expect(run).not.toHaveBeenCalled()
   })
 })

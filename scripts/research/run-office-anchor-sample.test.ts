@@ -102,6 +102,7 @@ describe('office anchor sample reporting', () => {
     expect(report).toContain('Model steps')
     expect(report).toContain('Estimated cost USD')
     expect(report).not.toMatch(/raw_response|formattedAddress|response body|<html>/i)
+    expect(report).not.toMatch(/ +$/m)
   })
 
   it('counts each terminal outcome once', () => {

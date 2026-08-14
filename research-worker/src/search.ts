@@ -1,7 +1,10 @@
+const SEARCH_MODEL = 'openai/gpt-4o-mini'
+const SEARCH_GATEWAY_ID = 'default'
 const MAX_SEARCH_RESULTS = 10
 const MAX_QUERY_LENGTH = 500
 const MAX_TITLE_LENGTH = 300
-const MAX_EXTRACT_LENGTH = 500
+const MAX_RESPONSE_NODES = 2_000
+const SEARCH_TIMEOUT_MS = 30_000
 
 export type SearchCandidate = {
   evidenceId: string
@@ -9,10 +12,6 @@ export type SearchCandidate = {
   url: string
   sourceDomain: string
   extract: string
-}
-
-export type CloudflareWebSearchBinding = {
-  search(options: { query: string; limit?: number }): Promise<unknown>
 }
 
 function object(value: unknown): Record<string, unknown> | null {
@@ -27,6 +26,12 @@ function canonicalHttpsUrl(value: unknown): string | null {
     const url = new URL(value)
     if (url.protocol !== 'https:' || url.username || url.password) return null
     url.hash = ''
+    for (const key of [...url.searchParams.keys()]) {
+      if (key.toLowerCase().startsWith('utm_') || ['gclid', 'fbclid'].includes(key.toLowerCase())) {
+        url.searchParams.delete(key)
+      }
+    }
+    url.searchParams.sort()
     return url.toString()
   } catch {
     return null
@@ -48,46 +53,74 @@ async function evidenceId(url: string): Promise<string> {
   return `ev_${btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '').slice(0, 16)}`
 }
 
-export async function parseCloudflareWebSearchResults(value: unknown): Promise<SearchCandidate[]> {
-  const root = object(value)
-  if (root === null || !Array.isArray(root.items)) {
-    throw new Error('Web search returned no usable results')
+function collectCitations(
+  value: unknown,
+  candidates: Array<{ title: string; url: string }>,
+): void {
+  const pending: unknown[] = [value]
+  let inspected = 0
+  while (pending.length > 0 && inspected < MAX_RESPONSE_NODES) {
+    const current = pending.pop()
+    inspected += 1
+    if (Array.isArray(current)) {
+      for (let index = current.length - 1; index >= 0; index -= 1) pending.push(current[index])
+      continue
+    }
+    const record = object(current)
+    if (record === null) continue
+    if (record.type === 'url_citation') {
+      const url = canonicalHttpsUrl(record.url)
+      if (url !== null) {
+        const title = boundedText(record.title, MAX_TITLE_LENGTH) ?? new URL(url).hostname
+        candidates.push({ title, url })
+      }
+    }
+    const children = Object.values(record)
+    for (let index = children.length - 1; index >= 0; index -= 1) pending.push(children[index])
   }
-  const unique = new Map<string, { title: string; extract: string }>()
-  for (const itemValue of root.items) {
-    const item = object(itemValue)
-    if (item === null) continue
-    const url = canonicalHttpsUrl(item.url)
-    const title = boundedText(item.title, MAX_TITLE_LENGTH)
-    if (url === null || title === null) continue
-    const extract = boundedText(item.description, MAX_EXTRACT_LENGTH) ?? title
-    if (!unique.has(url)) unique.set(url, { title, extract })
+}
+
+export async function parseAiGatewayWebSearchResults(value: unknown): Promise<SearchCandidate[]> {
+  const citations: Array<{ title: string; url: string }> = []
+  collectCitations(value, citations)
+  const unique = new Map<string, string>()
+  for (const citation of citations) {
+    if (!unique.has(citation.url)) unique.set(citation.url, citation.title)
     if (unique.size >= MAX_SEARCH_RESULTS) break
   }
   if (unique.size === 0) throw new Error('Web search returned no usable results')
 
   return Promise.all(
-    [...unique.entries()].map(async ([url, item]) => ({
+    [...unique.entries()].map(async ([url, title]) => ({
       evidenceId: await evidenceId(url),
-      title: item.title,
+      title,
       url,
       sourceDomain: new URL(url).hostname,
-      extract: item.extract,
+      extract: title,
     })),
   )
 }
 
-export async function searchWeb(
-  webSearch: CloudflareWebSearchBinding,
-  query: string,
-): Promise<SearchCandidate[]> {
+export async function searchWeb(ai: Ai, query: string): Promise<SearchCandidate[]> {
   const checkedQuery = query.trim()
   if (!checkedQuery || checkedQuery.length > MAX_QUERY_LENGTH) {
     throw new Error('Search query must contain between 1 and 500 characters')
   }
-  const response = await webSearch.search({
-    query: checkedQuery,
-    limit: MAX_SEARCH_RESULTS,
-  })
-  return parseCloudflareWebSearchResults(response)
+  const response = await ai.run(
+    SEARCH_MODEL,
+    {
+      input: `Search the public web for: ${checkedQuery}\nReturn up to ten relevant source pages. Prefer original publisher pages. Cite every listed page.`,
+      max_output_tokens: 1200,
+      max_tool_calls: 1,
+      tools: [{ type: 'web_search_preview' }],
+    },
+    {
+      gateway: {
+        id: SEARCH_GATEWAY_ID,
+        collectLog: false,
+        requestTimeoutMs: SEARCH_TIMEOUT_MS,
+      },
+    },
+  )
+  return parseAiGatewayWebSearchResults(response)
 }

@@ -4,9 +4,9 @@
 
 **Goal:** Build and exercise one address-specific Cloudflare Think Workflow that finds an evidence-backed NYC office address and compares Google Place ID and NYC Geoclient results.
 
-**Architecture:** A separate research Worker owns one run-specific Think Agent and one `OfficeAnchorResearchWorkflow`. The Agent uses two bounded tools: Cloudflare Web Search and evidence fetch. The first pass has no D1, KV, Queue, publication, or user-interface integration.
+**Architecture:** A separate research Worker owns one run-specific Think Agent and one `OfficeAnchorResearchWorkflow`. The Agent uses two bounded tools: OpenAI native web search through Cloudflare AI Gateway and evidence fetch. The first pass has no D1, KV, Queue, publication, or user-interface integration.
 
-**Tech Stack:** TypeScript 6, Bun, Cloudflare Workers, Workflows, Agents SDK, `@cloudflare/think`, Web Search, AI Gateway, Workers Vitest, Zod 4.
+**Tech Stack:** TypeScript 6, Bun, Cloudflare Workers, Workflows, Agents SDK, `@cloudflare/think`, OpenAI Responses native web search, AI Gateway, Workers Vitest, Zod 4.
 
 **Source design:** `docs/superpowers/specs/2026-08-13-cloudflare-office-anchor-research-vertical-slice-design.md`
 
@@ -87,7 +87,6 @@ Use these bindings:
   "workers_dev": false,
   "preview_urls": false,
   "ai": { "binding": "AI", "remote": true },
-  "websearch": { "binding": "WEB_SEARCH", "remote": true },
   "durable_objects": {
     "bindings": [
       {
@@ -140,7 +139,7 @@ bun run research:types
 bun run research:types:check
 ```
 
-Expected: generated types include `AI`, `WEB_SEARCH`, `OfficeAnchorResearchAgent`, and `OFFICE_ANCHOR_WORKFLOW`. Task 4 runs the first bundle and full type check after the implementation classes exist.
+Expected: generated types include `AI`, `OfficeAnchorResearchAgent`, and `OFFICE_ANCHOR_WORKFLOW`. Task 4 runs the first bundle and full type check after the implementation classes exist.
 
 **Step 6: Commit**
 
@@ -252,7 +251,7 @@ Expected: all focused tests pass.
 
 ---
 
-### Task 3: Add bounded Cloudflare Web Search and evidence fetch
+### Task 3: Add bounded AI Gateway native web search and evidence fetch
 
 **Objective:** Give the Agent two small tools that nominate and read public evidence.
 
@@ -265,12 +264,12 @@ Expected: all focused tests pass.
 
 **Step 1: Write failing search parser tests**
 
-Use a fixture that matches the Cloudflare Web Search result shape.
+Use a fixture that matches an OpenAI Responses API result with `url_citation` annotations.
 
 Test:
 
-- reads the title, canonical URL, and optional description;
-- derives a bounded extract from the description;
+- reads the title and canonical URL from citations;
+- uses only the bounded citation title as the discovery extract;
 - assigns deterministic opaque evidence IDs;
 - deduplicates repeated canonical URLs;
 - rejects malformed responses and responses with no usable citations;
@@ -284,15 +283,24 @@ bun run test:research -- research-worker/src/search.test.ts
 
 Expected: FAIL because the search parser does not exist.
 
-**Step 2: Implement the Web Search binding adapter**
+**Step 2: Implement the AI Gateway native-search adapter**
 
 Call:
 
 ```ts
-env.WEB_SEARCH.search({ query, limit: 10 })
+env.AI.run(
+  'openai/gpt-4o-mini',
+  {
+    input: boundedSearchPrompt,
+    max_output_tokens: 1200,
+    max_tool_calls: 1,
+    tools: [{ type: 'web_search_preview' }],
+  },
+  { gateway: { id: 'default', collectLog: false, requestTimeoutMs: 30_000 } },
+)
 ```
 
-Treat the result as `unknown`. Validate its runtime shape. Return only normalized evidence candidates.
+Treat the result as `unknown`. Keep only bounded `url_citation` titles and HTTPS URLs. Return only normalized evidence candidates.
 
 Limit one search result set to ten unique URLs.
 
@@ -386,9 +394,8 @@ Expected: FAIL because the policy module does not exist.
 
 The Agent must:
 
-- return `openai/gpt-5.6-luna` from `getModel()` through the `default` AI Gateway's direct provider path;
+- return `openai/gpt-4o-mini` from `getModel()` through the `default` AI Gateway's direct provider path;
 - disable AI Gateway payload log collection for the model request;
-- set OpenAI reasoning effort to `none` because GPT-5.6 Chat Completions does not combine reasoning effort with function tools;
 - set `workspaceBash = false`;
 - set `includeMcpTools = false`;
 - expose only `search_web` and `fetch_evidence` from `getTools()`;
@@ -643,7 +650,7 @@ bun run research:sample
 
 Expected: the Worker starts, each case reaches a terminal Workflow state, and the report records real output.
 
-If Cloudflare Web Search access, AI Gateway credits, Google credentials, Geoclient credentials, or account configuration are missing, stop. Report the exact blocker. Do not provision or deploy without approval.
+If the AI Gateway OpenAI BYOK key, Google credentials, Geoclient credentials, or account configuration are missing, stop. Report the exact blocker. Do not provision or deploy without approval.
 
 **Step 6: Review the report**
 

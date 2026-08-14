@@ -22,7 +22,7 @@ import {
 } from './research-tools'
 import { searchWeb } from './search'
 
-const RESEARCH_MODEL = 'openai/gpt-5.6-luna'
+const RESEARCH_MODEL = 'openai/gpt-4o-mini'
 const RESEARCH_GATEWAY_ID = 'default'
 
 type EvidenceRow = {
@@ -94,7 +94,7 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
   getTools(): ToolSet {
     return createResearchTools({
       reserveBudget: (kind, limit) => this.reserveBudget(kind, limit),
-      search: (query) => searchWeb(this.researchEnv.WEB_SEARCH, query),
+      search: (query) => searchWeb(this.researchEnv.AI, query),
       saveEvidenceSources: (sources) => this.saveEvidenceSources(sources),
       fetch: (evidenceId) => fetchAndRecordEvidence(
         evidenceId,

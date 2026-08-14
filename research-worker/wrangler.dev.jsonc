@@ -5,7 +5,6 @@
   "compatibility_date": "2026-08-13",
   "compatibility_flags": ["nodejs_compat"],
   "ai": { "binding": "AI", "remote": true },
-  "websearch": { "binding": "WEB_SEARCH", "remote": true },
   "durable_objects": {
     "bindings": [
       {

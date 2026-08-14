@@ -14,11 +14,11 @@ function config(relative: string): Record<string, unknown> {
 }
 
 describe('research Worker isolation', () => {
-  it('has only the required AI, Web Search, Agent, and Workflow bindings', () => {
+  it('has only the required AI, Agent, and Workflow bindings', () => {
     for (const relative of ['research-worker/wrangler.jsonc', 'research-worker/wrangler.dev.jsonc']) {
       const value = config(relative)
       expect(value).toHaveProperty('ai')
-      expect(value).toHaveProperty('websearch')
+      expect(value).not.toHaveProperty('websearch')
       expect(value).toHaveProperty('durable_objects')
       expect(value).toHaveProperty('workflows')
       expect(value).not.toHaveProperty('d1_databases')
@@ -47,9 +47,9 @@ describe('research Worker isolation', () => {
 
   it('uses the selected OpenAI model through AI Gateway', () => {
     const agent = text('research-worker/src/agent.ts')
-    expect(agent).toContain("const RESEARCH_MODEL = 'openai/gpt-5.6-luna'")
+    expect(agent).toContain("const RESEARCH_MODEL = 'openai/gpt-4o-mini'")
     expect(agent).toContain("transport: 'gateway'")
     expect(agent).toContain('collectLog: false')
-    expect(agent).not.toContain('gpt-4o-mini')
+    expect(agent).not.toContain('gpt-5.6-luna')
   })
 })

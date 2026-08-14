@@ -8,7 +8,7 @@
 
 Build one separate, private Cloudflare research Worker.
 
-The Worker runs one address-specific Think Agent inside one Cloudflare Workflow. The Agent searches the public web through the Cloudflare Web Search binding. It reads a small number of selected pages. It returns one typed NYC office-address proposal.
+The Worker runs one address-specific Think Agent inside one Cloudflare Workflow. The Agent searches the public web through OpenAI native web search on Cloudflare AI Gateway. It reads a small number of selected pages. It returns one typed NYC office-address proposal.
 
 The first pass does not write D1. It does not publish an anchor. It does not change the user interface.
 
@@ -34,7 +34,7 @@ Stage 3 receives a company that stage 2 already registered. The company remains 
 - One `OfficeAnchorResearchAgent`.
 - One `OfficeAnchorResearchWorkflow`.
 - One development-only manual trigger.
-- Cloudflare Web Search.
+- OpenAI native web search through Cloudflare AI Gateway.
 - Bounded direct fetch of selected evidence pages.
 - One strict office-address result schema.
 - Google Place ID matching as the current anchor option.
@@ -93,10 +93,10 @@ OfficeAnchorResearchWorkflow
         |       +--> search_web
         |       |       |
         |       |       v
-        |       |   Cloudflare Web Search
+        |       |   AI Gateway + OpenAI Responses web search
         |       |       |
         |       |       v
-        |       |   shared web corpus
+        |       |   cited web sources
         |       |
         |       +--> fetch_evidence
         |               |
@@ -159,7 +159,7 @@ Think is experimental. The first pass must test the exact package versions. It m
 
 ### Model choice
 
-Use `openai/gpt-5.6-luna` through the `default` Cloudflare AI Gateway's direct provider path. Use the default OpenAI BYOK key stored in the gateway. Disable payload log collection on each model request. Set OpenAI reasoning effort to `none` because the Think prompt requires function tools through Chat Completions. Do not copy the provider key into Worker configuration or source.
+Use `openai/gpt-4o-mini` through the `default` Cloudflare AI Gateway's direct provider path. Use the default OpenAI BYOK key stored in the gateway. Disable payload log collection on every reasoning and search request. Do not copy the provider key into Worker configuration or source.
 
 The live sample decides if this model has sufficient quality. A model change requires a new sample run. The first pass does not add a runtime model router.
 
@@ -209,9 +209,9 @@ The prompt does not define security, budgets, storage, or publication. Code owns
 
 ## Web search
 
-Cloudflare Web Search provides one shared web corpus through a remote Worker binding. The binding returns discovery metadata and URLs. It does not return page bodies.[15]
+OpenAI native web search runs through the Responses API on Cloudflare AI Gateway. The search broker uses `openai/gpt-4o-mini` and the gateway-stored OpenAI key.[15]
 
-The `search_web` tool calls `env.WEB_SEARCH.search()` with a bounded query and result limit.
+The `search_web` tool calls `env.AI.run()` with a bounded prompt, `web_search_preview`, and per-request payload log collection disabled.
 
 The tool normalizes the response into a small list:
 
@@ -223,9 +223,9 @@ source_url
 short_extract
 ```
 
-The raw provider response is not a Workflow return value. It is not written to D1 or the repository.
+The adapter keeps only bounded `url_citation` titles and HTTPS URLs. The raw provider response and generated search answer are not Workflow return values. They are not written to D1 or the repository.
 
-The first pass uses no external search-provider adapter. The evidence fetcher reads selected result URLs with the global Worker `fetch()` API.
+The evidence fetcher reads selected citation URLs with the global Worker `fetch()` API. A citation nominates a page; it does not prove the address.
 
 ## Evidence fetch
 
@@ -404,7 +404,7 @@ Do not write production D1 or KV.
 The vertical slice is complete when:
 
 - A development request starts a real Think Workflow.
-- The Agent uses Cloudflare Web Search.
+- The Agent uses OpenAI native web search through Cloudflare AI Gateway.
 - The Agent fetches selected evidence pages.
 - The Workflow returns a schema-valid terminal result.
 - Known exact controls produce plausible evidence-backed addresses.
@@ -420,7 +420,7 @@ The vertical slice is complete when:
 The review answers these questions:
 
 1. Does the Agent find useful, correct addresses?
-2. Does Cloudflare Web Search provide useful sources?
+2. Does AI Gateway native web search provide useful cited sources?
 3. Does the selected model complete the typed flow reliably?
 4. Does Google map the researched address to one useful Place ID?
 5. Does Geoclient perform better?
@@ -490,4 +490,4 @@ Do not use it. The first pass is address-specific.
 [12] https://api-portal.nyc.gov/api-details — NYC Geoclient API
 [13] https://www.npmjs.com/package/@cloudflare/think/v/0.15.1 — @cloudflare/think 0.15.1
 [14] https://www.npmjs.com/package/agents/v/0.20.1 — agents 0.20.1
-[15] https://github.com/cloudflare/workers-sdk/blob/main/packages/workers-utils/CHANGELOG.md — Cloudflare Web Search binding release notes
+[15] https://developers.cloudflare.com/ai-gateway/usage/web-search — Cloudflare AI Gateway native web search
