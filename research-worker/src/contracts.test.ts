@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   officeAnchorInputSchema,
+  officeAnchorModelOutputSchema,
   officeAnchorProposalSchema,
 } from './contracts'
 
@@ -80,5 +81,18 @@ describe('officeAnchorProposalSchema', () => {
     { status: 'candidate', address: '', evidenceIds: ['one'], claimedConfidence: 'likely' },
   ])('rejects unsafe or invalid result %#', (value) => {
     expect(() => officeAnchorProposalSchema.parse(value)).toThrow()
+  })
+})
+
+describe('officeAnchorModelOutputSchema', () => {
+  it('accepts one flat tool-call shape and strips explanatory fields', () => {
+    expect(officeAnchorModelOutputSchema.parse({
+      status: 'no-result',
+      reasonCode: 'provider-unavailable',
+      explanation: 'not retained',
+    })).toEqual({
+      status: 'no-result',
+      reasonCode: 'provider-unavailable',
+    })
   })
 })

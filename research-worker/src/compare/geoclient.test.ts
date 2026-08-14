@@ -29,7 +29,7 @@ describe('compareGeoclientAddress', () => {
       longitude: -74.0105,
     })
     expect(fetch).toHaveBeenCalledWith(
-      expect.stringContaining('https://api.nyc.gov/geo/geoclient/v2/address.json?'),
+      expect.stringContaining('https://api.nyc.gov/geoclient/v2/address?'),
       expect.objectContaining({
         headers: expect.objectContaining({ 'Ocp-Apim-Subscription-Key': 'test-key' }),
       }),

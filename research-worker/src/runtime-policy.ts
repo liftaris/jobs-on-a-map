@@ -6,6 +6,9 @@ export function researchTurnConfig() {
     maxSteps: 6,
     sendReasoning: false,
     maxRetries: 0,
+    providerOptions: {
+      openai: { reasoningEffort: 'none' },
+    },
   }
 }
 

@@ -204,7 +204,7 @@ ${rows.join('\n')}
 
 ## Notes
 
-- AI Gateway payload logging must be disabled before a paid live run. This harness does not change the gateway setting.
+- The Agent disables AI Gateway payload log collection on each model request. The harness does not change the gateway-wide setting.
 - Estimated cost is not reported because the local Workflow status does not expose AI Gateway billing data.
 - Missing provider credentials appear as \`missing-credential\`.
 - Raw provider responses are not included.

@@ -386,7 +386,9 @@ Expected: FAIL because the policy module does not exist.
 
 The Agent must:
 
-- return `openai/gpt-4o-mini` from `getModel()`;
+- return `openai/gpt-5.6-luna` from `getModel()` through the `default` AI Gateway's direct provider path;
+- disable AI Gateway payload log collection for the model request;
+- set OpenAI reasoning effort to `none` because GPT-5.6 Chat Completions does not combine reasoning effort with function tools;
 - set `workspaceBash = false`;
 - set `includeMcpTools = false`;
 - expose only `search_web` and `fetch_evidence` from `getTools()`;
@@ -528,7 +530,7 @@ Expected: FAIL because the Geoclient client does not exist.
 Use:
 
 ```text
-https://api.nyc.gov/geo/geoclient/v2/address.json
+https://api.nyc.gov/geoclient/v2/address
 Ocp-Apim-Subscription-Key: <secret>
 ```
 

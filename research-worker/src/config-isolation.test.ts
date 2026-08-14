@@ -44,4 +44,12 @@ describe('research Worker isolation', () => {
     expect(workflow).toContain("step.prompt('research-office-anchor'")
     expect(workflow).not.toMatch(/\b(?:DB|KV|QUEUE|publish)\b/)
   })
+
+  it('uses the selected OpenAI model through AI Gateway', () => {
+    const agent = text('research-worker/src/agent.ts')
+    expect(agent).toContain("const RESEARCH_MODEL = 'openai/gpt-5.6-luna'")
+    expect(agent).toContain("transport: 'gateway'")
+    expect(agent).toContain('collectLog: false')
+    expect(agent).not.toContain('gpt-4o-mini')
+  })
 })

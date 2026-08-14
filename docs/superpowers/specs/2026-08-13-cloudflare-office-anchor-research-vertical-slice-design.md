@@ -159,9 +159,7 @@ Think is experimental. The first pass must test the exact package versions. It m
 
 ### Model choice
 
-Use `openai/gpt-4o-mini` through Cloudflare AI Gateway as the first model candidate.
-
-Cloudflare marks this catalog model as a third-party model with zero data retention.[7]
+Use `openai/gpt-5.6-luna` through the `default` Cloudflare AI Gateway's direct provider path. Use the default OpenAI BYOK key stored in the gateway. Disable payload log collection on each model request. Set OpenAI reasoning effort to `none` because the Think prompt requires function tools through Chat Completions. Do not copy the provider key into Worker configuration or source.
 
 The live sample decides if this model has sufficient quality. A model change requires a new sample run. The first pass does not add a runtime model router.
 
@@ -484,7 +482,7 @@ Do not use it. The first pass is address-specific.
 [4] https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings — Cloudflare Service bindings
 [5] https://developers.cloudflare.com/ai-gateway/usage/web-search — Cloudflare AI Gateway Web Search
 [6] https://developers.cloudflare.com/ai-gateway/observability/logging — Cloudflare AI Gateway logging
-[7] https://developers.cloudflare.com/ai/models/openai/gpt-4o-mini — Cloudflare AI model catalog GPT-4o Mini
+[7] https://developers.cloudflare.com/ai-gateway/configuration/bring-your-own-keys — Cloudflare AI Gateway BYOK
 [8] https://github.com/cloudflare/agents/blob/main/docs/think/workflows.md — Cloudflare Think Workflows
 [9] https://github.com/cloudflare/agents/blob/main/packages/think/README.md — Cloudflare Think README
 [10] https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api — Cloudflare SQLite-backed Durable Object storage API

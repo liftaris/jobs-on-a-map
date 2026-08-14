@@ -5,7 +5,7 @@ import type {
 } from './contracts'
 import { readBoundedJson } from './provider-response'
 
-const ENDPOINT = 'https://api.nyc.gov/geo/geoclient/v2/address.json'
+const ENDPOINT = 'https://api.nyc.gov/geoclient/v2/address'
 const MAX_RESPONSE_BYTES = 256 * 1024
 const TIMEOUT_MS = 10_000
 

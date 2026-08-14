@@ -86,6 +86,12 @@ export const officeAnchorProposalSchema = z.discriminatedUnion('status', [
 
 export type OfficeAnchorProposal = z.infer<typeof officeAnchorProposalSchema>
 
-export const officeAnchorWorkflowOutputSchema = z
-  .object({ result: officeAnchorProposalSchema })
-  .strict()
+export const officeAnchorModelOutputSchema = z.object({
+  status: z.enum(['candidate', 'no-result', 'ambiguous', 'blocked', 'budget-exhausted']),
+  address: boundedText(500).optional(),
+  evidenceIds: z.array(evidenceIdSchema).max(3).optional(),
+  claimedConfidence: z.enum(['likely', 'corroborated', 'verified']).optional(),
+  reasonCode: officeAnchorReasonCodeSchema.optional(),
+})
+
+export type OfficeAnchorModelOutput = z.infer<typeof officeAnchorModelOutputSchema>

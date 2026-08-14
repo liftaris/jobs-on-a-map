@@ -20,12 +20,26 @@ const candidate: OfficeAnchorProposal = {
 
 describe('runOfficeAnchorPrompt', () => {
   it('passes the typed contract to one Think prompt step', async () => {
-    const prompt = vi.fn(async () => ({ result: candidate }))
+    const prompt = vi.fn(async () => candidate)
     await expect(runOfficeAnchorPrompt(input, { prompt })).resolves.toEqual(candidate)
     expect(prompt).toHaveBeenCalledWith('research-office-anchor', expect.objectContaining({
       prompt: expect.stringContaining('Example Systems'),
       timeout: '10 minutes',
     }))
+  })
+
+  it('normalizes model-only extra fields before strict proposal validation', async () => {
+    const prompt = vi.fn(async () => ({
+      ...candidate,
+      reasonCode: 'provider-unavailable' as const,
+      explanation: 'not part of the durable result',
+    }))
+    await expect(runOfficeAnchorPrompt(input, { prompt })).resolves.toEqual(candidate)
+  })
+
+  it('rejects a model result that omits fields required by its selected status', async () => {
+    const prompt = vi.fn(async () => ({ status: 'candidate' as const }))
+    await expect(runOfficeAnchorPrompt(input, { prompt })).rejects.toThrow()
   })
 
   it('propagates a missing-final-answer failure', async () => {

@@ -27,6 +27,11 @@ RESEARCH POLICY
 - Do not invent a URL, address, Place ID, coordinate, or source.
 - Use only evidence IDs returned by the research tools.
 - Finish with exactly one typed final answer.
+- A candidate final answer has exactly these fields: status, address, evidenceIds, claimedConfidence.
+- A terminal final answer has exactly these fields: status, reasonCode.
+- Do not add an explanation, summary, sources, confidence, or any other final-answer field.
+- Terminal status is no-result, ambiguous, blocked, or budget-exhausted.
+- reasonCode is no-supported-source, conflicting-addresses, source-blocked, budget-exhausted, provider-unavailable, invalid-company-context, or not-nyc.
 
 CONFIDENCE
 - verified: employer-owned evidence explicitly states the office address.

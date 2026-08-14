@@ -7,6 +7,8 @@ import type {
   TurnContext,
 } from '@cloudflare/think'
 import type { ToolSet } from 'ai'
+import { createWorkersAI } from 'workers-ai-provider'
+import { openai } from 'workers-ai-provider/openai'
 import { officeAnchorInputSchema, type OfficeAnchorInput } from './contracts'
 import type { EvidenceSource } from './evidence'
 import { fetchAndRecordEvidence, type EvidenceFetchReceipt } from './evidence-receipt'
@@ -19,6 +21,9 @@ import {
   type ResearchBudgetKind,
 } from './research-tools'
 import { searchWeb } from './search'
+
+const RESEARCH_MODEL = 'openai/gpt-5.6-luna'
+const RESEARCH_GATEWAY_ID = 'default'
 
 type EvidenceRow = {
   evidence_id: string
@@ -49,7 +54,14 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
   }
 
   getModel() {
-    return 'openai/gpt-4o-mini'
+    return createWorkersAI({
+      binding: this.researchEnv.AI,
+      gateway: { id: RESEARCH_GATEWAY_ID },
+      providers: [openai],
+    })(RESEARCH_MODEL, {
+      transport: 'gateway',
+      collectLog: false,
+    })
   }
 
   getSystemPrompt() {

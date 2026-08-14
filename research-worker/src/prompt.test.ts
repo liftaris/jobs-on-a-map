@@ -38,4 +38,12 @@ describe('buildOfficeAnchorPrompt', () => {
       expect(prompt.toLowerCase()).toContain(phrase.toLowerCase())
     }
   })
+
+  it('states the exact final-answer field contract', () => {
+    const prompt = buildOfficeAnchorPrompt(input)
+    expect(prompt).toContain('status, address, evidenceIds, claimedConfidence')
+    expect(prompt).toContain('status, reasonCode')
+    expect(prompt).toContain('Do not add an explanation')
+    expect(prompt).toContain('provider-unavailable')
+  })
 })
