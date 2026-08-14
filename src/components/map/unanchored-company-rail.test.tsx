@@ -291,6 +291,74 @@ describe('UnanchoredCompanyRail', () => {
     expect(screen.getByRole('button', { name: 'Alpha marker' })).toHaveFocus()
   })
 
+  it('restores focus to a marker when an unselected focused rail company becomes anchored', async () => {
+    function Harness() {
+      const [isAnchored, setIsAnchored] = useState(false)
+      const currentAlpha = group({
+        anchored: isAnchored,
+        id: 'alpha-labs',
+        jobCount: 2,
+        name: 'Alpha Labs',
+      })
+      return (
+        <div data-map-workspace>
+          <section aria-label="Job locations map" tabIndex={-1}>
+            {isAnchored ? (
+              <button type="button" data-company-marker-id="alpha-labs">
+                Alpha marker
+              </button>
+            ) : null}
+          </section>
+          <UnanchoredCompanyRail
+            groups={[currentAlpha, beta]}
+            selectedCompanyId="beta-works"
+            onSelectCompany={() => undefined}
+            onHighlightCompany={() => undefined}
+          />
+          <button type="button" onClick={() => setIsAnchored(true)}>
+            Resolve office
+          </button>
+        </div>
+      )
+    }
+
+    render(<Harness />)
+    screen.getByRole('button', { name: /^Alpha Labs,/ }).focus()
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve office' }))
+    await flushAnimationFrame()
+
+    expect(screen.getByRole('button', { name: 'Alpha marker' })).toHaveFocus()
+  })
+
+  it('keeps pointer highlight ownership when focus falls back to another rail item', async () => {
+    const gamma = group({ id: 'gamma-group', jobCount: 1, name: 'Gamma Group' })
+    const onHighlightCompany = vi.fn()
+    const { rerender } = renderRail({
+      groups: [alpha, beta, gamma],
+      selectedCompanyId: 'alpha-labs',
+      onHighlightCompany,
+    })
+    screen.getByRole('button', { name: /^Alpha Labs,/ }).focus()
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /^Gamma Group,/ }))
+    expect(onHighlightCompany).toHaveBeenLastCalledWith('gamma-group')
+
+    rerender(
+      <div data-map-workspace>
+        <section aria-label="Job locations map" tabIndex={-1} />
+        <UnanchoredCompanyRail
+          groups={[anchored, beta, gamma]}
+          selectedCompanyId="alpha-labs"
+          onSelectCompany={() => undefined}
+          onHighlightCompany={onHighlightCompany}
+        />
+      </div>,
+    )
+    await flushAnimationFrame()
+
+    expect(screen.getByRole('button', { name: /^Beta Works,/ })).toHaveFocus()
+    expect(onHighlightCompany).toHaveBeenLastCalledWith('gamma-group')
+  })
+
   it('falls back to the next rail item and then the map region when no marker is available', async () => {
     const { rerender } = renderRail({ groups: [alpha, beta], selectedCompanyId: 'alpha-labs' })
     screen.getByRole('button', { name: /^Alpha Labs,/ }).focus()

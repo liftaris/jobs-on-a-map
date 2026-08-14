@@ -196,7 +196,6 @@ export function UnanchoredCompanyRail({
     const focusedCompanyId = focusedCompanyIdRef.current
     if (
       !focusedCompanyId ||
-      selectedCompanyId !== focusedCompanyId ||
       !previousCompanyIds.includes(focusedCompanyId) ||
       nextCompanyIds.includes(focusedCompanyId)
     ) {
@@ -218,7 +217,6 @@ export function UnanchoredCompanyRail({
       const nextRailButton = railButtons[Math.min(previousIndex, railButtons.length - 1)]
       if (nextRailButton) {
         nextRailButton.focus()
-        onHighlightCompany(nextRailButton.dataset.unanchoredCompanyRailButton)
         return
       }
 
