@@ -36,6 +36,21 @@ function dependencies(
         inputTokens: 10,
         outputTokens: 5,
       })),
+      getResearchDiagnostics: vi.fn(async () => [{
+        evidenceId: 'ev_one',
+        title: 'Example office',
+        url: 'https://example.com/office',
+        sourceDomain: 'example.com',
+        fetchStatus: 'fetched' as const,
+        failureCode: null,
+        byteCount: 512,
+      }]),
+      getResearchSearchDiagnostics: vi.fn(async () => [{
+        sequence: 1,
+        query: 'Example Systems New York office',
+        status: 'ok' as const,
+        resultCount: 1,
+      }]),
     })),
     getWorkflowStatus: vi.fn(async () => status),
   }
@@ -73,6 +88,8 @@ describe('research development route', () => {
       output: { status: 'candidate' },
       evidence: [{ evidenceId: 'ev_one', sourceDomain: 'example.com' }],
       metrics: { searchCalls: 1, fetchCalls: 1 },
+      diagnostics: [{ evidenceId: 'ev_one', fetchStatus: 'fetched', byteCount: 512 }],
+      searches: [{ sequence: 1, status: 'ok', resultCount: 1 }],
     })
   })
 
@@ -126,6 +143,8 @@ describe('research development route', () => {
     statusDeps.getAgent = async () => ({
       startResearch: async () => 'run-1',
       getEvidenceMetadata: async () => [],
+      getResearchDiagnostics: async () => [],
+      getResearchSearchDiagnostics: async () => [],
       getResearchMetrics: async () => {
         throw new Error('agent unavailable')
       },

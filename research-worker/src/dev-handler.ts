@@ -15,10 +15,29 @@ export type ResearchMetrics = {
   outputTokens: number
 }
 
+export type ResearchEvidenceDiagnostic = {
+  evidenceId: string
+  title: string
+  url: string
+  sourceDomain: string
+  fetchStatus: 'not-fetched' | 'fetched' | 'failed'
+  failureCode: string | null
+  byteCount: number | null
+}
+
+export type ResearchSearchDiagnostic = {
+  sequence: number
+  query: string
+  status: 'ok' | 'failed'
+  resultCount: number
+}
+
 type ResearchAgentPort = {
   startResearch(runId: string, input: OfficeAnchorInput): Promise<string>
   getEvidenceMetadata(evidenceIds: string[]): Promise<EvidenceMetadata[]> | EvidenceMetadata[]
   getResearchMetrics(): Promise<ResearchMetrics> | ResearchMetrics
+  getResearchDiagnostics(): Promise<ResearchEvidenceDiagnostic[]> | ResearchEvidenceDiagnostic[]
+  getResearchSearchDiagnostics(): Promise<ResearchSearchDiagnostic[]> | ResearchSearchDiagnostic[]
 }
 
 type WorkflowStatus = {
@@ -107,8 +126,12 @@ async function researchStatus<Environment>(
     }
 
     let metrics: ResearchMetrics
+    let diagnostics: ResearchEvidenceDiagnostic[]
+    let searches: ResearchSearchDiagnostic[]
     try {
       metrics = await agent.getResearchMetrics()
+      diagnostics = await agent.getResearchDiagnostics()
+      searches = await agent.getResearchSearchDiagnostics()
     } catch {
       return jsonError('Research status is temporarily unavailable', 502)
     }
@@ -118,6 +141,8 @@ async function researchStatus<Environment>(
       output: completed.output,
       evidence: completed.evidence,
       metrics,
+      diagnostics,
+      searches,
     })
   }
   if (status.status === 'errored' || status.status === 'terminated') {

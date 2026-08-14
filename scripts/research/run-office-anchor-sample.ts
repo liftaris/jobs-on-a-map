@@ -21,6 +21,10 @@ import type {
   GeoclientComparison,
   GooglePlaceComparison,
 } from '../../research-worker/src/compare/contracts'
+import type {
+  ResearchEvidenceDiagnostic,
+  ResearchSearchDiagnostic,
+} from '../../research-worker/src/dev-handler'
 
 export type ResearchMetrics = {
   modelSteps: number
@@ -61,10 +65,13 @@ export type SampleResult = {
   expectedAddress: string | null
   workflowStatus: string
   outcome: OfficeAnchorProposal['status'] | null
+  reasonCode: string | null
   address: string | null
   addressMatches: boolean | null
   evidenceCount: number
   sourceDomains: string[]
+  diagnostics: ResearchEvidenceDiagnostic[]
+  searches: ResearchSearchDiagnostic[]
   google: GooglePlaceComparison | SkippedComparison
   geoclient: GeoclientComparison | SkippedComparison
   boroughAgreement: boolean | null
@@ -101,6 +108,8 @@ type StatusResponse = {
   status: string
   output?: unknown
   evidence?: Array<{ evidenceId: string; sourceDomain: string; url: string }>
+  diagnostics?: ResearchEvidenceDiagnostic[]
+  searches?: ResearchSearchDiagnostic[]
   metrics?: ResearchMetrics
   error?: string
 }
@@ -165,6 +174,7 @@ export function renderSampleReport(input: readonly SampleResult[]): string {
     result.expectedClass,
     result.workflowStatus,
     result.outcome ?? 'none',
+    result.reasonCode,
     result.expectedAddress ?? '',
     result.address ?? '',
     result.addressMatches,
@@ -198,9 +208,38 @@ ${JSON.stringify(aggregate, null, 2)}
 
 ## Cases
 
-Case | Expected class | Workflow | Outcome | Expected address | Address | Address match | Evidence | Source domains | Google | Geoclient | Searches | Fetches | Model steps | Input tokens | Output tokens | Estimated cost USD | Borough agreement | Coordinate distance m | Wall ms | Failure
---- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---
+Case | Expected class | Workflow | Outcome | Reason | Expected address | Address | Address match | Evidence | Source domains | Google | Geoclient | Searches | Fetches | Model steps | Input tokens | Output tokens | Estimated cost USD | Borough agreement | Coordinate distance m | Wall ms | Failure
+--- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---
 ${rows.join('\n')}
+
+## Evidence diagnostics
+
+Case | Title | URL | Fetch | Failure | Bytes
+--- | --- | --- | --- | --- | ---
+${results.flatMap((result) => result.diagnostics.length === 0
+  ? [[result.caseId, 'none', 'not-reported', 'not-fetched', null, null].map(cell).join(' | ')]
+  : result.diagnostics.map((diagnostic) => [
+      result.caseId,
+      diagnostic.title,
+      diagnostic.url,
+      diagnostic.fetchStatus,
+      diagnostic.failureCode,
+      diagnostic.byteCount,
+    ].map(cell).join(' | '))).join('\n')}
+
+## Search diagnostics
+
+Case | Sequence | Query | Status | Results
+--- | --- | --- | --- | ---
+${results.flatMap((result) => result.searches.length === 0
+  ? [[result.caseId, 'none', 'not-reported', 'not-reported', 0].map(cell).join(' | ')]
+  : result.searches.map((search) => [
+      result.caseId,
+      search.sequence,
+      search.query,
+      search.status,
+      search.resultCount,
+    ].map(cell).join(' | '))).join('\n')}
 
 ## Notes
 
@@ -444,12 +483,15 @@ async function runCase(sample: SampleCase): Promise<SampleResult> {
       expectedAddress: sample.expectedAddress ?? null,
       workflowStatus: status.status,
       outcome: proposal?.status ?? null,
+      reasonCode: proposal !== null && proposal.status !== 'candidate' ? proposal.reasonCode : null,
       address,
       addressMatches: address === null || sample.expectedAddress === undefined
         ? null
         : addressesAgree(address, sample.expectedAddress),
       evidenceCount: new Set(evidence.map(({ evidenceId }) => evidenceId)).size,
       sourceDomains: [...new Set(evidence.map(({ sourceDomain }) => sourceDomain))].sort(),
+      diagnostics: status.diagnostics ?? [],
+      searches: status.searches ?? [],
       google: comparison.google,
       geoclient: comparison.geoclient,
       boroughAgreement,
@@ -470,10 +512,13 @@ async function runCase(sample: SampleCase): Promise<SampleResult> {
       expectedAddress: sample.expectedAddress ?? null,
       workflowStatus: 'harness-error',
       outcome: null,
+      reasonCode: null,
       address: null,
       addressMatches: null,
       evidenceCount: 0,
       sourceDomains: [],
+      diagnostics: [],
+      searches: [],
       google: { status: 'skipped', reason: 'not-a-candidate' },
       geoclient: { status: 'skipped', reason: 'not-a-candidate' },
       boroughAgreement: null,

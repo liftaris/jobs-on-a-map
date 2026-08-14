@@ -47,9 +47,9 @@ describe('research Worker isolation', () => {
 
   it('uses the selected OpenAI model through AI Gateway', () => {
     const agent = text('research-worker/src/agent.ts')
-    expect(agent).toContain("const RESEARCH_MODEL = 'openai/gpt-4o-mini'")
+    expect(agent).toContain("const RESEARCH_MODEL = 'openai/gpt-5.6-luna'")
     expect(agent).toContain("transport: 'gateway'")
     expect(agent).toContain('collectLog: false')
-    expect(agent).not.toContain('gpt-5.6-luna')
+    expect(agent).not.toContain("const RESEARCH_MODEL = 'openai/gpt-4o-mini'")
   })
 })

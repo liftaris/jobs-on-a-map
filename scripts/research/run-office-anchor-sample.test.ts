@@ -14,10 +14,13 @@ const results: SampleResult[] = [
     expectedAddress: null,
     workflowStatus: 'complete',
     outcome: 'no-result',
+    reasonCode: 'no-supported-source',
     address: null,
     addressMatches: null,
     evidenceCount: 0,
     sourceDomains: [],
+    diagnostics: [],
+    searches: [],
     google: { status: 'skipped', reason: 'missing-credential' },
     geoclient: { status: 'skipped', reason: 'missing-credential' },
     boroughAgreement: null,
@@ -37,10 +40,26 @@ const results: SampleResult[] = [
     expectedAddress: '120 Broadway, New York, NY 10271',
     workflowStatus: 'complete',
     outcome: 'candidate',
+    reasonCode: null,
     address: '120 Broadway, New York, NY 10271',
     addressMatches: true,
     evidenceCount: 1,
     sourceDomains: ['example.com'],
+    diagnostics: [{
+      evidenceId: 'ev_one',
+      title: 'Example Systems office',
+      url: 'https://example.com/office',
+      sourceDomain: 'example.com',
+      fetchStatus: 'fetched',
+      failureCode: null,
+      byteCount: 512,
+    }],
+    searches: [{
+      sequence: 1,
+      query: 'Example Systems New York office',
+      status: 'ok',
+      resultCount: 1,
+    }],
     google: { status: 'selected', placeId: 'ChIJ-example', matchClass: 'address-and-name' },
     geoclient: {
       status: 'matched',
@@ -101,6 +120,10 @@ describe('office anchor sample reporting', () => {
     expect(report).toContain('Evidence')
     expect(report).toContain('Model steps')
     expect(report).toContain('Estimated cost USD')
+    expect(report).toContain('Evidence diagnostics')
+    expect(report).toContain('Search diagnostics')
+    expect(report).toContain('Example Systems New York office')
+    expect(report).toContain('https://example.com/office')
     expect(report).not.toMatch(/raw_response|formattedAddress|response body|<html>/i)
     expect(report).not.toMatch(/ +$/m)
   })

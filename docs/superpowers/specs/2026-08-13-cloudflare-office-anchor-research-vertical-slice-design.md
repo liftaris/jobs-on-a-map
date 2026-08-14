@@ -159,7 +159,7 @@ Think is experimental. The first pass must test the exact package versions. It m
 
 ### Model choice
 
-Use `openai/gpt-4o-mini` through the `default` Cloudflare AI Gateway's direct provider path. Use the default OpenAI BYOK key stored in the gateway. Disable payload log collection on every reasoning and search request. Do not copy the provider key into Worker configuration or source.
+Use `openai/gpt-5.6-luna` as the Think reasoning model through the `default` Cloudflare AI Gateway's direct provider path. Set reasoning effort to `none` because Think requires function tools through Chat Completions. Use `openai/gpt-4o-mini` only as the native web-search broker because Luna is not listed for OpenAI Responses web search. Use the default OpenAI BYOK key stored in the gateway. Disable payload log collection on every reasoning and search request. Do not copy the provider key into Worker configuration or source.
 
 The live sample decides if this model has sufficient quality. A model change requires a new sample run. The first pass does not add a runtime model router.
 
@@ -337,7 +337,7 @@ The first pass keeps only low-cost safety controls:
 - no response cache;
 - AI Gateway payload logging disabled.
 
-AI Gateway logs request and response payloads by default. A dedicated research gateway must disable payload logging before the live sample. Metadata-only cost and duration logs are acceptable.[6]
+AI Gateway can collect request and response payloads. Every reasoning and search call sets `collectLog: false`; the live sample does not depend on a gateway-wide logging setting. Metadata-only cost and duration logs are acceptable.[6]
 
 The first pass does not require the complete production cleanup, lease, outbox, and adversarial network system.
 
@@ -387,6 +387,8 @@ For each case, record:
 - selected address;
 - source domains;
 - evidence count;
+- bounded search queries and citation titles/URLs;
+- per-citation fetch status, generic failure code, and byte count;
 - Google Place ID match class;
 - Geoclient match class;
 - model calls;

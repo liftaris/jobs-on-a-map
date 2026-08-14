@@ -10,7 +10,7 @@ import type { ToolSet } from 'ai'
 import { createWorkersAI } from 'workers-ai-provider'
 import { openai } from 'workers-ai-provider/openai'
 import { officeAnchorInputSchema, type OfficeAnchorInput } from './contracts'
-import type { EvidenceSource } from './evidence'
+import type { EvidenceFetchResult, EvidenceSource } from './evidence'
 import { fetchAndRecordEvidence, type EvidenceFetchReceipt } from './evidence-receipt'
 import {
   researchToolDecision,
@@ -22,7 +22,7 @@ import {
 } from './research-tools'
 import { searchWeb } from './search'
 
-const RESEARCH_MODEL = 'openai/gpt-4o-mini'
+const RESEARCH_MODEL = 'openai/gpt-5.6-luna'
 const RESEARCH_GATEWAY_ID = 'default'
 
 type EvidenceRow = {
@@ -38,6 +38,23 @@ export type ResearchMetrics = {
   fetchCalls: number
   inputTokens: number
   outputTokens: number
+}
+
+export type ResearchEvidenceDiagnostic = {
+  evidenceId: string
+  title: string
+  url: string
+  sourceDomain: string
+  fetchStatus: 'not-fetched' | 'fetched' | 'failed'
+  failureCode: string | null
+  byteCount: number | null
+}
+
+export type ResearchSearchDiagnostic = {
+  sequence: number
+  query: string
+  status: 'ok' | 'failed'
+  resultCount: number
 }
 
 export class OfficeAnchorResearchAgent extends Think<Env> {
@@ -94,13 +111,26 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
   getTools(): ToolSet {
     return createResearchTools({
       reserveBudget: (kind, limit) => this.reserveBudget(kind, limit),
-      search: (query) => searchWeb(this.researchEnv.AI, query),
+      search: async (query) => {
+        try {
+          const results = await searchWeb(this.researchEnv.AI, query)
+          this.saveSearchDiagnostic(query, 'ok', results.length)
+          return results
+        } catch (error) {
+          this.saveSearchDiagnostic(query, 'failed', 0)
+          throw error
+        }
+      },
       saveEvidenceSources: (sources) => this.saveEvidenceSources(sources),
-      fetch: (evidenceId) => fetchAndRecordEvidence(
-        evidenceId,
-        (id) => Promise.resolve(this.readEvidenceSource(id)),
-        (receipt) => this.saveEvidenceReceipt(receipt),
-      ),
+      fetch: async (evidenceId) => {
+        const result = await fetchAndRecordEvidence(
+          evidenceId,
+          (id) => Promise.resolve(this.readEvidenceSource(id)),
+          (receipt) => this.saveEvidenceReceipt(receipt),
+        )
+        this.saveFetchDiagnostic(evidenceId, result)
+        return result
+      },
     })
   }
 
@@ -153,6 +183,61 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
     }
   }
 
+  getResearchDiagnostics(): ResearchEvidenceDiagnostic[] {
+    this.ensureResearchTables()
+    return this.sql<{
+      evidence_id: string
+      title: string
+      url: string
+      source_domain: string
+      fetch_status: 'not-fetched' | 'fetched' | 'failed'
+      failure_code: string | null
+      byte_count: number | null
+    }>`
+      SELECT
+        evidence.evidence_id,
+        evidence.title,
+        evidence.url,
+        evidence.source_domain,
+        COALESCE(fetch.status, 'not-fetched') AS fetch_status,
+        fetch.failure_code,
+        fetch.byte_count
+      FROM office_research_evidence AS evidence
+      LEFT JOIN office_research_fetch_diagnostics AS fetch
+        ON fetch.evidence_id = evidence.evidence_id
+      ORDER BY evidence.created_at, evidence.evidence_id
+      LIMIT 20
+    `.map((row) => ({
+      evidenceId: row.evidence_id,
+      title: row.title,
+      url: row.url,
+      sourceDomain: row.source_domain,
+      fetchStatus: row.fetch_status,
+      failureCode: row.failure_code,
+      byteCount: row.byte_count,
+    }))
+  }
+
+  getResearchSearchDiagnostics(): ResearchSearchDiagnostic[] {
+    this.ensureResearchTables()
+    return this.sql<{
+      sequence: number
+      query: string
+      status: 'ok' | 'failed'
+      result_count: number
+    }>`
+      SELECT sequence, query, status, result_count
+      FROM office_research_search_diagnostics
+      ORDER BY sequence
+      LIMIT 2
+    `.map((row) => ({
+      sequence: row.sequence,
+      query: row.query,
+      status: row.status,
+      resultCount: row.result_count,
+    }))
+  }
+
   private ensureResearchTables(): void {
     void this.sql`
       CREATE TABLE IF NOT EXISTS office_research_budget (
@@ -175,6 +260,22 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
         model_steps INTEGER NOT NULL DEFAULT 0 CHECK (model_steps >= 0),
         input_tokens INTEGER NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
         output_tokens INTEGER NOT NULL DEFAULT 0 CHECK (output_tokens >= 0)
+      )
+    `
+    void this.sql`
+      CREATE TABLE IF NOT EXISTS office_research_fetch_diagnostics (
+        evidence_id TEXT PRIMARY KEY NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('fetched', 'failed')),
+        failure_code TEXT,
+        byte_count INTEGER CHECK (byte_count IS NULL OR byte_count >= 0)
+      )
+    `
+    void this.sql`
+      CREATE TABLE IF NOT EXISTS office_research_search_diagnostics (
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+        query TEXT NOT NULL CHECK (length(query) BETWEEN 1 AND 500),
+        status TEXT NOT NULL CHECK (status IN ('ok', 'failed')),
+        result_count INTEGER NOT NULL CHECK (result_count BETWEEN 0 AND 10)
       )
     `
   }
@@ -213,6 +314,36 @@ export class OfficeAnchorResearchAgent extends Think<Env> {
       UPDATE office_research_evidence
       SET url = ${receipt.canonicalUrl}, source_domain = ${receipt.sourceDomain}
       WHERE evidence_id = ${receipt.evidenceId}
+    `
+  }
+
+  private saveFetchDiagnostic(evidenceId: string, result: EvidenceFetchResult): void {
+    this.ensureResearchTables()
+    const status = result.status
+    const failureCode = result.status === 'failed' ? result.code : null
+    const byteCount = result.status === 'fetched' ? result.byteCount : null
+    void this.sql`
+      INSERT INTO office_research_fetch_diagnostics (
+        evidence_id, status, failure_code, byte_count
+      ) VALUES (
+        ${evidenceId}, ${status}, ${failureCode}, ${byteCount}
+      )
+      ON CONFLICT(evidence_id) DO UPDATE SET
+        status = excluded.status,
+        failure_code = excluded.failure_code,
+        byte_count = excluded.byte_count
+    `
+  }
+
+  private saveSearchDiagnostic(
+    query: string,
+    status: ResearchSearchDiagnostic['status'],
+    resultCount: number,
+  ): void {
+    this.ensureResearchTables()
+    void this.sql`
+      INSERT INTO office_research_search_diagnostics (query, status, result_count)
+      VALUES (${query}, ${status}, ${resultCount})
     `
   }
 

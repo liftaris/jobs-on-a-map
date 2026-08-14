@@ -394,8 +394,9 @@ Expected: FAIL because the policy module does not exist.
 
 The Agent must:
 
-- return `openai/gpt-4o-mini` from `getModel()` through the `default` AI Gateway's direct provider path;
+- return `openai/gpt-5.6-luna` from `getModel()` through the `default` AI Gateway's direct provider path;
 - disable AI Gateway payload log collection for the model request;
+- set OpenAI reasoning effort to `none` because Luna's Chat Completions surface cannot combine reasoning effort with Think function tools;
 - set `workspaceBash = false`;
 - set `includeMcpTools = false`;
 - expose only `search_web` and `fetch_evidence` from `getTools()`;
@@ -658,6 +659,8 @@ The report must answer:
 
 - Did the Agent find supported exact addresses?
 - Did negative cases remain unresolved?
+- Which bounded queries and citations did each run use?
+- Which cited pages were fetched or rejected, and why?
 - Which source domains were useful?
 - Did Google return one useful Place ID?
 - Did Geoclient match or outperform Google?
