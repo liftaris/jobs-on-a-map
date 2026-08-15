@@ -1,6 +1,9 @@
 # Google Places Office-Anchor Design
 
-**Status:** Approved for local implementation; production enablement gated
+**Status:** Historical design; superseded by the D1 office-address research hookup
+**Superseded by:** `docs/plans/2026-08-14-d1-office-anchor-research-hookup.md` and `docs/data-sources.md`
+
+The current system publishes fetched-evidence office addresses independently from optional U.S. Census placement. The autonomous Place-ID publication and map-refinement implementation was removed. Reintroducing it would require new implementation work plus the separate billing-account and terms review. This does not affect the surviving development comparator or runtime Google map and media features.
 **Date:** 2026-08-11
 **Scope:** Autonomous Google Place ID nomination for centroid employers, plus live map resolution
 

@@ -2,7 +2,7 @@
 
 **Date:** 2026-08-13
 
-**Status:** Approved design for a working development vertical slice.
+**Status:** Historical development-slice design. The private Worker, Workflow, Think Agent, and fetched-evidence boundaries remain relevant. The no-D1 boundary and the production-placement role proposed for Google/Geoclient comparison were superseded by `docs/plans/2026-08-14-d1-office-anchor-research-hookup.md`, which connects normalized D1 to address-first activation and optional Census placement. The explicit `research:sample` comparison remains development evidence.
 
 ## Decision
 
@@ -432,11 +432,11 @@ The review answers these questions:
 
 No production integration starts before this review.
 
-## Required change to the stage-2 plan
+## Stage boundary carried forward
 
-The current `docs/plans/2026-08-13-dynamic-company-discovery-and-address-enrichment.md` mixes stage 2 and stage 3.
+The draft stage-2 plan referenced during this review is not present in the repository. The current stage-2/stage-3 boundary is implemented and documented by `docs/plans/2026-08-14-d1-office-anchor-research-hookup.md` and `docs/data-sources.md`.
 
-A later revision must keep these stage-2 items:
+Stage 2 retains these items:
 
 - dynamic company registration;
 - source aliases;
@@ -446,17 +446,17 @@ A later revision must keep these stage-2 items:
 - generation-fenced feed publication;
 - a future address-research input seam.
 
-It must move these items out of stage 2:
+Stage 3 owns these items:
 
 - Agent prompt and tools;
 - Workflow orchestration;
 - search and fetch provider logic;
 - address result acceptance;
-- Google or Geoclient comparison;
+- provider comparison and optional Census placement;
 - Agent evaluations;
 - production hardening.
 
-The stage-2 plan must not include a generic enrichment framework. Its future seam is address-specific.
+The boundary remains address-specific rather than a generic enrichment framework.
 
 ## Alternatives considered
 

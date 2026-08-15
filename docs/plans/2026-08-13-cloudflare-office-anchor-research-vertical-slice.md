@@ -1,5 +1,7 @@
 # Cloudflare Office Anchor Research Vertical Slice Implementation Plan
 
+**Status:** Historical development-slice plan. The private Think Workflow survived, but the no-D1 boundary and the production-placement role proposed for Google/Geoclient comparison were superseded by `docs/plans/2026-08-14-d1-office-anchor-research-hookup.md` and optional Census placement. The explicit `research:sample` comparison remains development evidence.
+
 > **For Hermes:** Use subagent-driven-development skill to implement this plan task-by-task.
 
 **Goal:** Build and exercise one address-specific Cloudflare Think Workflow that finds an evidence-backed NYC office address and compares Google Place ID and NYC Geoclient results.

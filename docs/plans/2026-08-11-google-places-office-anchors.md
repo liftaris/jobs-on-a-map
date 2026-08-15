@@ -1,5 +1,7 @@
 # Google Places Office Anchors Implementation Plan
 
+**Status:** Historical implementation plan. Superseded by `docs/plans/2026-08-14-d1-office-anchor-research-hookup.md` and the current contract in `docs/data-sources.md`.
+
 > **For Hermes:** Use `software-development:subagent-driven-development` to implement this plan task-by-task. Run spec-compliance review before code-quality review for each implementation batch.
 
 **Goal:** Add a policy-safe autonomous Google Places lookup that stores only Place IDs for centroid employers and resolves those IDs into transient exact markers when JOAM's lazy Google map loads.
