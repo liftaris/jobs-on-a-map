@@ -42,6 +42,30 @@ describe('Census geocoder', () => {
     expect(String(fetcher.mock.calls[0]?.[0])).toContain('benchmark=Public_AR_Current')
   })
 
+  it('accepts Census numeric ordinals for spelled NYC avenue names', async () => {
+    const response = censusResponse({
+      matchedAddress: '441 9TH AVE, NEW YORK, NY, 10001',
+      coordinates: { x: -73.996331655121, y: 40.753464598811 },
+    })
+
+    await expect(geocodeOfficeAddressWithCensus(
+      '441 Ninth Avenue, 6th Floor, New York, NY 10001',
+      { fetcher: async () => response },
+    )).resolves.toMatchObject({
+      status: 'matched',
+      placement: {
+        borough: 'manhattan',
+        matchedAddress: '441 9TH AVE, NEW YORK, NY, 10001',
+        latitude: 40.753464598811,
+        longitude: -73.996331655121,
+      },
+    })
+    expect(censusAddressesAgree(
+      '441 Ninth Avenue, 6th Floor, New York, NY 10001',
+      '441 9TH AVE, NEW YORK, NY, 10001',
+    )).toBe(true)
+  })
+
   it('rejects mismatched addresses without treating Census as blocking debt', async () => {
     const result = await geocodeOfficeAddressWithCensus(
       '44 West 28th Street, New York, NY 10001',

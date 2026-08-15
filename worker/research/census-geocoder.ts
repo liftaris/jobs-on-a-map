@@ -30,6 +30,29 @@ const STREET_TOKENS: Readonly<Record<string, string>> = {
   west: 'w',
 }
 
+const ORDINAL_TOKENS: Readonly<Record<string, string>> = {
+  first: '1',
+  second: '2',
+  third: '3',
+  fourth: '4',
+  fifth: '5',
+  sixth: '6',
+  seventh: '7',
+  eighth: '8',
+  ninth: '9',
+  tenth: '10',
+  eleventh: '11',
+  twelfth: '12',
+  thirteenth: '13',
+  fourteenth: '14',
+  fifteenth: '15',
+  sixteenth: '16',
+  seventeenth: '17',
+  eighteenth: '18',
+  nineteenth: '19',
+  twentieth: '20',
+}
+
 export type CensusPlacement = {
   borough: NycBorough
   latitude: number
@@ -66,6 +89,10 @@ function normalizeStreet(value: string): string {
     .replace(/\s+/g, ' ')
     .split(' ')
     .filter(Boolean)
+    .map((token) => (
+      ORDINAL_TOKENS[token]
+      ?? token.replace(/^(\d+)(?:st|nd|rd|th)$/, '$1')
+    ))
     .map((token) => STREET_TOKENS[token] ?? token)
     .join(' ')
 }
