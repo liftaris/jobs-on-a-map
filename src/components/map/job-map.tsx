@@ -1,12 +1,4 @@
 import {
-  AdvancedMarker,
-  AdvancedMarkerAnchorPoint,
-  ColorScheme,
-  Map,
-  RenderingType,
-  useMap,
-} from '@vis.gl/react-google-maps'
-import {
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -38,17 +30,17 @@ import { CompanyMarker } from './company-marker'
 import { CompanyStackMarker } from './company-stack-marker'
 import { CompanyLocationPoint } from './company-location-point'
 import {
-  createGoogleProjectionOverlay,
   type GoogleProjectionOverlay,
   type LatLngLiteral,
   type PixelPoint,
 } from './google-projection-overlay'
+import { NYC_BOUNDS } from './map-bounds'
 import { MapError } from './map-error'
 import {
   DEFAULT_MAP_ZOOM,
-  MapCameraController,
   type MapCameraControllerProps,
 } from './map-camera-controller'
+import { productionGoogleAdapter } from './job-map-production-adapter'
 import { useMapRuntime } from './map-runtime-context'
 import { MapViewModeControl } from './map-view-mode-control'
 import {
@@ -56,18 +48,8 @@ import {
   useOfficeViewState,
   type MapCameraRequest,
 } from './office-view-context'
-import {
-  StreetViewController,
-  type StreetViewControllerProps,
-} from './street-view-controller'
+import type { StreetViewControllerProps } from './street-view-controller'
 
-const NYC_BOUNDS = {
-  west: -74.28,
-  south: 40.47,
-  east: -73.68,
-  north: 40.95,
-}
-const INITIAL_CENTER = { lat: 40.706, lng: -73.98 }
 const TEST_VIEWPORT = { width: 800, height: 600 }
 const MARKER_POINT_GAP = 6
 const LOW_ZOOM_THRESHOLD = 12.5
@@ -134,83 +116,6 @@ type MarkerSurfaceProps = Omit<JobMapProps, 'googleAdapter'> & {
   rootRef: RefObject<HTMLElement | null>
 }
 
-function ProductionGoogleMapCanvas({ children, mapId, onIdle }: GoogleMapCanvasProps) {
-  return (
-    <Map
-      reuseMaps
-      mapId={mapId}
-      colorScheme={ColorScheme.LIGHT}
-      renderingType={RenderingType.VECTOR}
-      defaultCenter={INITIAL_CENTER}
-      defaultZoom={DEFAULT_MAP_ZOOM}
-      defaultHeading={0}
-      defaultTilt={0}
-      minZoom={9.5}
-      maxZoom={18}
-      restriction={{ latLngBounds: NYC_BOUNDS, strictBounds: false }}
-      clickableIcons={false}
-      mapTypeControl={false}
-      fullscreenControl={false}
-      streetViewControl={false}
-      headingInteractionEnabled
-      tiltInteractionEnabled
-      internalUsageAttributionIds={['gmp_git_agentskills_v1']}
-      onIdle={onIdle}
-    >
-      {children}
-    </Map>
-  )
-}
-
-function ProductionGoogleMapMarker({
-  anchor,
-  children,
-  position,
-  zIndex,
-}: GoogleMapMarkerProps) {
-  return (
-    <AdvancedMarker
-      position={position}
-      anchorPoint={
-        anchor === 'center' ? AdvancedMarkerAnchorPoint.CENTER : AdvancedMarkerAnchorPoint.BOTTOM
-      }
-      zIndex={zIndex}
-    >
-      {children}
-    </AdvancedMarker>
-  )
-}
-
-function useProductionGoogleMapViewport(): GoogleMapViewport | null {
-  const map = useMap()
-
-  return useMemo(() => {
-    if (!map) return null
-
-    return {
-      createProjectionOverlay: (onProjectionReady) =>
-        createGoogleProjectionOverlay(map, onProjectionReady),
-      getSize: () => {
-        const mapDiv = map.getDiv()
-        return { width: mapDiv.clientWidth, height: mapDiv.clientHeight }
-      },
-      getZoom: () => map.getZoom(),
-      subscribeToResize: (onResize) => {
-        const observer = new ResizeObserver(onResize)
-        observer.observe(map.getDiv())
-        return () => observer.disconnect()
-      },
-    }
-  }, [map])
-}
-
-const productionGoogleAdapter: JobMapGoogleAdapter = {
-  CameraController: MapCameraController,
-  MapCanvas: ProductionGoogleMapCanvas,
-  Marker: ProductionGoogleMapMarker,
-  StreetViewController,
-  useViewport: useProductionGoogleMapViewport,
-}
 
 function markerPosition(group: AnchoredCompanyWithJobs): LatLngLiteral {
   return {

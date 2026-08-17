@@ -383,12 +383,10 @@ describe('Worker job data source', () => {
     const retained = company('alpha', 1)
     retained.source.state = 'retained'
     const states: JobDataState[] = []
-    const responses = [
-      responseFromChunks([bytes([header(), retained, completion(1)])]),
-      responseFromChunks([bytes([header('complete'), completion(0)])]),
-    ]
+    const retainedResponse = responseFromChunks([bytes([header(), retained, completion(1)])])
+    const emptyResponse = responseFromChunks([bytes([header('complete'), completion(0)])])
 
-    await createWorkerJobDataSource({ fetchFeed: vi.fn(async () => responses[0]) }).load(
+    await createWorkerJobDataSource({ fetchFeed: vi.fn(async () => retainedResponse) }).load(
       new AbortController().signal,
       (state) => states.push(state),
     )
@@ -396,7 +394,7 @@ describe('Worker job data source', () => {
     expect(retainedReady?.progress.retainedCompanyIds).toEqual(['alpha'])
 
     const emptyStates: JobDataState[] = []
-    await createWorkerJobDataSource({ fetchFeed: vi.fn(async () => responses[1]) }).load(
+    await createWorkerJobDataSource({ fetchFeed: vi.fn(async () => emptyResponse) }).load(
       new AbortController().signal,
       (state) => emptyStates.push(state),
     )

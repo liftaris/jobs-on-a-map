@@ -1344,7 +1344,7 @@ export async function enrichOfficeAnchorResearchPlacement(
       )
       .bind(runId),
   ])
-  if (results[0]?.meta.changes !== 1 || results[1]?.meta.changes < 1) {
+  if (results[0]?.meta.changes !== 1 || (results[1]?.meta.changes ?? 0) < 1) {
     return { status: 'stale-company' }
   }
 

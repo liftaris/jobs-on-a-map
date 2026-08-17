@@ -1,7 +1,15 @@
 import { useMap } from '@vis.gl/react-google-maps'
 import { useEffect, useMemo, useRef } from 'react'
 import type { AnchoredCompanyWithJobs } from '@/data/types'
+import {
+  createGoogleMapCamera,
+  productionGoogleMapCameraBindings,
+  type MapCamera,
+  type MapCenter,
+} from './google-map-camera'
 import type { MapCameraRequest } from './office-view-context'
+
+export type { MapCamera } from './google-map-camera'
 
 export const DEFAULT_MAP_ZOOM = 10.8
 const OFFICE_FOCUS_ZOOM = 14
@@ -10,32 +18,6 @@ const DETAIL_MAP_ZOOM = 17
 const DETAIL_MAP_TILT = 45
 const STACK_FIT_PADDING = 72
 
-type MapCenter = { lat: number; lng: number }
-
-type CameraMove = {
-  center: MapCenter
-  heading: number
-  tilt: number
-  zoom: number
-}
-
-type CameraIdleListener = {
-  remove(): void
-}
-
-export type MapCamera = {
-  fitCenters(
-    centers: readonly MapCenter[],
-    padding: number,
-    onIdle: () => void,
-  ): CameraIdleListener
-  getZoom(): number | undefined
-  moveCamera(move: CameraMove): void
-  panTo(center: MapCenter): void
-  setHeading(heading: number): void
-  setTilt(tilt: number): void
-  setZoom(zoom: number): void
-}
 
 export type MapCameraControllerProps = {
   groups: AnchoredCompanyWithJobs[]
@@ -63,22 +45,6 @@ function stackCenter(centers: readonly MapCenter[]): MapCenter {
   }
 }
 
-function googleMapCamera(map: google.maps.Map): MapCamera {
-  return {
-    fitCenters(centers, padding, onIdle) {
-      const bounds = new google.maps.LatLngBounds()
-      for (const center of centers) bounds.extend(center)
-      map.fitBounds(bounds, padding)
-      return google.maps.event.addListenerOnce(map, 'idle', onIdle)
-    },
-    getZoom: () => map.getZoom(),
-    moveCamera: (move) => map.moveCamera(move),
-    panTo: (center) => map.panTo(center),
-    setHeading: (heading) => map.setHeading(heading),
-    setTilt: (tilt) => map.setTilt(tilt),
-    setZoom: (zoom) => map.setZoom(zoom),
-  }
-}
 
 function systemPrefersReducedMotion(): boolean {
   return globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
@@ -135,9 +101,8 @@ export function InjectedMapCameraController({
       const group = groupsById.get(companyId)
       return group ? [officeCenter(group)] : []
     })
-    if (centers.length === 0) return
-
     const firstCenter = centers[0]
+    if (firstCenter === undefined) return
     const coLocated = centers.every(
       ({ lat, lng }) => lat === firstCenter.lat && lng === firstCenter.lng,
     )
@@ -174,7 +139,14 @@ export function InjectedMapCameraController({
 
 export function MapCameraController(props: MapCameraControllerProps) {
   const map = useMap()
-  const camera = useMemo(() => (map ? googleMapCamera(map) : undefined), [map])
+  const camera = useMemo(
+    () => (
+      map
+        ? createGoogleMapCamera<google.maps.LatLngBounds>(map, productionGoogleMapCameraBindings)
+        : undefined
+    ),
+    [map],
+  )
 
   return camera ? <InjectedMapCameraController {...props} camera={camera} /> : null
 }

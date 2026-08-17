@@ -65,6 +65,7 @@ const D1_MAX_BATCH_QUERIES = 50
 const D1_MAX_JSON_PARAMETER_BYTES = 1_500_000
 
 type D1Scalar = string | number | null
+type D1Field = D1Scalar | undefined
 type D1Row = Readonly<Record<string, D1Scalar>>
 
 type RefreshRunStateRow = D1Row & {
@@ -197,19 +198,19 @@ function serializeD1Chunks<T>(
   return chunks
 }
 
-function field(row: D1Row, name: string): D1Scalar {
+function field(row: D1Row, name: string): D1Field {
   return row[name]
 }
 
-function isStringField(value: D1Scalar): value is string {
+function isStringField(value: D1Field): value is string {
   return typeof value === 'string'
 }
 
-function isFiniteNumberField(value: D1Scalar): value is number {
+function isFiniteNumberField(value: D1Field): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
-function isIntegerField(value: D1Scalar): value is number {
+function isIntegerField(value: D1Field): value is number {
   return typeof value === 'number' && Number.isInteger(value)
 }
 

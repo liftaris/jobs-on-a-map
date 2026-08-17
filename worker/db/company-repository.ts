@@ -13,16 +13,29 @@ const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const IPV4_LITERAL = /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/
 const BLOCKED_FINAL_LABELS = new Set(['internal', 'invalid', 'local', 'localhost', 'test'])
-const COMPANY_STATUSES = new Set<RuntimeCompanyStatus>(['active', 'merged', 'suppressed'])
-const SOURCE_STATUSES = new Set<CompanySourceStatus>(['active', 'disabled'])
-const ANCHOR_KINDS = new Set<CompanyAnchor['kind']>(['exact'])
-const BOROUGHS = new Set<NonNullable<CompanyAnchor['borough']>>([
+const COMPANY_STATUS_VALUES = [
+  'active',
+  'merged',
+  'suppressed',
+] as const satisfies readonly RuntimeCompanyStatus[]
+const SOURCE_STATUS_VALUES = [
+  'active',
+  'disabled',
+] as const satisfies readonly CompanySourceStatus[]
+const ANCHOR_KIND_VALUES = ['exact'] as const satisfies readonly CompanyAnchor['kind'][]
+const BOROUGH_VALUES = [
   'manhattan',
   'brooklyn',
   'queens',
   'bronx',
   'staten-island',
-])
+] as const satisfies readonly NonNullable<CompanyAnchor['borough']>[]
+const ANCHOR_SOURCE_VALUES = [
+  'seed',
+  'manual',
+  'research',
+] as const satisfies readonly CompanyAnchor['source'][]
+const SOURCE_STATUSES = new Set(SOURCE_STATUS_VALUES)
 const COMPANY_MERGE_HOP_LIMIT = 3
 const JSON_VALUE_SCHEMA = z.json()
 const COMPANY_SOURCE_CONFIG_SCHEMA = z.record(z.string(), JSON_VALUE_SCHEMA)
@@ -71,7 +84,7 @@ const COMPANY_ROW_SCHEMA = z.object({
   display_name: z.string(),
   canonical_domain: z.string().nullable(),
   logo_json: z.string().nullable(),
-  status: z.enum(['active', 'merged', 'suppressed']),
+  status: z.enum(COMPANY_STATUS_VALUES),
   first_seen_at: z.string(),
   last_seen_at: z.string(),
   created_by_adapter: z.string(),
@@ -97,7 +110,7 @@ const COMPANY_SOURCE_ROW_SCHEMA = z.object({
   adapter_id: z.string(),
   source_key: z.string(),
   source_config_json: z.string(),
-  status: z.enum(['active', 'disabled']),
+  status: z.enum(SOURCE_STATUS_VALUES),
   first_seen_at: z.string(),
   last_seen_at: z.string(),
 })
@@ -105,15 +118,15 @@ type CompanySourceRow = z.infer<typeof COMPANY_SOURCE_ROW_SCHEMA>
 
 const COMPANY_ANCHOR_ROW_SCHEMA = z.object({
   company_id: z.string(),
-  kind: z.literal('exact'),
+  kind: z.enum(ANCHOR_KIND_VALUES),
   confidence_level: z.number(),
   label: z.string(),
   address: z.string(),
-  borough: z.enum(['manhattan', 'brooklyn', 'queens', 'bronx', 'staten-island']).nullable(),
+  borough: z.enum(BOROUGH_VALUES).nullable(),
   latitude: z.number().nullable(),
   longitude: z.number().nullable(),
   evidence_json: z.string(),
-  source: z.enum(['seed', 'manual', 'research']),
+  source: z.enum(ANCHOR_SOURCE_VALUES),
   reviewed_at: z.string(),
 })
 type CompanyAnchorRow = z.infer<typeof COMPANY_ANCHOR_ROW_SCHEMA>
@@ -152,34 +165,6 @@ function nullableNumber(value: number | null, label: string): number | null {
 function confidenceLevel(value: number, label: string): 1 | 2 | 3 {
   if (value !== 1 && value !== 2 && value !== 3) {
     throw new Error(`${label} must be 1, 2, or 3`)
-  }
-  return value
-}
-
-function companyStatus(value: RuntimeCompanyStatus): RuntimeCompanyStatus {
-  if (!COMPANY_STATUSES.has(value)) throw new Error('companies.status is invalid')
-  return value
-}
-
-function sourceStatus(value: CompanySourceStatus): CompanySourceStatus {
-  if (!SOURCE_STATUSES.has(value)) throw new Error('company_sources.status is invalid')
-  return value
-}
-
-function anchorKind(value: CompanyAnchor['kind']): CompanyAnchor['kind'] {
-  if (!ANCHOR_KINDS.has(value)) throw new Error('company_anchors.kind is invalid')
-  return value
-}
-
-function anchorBorough(value: CompanyAnchor['borough']): CompanyAnchor['borough'] {
-  if (value === null) return null
-  if (!BOROUGHS.has(value)) throw new Error('company_anchors.borough is invalid')
-  return value
-}
-
-function anchorSource(value: CompanyAnchor['source']): CompanyAnchor['source'] {
-  if (value !== 'seed' && value !== 'manual' && value !== 'research') {
-    throw new Error('company_anchors.source is invalid')
   }
   return value
 }
@@ -263,7 +248,7 @@ function mapCompany(value: CompanyRow): RuntimeCompany {
     displayName: row.display_name,
     canonicalDomain: row.canonical_domain,
     logo: row.logo_json === null ? null : parsedJson(row.logo_json, 'companies.logo_json'),
-    status: companyStatus(row.status),
+    status: row.status,
     firstSeenAt: row.first_seen_at,
     lastSeenAt: row.last_seen_at,
     createdByAdapter: row.created_by_adapter,
@@ -293,7 +278,7 @@ function mapSource(value: CompanySourceRow): CompanySource {
     adapterId: row.adapter_id,
     sourceKey: row.source_key,
     sourceConfig: parsedCompanySourceConfig(row.source_config_json, 'company_sources.source_config_json'),
-    status: sourceStatus(row.status),
+    status: row.status,
     firstSeenAt: row.first_seen_at,
     lastSeenAt: row.last_seen_at,
   }
@@ -303,15 +288,15 @@ function mapAnchor(value: CompanyAnchorRow): CompanyAnchor {
   const row = COMPANY_ANCHOR_ROW_SCHEMA.parse(value)
   return {
     companyId: row.company_id,
-    kind: anchorKind(row.kind),
+    kind: row.kind,
     confidenceLevel: confidenceLevel(row.confidence_level, 'company_anchors.confidence_level'),
     label: row.label,
     address: row.address,
-    borough: anchorBorough(row.borough),
+    borough: row.borough,
     latitude: nullableNumber(row.latitude, 'company_anchors.latitude'),
     longitude: nullableNumber(row.longitude, 'company_anchors.longitude'),
     evidence: parsedJson(row.evidence_json, 'company_anchors.evidence_json'),
-    source: anchorSource(row.source),
+    source: row.source,
     reviewedAt: row.reviewed_at,
   }
 }

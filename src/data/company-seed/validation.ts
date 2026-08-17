@@ -63,7 +63,13 @@ function expectDateOnly(value: JsonField, path: string): string {
   if (!isDateOnlyText(value)) {
     fail(path, 'must be a valid date in YYYY-MM-DD form')
   }
-  const [year, month, day] = value.split('-').map(Number)
+  const [yearText, monthText, dayText] = value.split('-')
+  if (yearText === undefined || monthText === undefined || dayText === undefined) {
+    fail(path, 'must be a valid date in YYYY-MM-DD form')
+  }
+  const year = Number(yearText)
+  const month = Number(monthText)
+  const day = Number(dayText)
   const date = new Date(Date.UTC(year, month - 1, day))
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
     fail(path, 'must be a valid date in YYYY-MM-DD form')

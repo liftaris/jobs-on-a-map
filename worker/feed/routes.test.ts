@@ -102,6 +102,7 @@ describe('feed routes', () => {
     expect(startRun).toHaveBeenCalledWith(expect.anything(), 'request')
     expect(streamCold).toHaveBeenCalledOnce()
     const [streamCall] = streamCold.mock.calls
+    if (streamCall === undefined) throw new Error('Expected the cold stream call')
     const [, streamedRunId, afterSequence, signal] = streamCall
     expect(streamedRunId).toBe('run-cold')
     expect(afterSequence).toBe(0)

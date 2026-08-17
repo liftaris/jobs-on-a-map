@@ -3,6 +3,12 @@ import { StrictMode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AnchoredCompany, AnchoredCompanyWithJobs } from '@/data/types'
+import {
+  createGoogleMapCamera,
+  type GoogleBounds,
+  type GoogleMapCameraTarget,
+  type MapCenter,
+} from './google-map-camera'
 import type { MapCameraRequest } from './office-view-context'
 import {
   InjectedMapCameraController,
@@ -117,6 +123,56 @@ beforeEach(() => {
 })
 
 describe('MapCameraController', () => {
+  it('forwards Google camera calls and removes the one-shot idle listener', () => {
+    const extended: MapCenter[] = []
+    const bounds = { extend: vi.fn((center: MapCenter) => extended.push(center)) }
+    const listener = { remove: vi.fn() }
+    const fitBounds = vi.fn<GoogleMapCameraTarget<GoogleBounds>['fitBounds']>()
+    const getZoom = vi.fn<GoogleMapCameraTarget<GoogleBounds>['getZoom']>(() => 12)
+    const moveCamera = vi.fn<GoogleMapCameraTarget<GoogleBounds>['moveCamera']>()
+    const panTo = vi.fn<GoogleMapCameraTarget<GoogleBounds>['panTo']>()
+    const setHeading = vi.fn<GoogleMapCameraTarget<GoogleBounds>['setHeading']>()
+    const setTilt = vi.fn<GoogleMapCameraTarget<GoogleBounds>['setTilt']>()
+    const setZoom = vi.fn<GoogleMapCameraTarget<GoogleBounds>['setZoom']>()
+    const target: GoogleMapCameraTarget<GoogleBounds> = {
+      fitBounds,
+      getZoom,
+      moveCamera,
+      panTo,
+      setHeading,
+      setTilt,
+      setZoom,
+    }
+    const addIdleListener = vi.fn(() => listener)
+    const camera = createGoogleMapCamera(target, {
+      createBounds: () => bounds,
+      addIdleListener,
+    })
+    const onIdle = vi.fn()
+    const firstCenter = { lat: 40.7, lng: -74 }
+    const secondCenter = { lat: 40.76, lng: -73.94 }
+    const centers = [firstCenter, secondCenter]
+
+    expect(camera.fitCenters(centers, 72, onIdle)).toBe(listener)
+    expect(extended).toEqual(centers)
+    expect(fitBounds).toHaveBeenCalledWith(bounds, 72)
+    expect(addIdleListener).toHaveBeenCalledWith(target, onIdle)
+
+    const move = { center: firstCenter, heading: 20, tilt: 45, zoom: 16 }
+    camera.moveCamera(move)
+    camera.panTo(secondCenter)
+    camera.setHeading(10)
+    camera.setTilt(30)
+    camera.setZoom(15)
+
+    expect(camera.getZoom()).toBe(12)
+    expect(moveCamera).toHaveBeenCalledWith(move)
+    expect(panTo).toHaveBeenCalledWith(secondCenter)
+    expect(setHeading).toHaveBeenCalledWith(10)
+    expect(setTilt).toHaveBeenCalledWith(30)
+    expect(setZoom).toHaveBeenCalledWith(15)
+  })
+
   it('focuses an office from the default zoom with the office zoom floor', () => {
     render(controller([makeGroup('acme')], { kind: 'office', companyId: 'acme', revision: 1 }))
 

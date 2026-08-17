@@ -43,7 +43,12 @@ async function sameText(left: string, right: string): Promise<boolean> {
   const a = new Uint8Array(digest)
   const b = new Uint8Array(other)
   let diff = 0
-  for (let index = 0; index < a.length; index += 1) diff |= a[index] ^ b[index]
+  for (let index = 0; index < a.length; index += 1) {
+    const leftByte = a[index]
+    const rightByte = b[index]
+    if (leftByte === undefined || rightByte === undefined) return false
+    diff |= leftByte ^ rightByte
+  }
   return diff === 0
 }
 

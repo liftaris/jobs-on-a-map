@@ -21,6 +21,7 @@ export type SearchCandidate = {
 }
 
 type JsonObject = { [key: string]: JsonValue }
+type JsonField = JsonValue | undefined
 
 type SearchRequest = {
   input: string
@@ -43,15 +44,15 @@ export type SearchRunner = (
   options: SearchOptions,
 ) => Promise<JsonValue>
 
-function object(value: JsonValue): value is JsonObject {
+function object(value: JsonField): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function stringValue(value: JsonValue): value is string {
+function stringValue(value: JsonField): value is string {
   return typeof value === 'string'
 }
 
-function canonicalHttpsUrl(value: JsonValue): string | null {
+function canonicalHttpsUrl(value: JsonField): string | null {
   if (!stringValue(value) || value.length > 2048) return null
   try {
     const url = new URL(value)
@@ -69,7 +70,7 @@ function canonicalHttpsUrl(value: JsonValue): string | null {
   }
 }
 
-function boundedText(value: JsonValue, maximum: number): string | null {
+function boundedText(value: JsonField, maximum: number): string | null {
   if (!stringValue(value)) return null
   const normalized = value.trim().replace(/\s+/g, ' ')
   if (!normalized) return null
@@ -95,7 +96,10 @@ function collectCitations(
     if (current === undefined) continue
     inspected += 1
     if (Array.isArray(current)) {
-      for (let index = current.length - 1; index >= 0; index -= 1) pending.push(current[index])
+      for (let index = current.length - 1; index >= 0; index -= 1) {
+        const child = current[index]
+        if (child !== undefined) pending.push(child)
+      }
       continue
     }
     if (!object(current)) continue
@@ -108,7 +112,10 @@ function collectCitations(
       }
     }
     const children = Object.values(record)
-    for (let index = children.length - 1; index >= 0; index -= 1) pending.push(children[index])
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      const child = children[index]
+      if (child !== undefined) pending.push(child)
+    }
   }
 }
 
