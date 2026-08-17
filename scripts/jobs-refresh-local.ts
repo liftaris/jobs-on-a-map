@@ -1,4 +1,6 @@
+import { z } from 'zod'
 import { createFeedStreamAccumulator } from '../src/data/feed/validation'
+import type { ParsedJson } from '../src/data/types'
 
 type Fetch = typeof fetch
 
@@ -10,9 +12,9 @@ export type JobsRefreshLocalOptions = {
   wait?: (milliseconds: number) => Promise<void>
 }
 
-type RefreshResponse = {
-  runId?: unknown
-}
+const refreshResponseSchema = z.object({
+  runId: z.string().min(1),
+}).passthrough()
 
 function parseArgs(argv: readonly string[]): JobsRefreshLocalOptions {
   const options: JobsRefreshLocalOptions = {}
@@ -32,17 +34,21 @@ function cleanOrigin(value: string | undefined): string {
   return url.origin
 }
 
-async function readJson(response: Response): Promise<RefreshResponse> {
-  const value = await response.json()
-  if (typeof value !== 'object' || value === null) throw new Error('Refresh response must be an object')
-  return value as RefreshResponse
+async function readRunId(response: Response): Promise<string> {
+  const result = refreshResponseSchema.safeParse(await response.json())
+  if (!result.success) throw new Error('Refresh response did not include a runId')
+  return result.data.runId
 }
 
-function feedRecords(body: string): unknown[] {
+function parseJsonLine(line: string): ParsedJson {
+  return JSON.parse(line)
+}
+
+function feedRecords(body: string): ParsedJson[] {
   return body
     .split('\n')
     .filter((line) => line.trim().length > 0)
-    .map((line) => JSON.parse(line) as unknown)
+    .map(parseJsonLine)
 }
 
 export async function runJobsRefreshLocal(options: JobsRefreshLocalOptions = {}): Promise<string> {
@@ -56,11 +62,7 @@ export async function runJobsRefreshLocal(options: JobsRefreshLocalOptions = {})
 
   const refresh = await fetchImpl(`${origin}/api/jobs/refresh`, { method: 'POST' })
   if (!refresh.ok) throw new Error(`Refresh request failed with HTTP ${refresh.status}`)
-  const refreshBody = await readJson(refresh)
-  if (typeof refreshBody.runId !== 'string' || refreshBody.runId.length === 0) {
-    throw new Error('Refresh response did not include a runId')
-  }
-  const runId = refreshBody.runId
+  const runId = await readRunId(refresh)
   const deadline = Date.now() + timeoutMs
   let lastState = 'no feed response'
 
@@ -98,13 +100,16 @@ export async function runJobsRefreshLocal(options: JobsRefreshLocalOptions = {})
   throw new Error(`Timed out waiting for published warm feed for run ${runId}: ${lastState}`)
 }
 
+async function main(): Promise<void> {
+  try {
+    const runId = await runJobsRefreshLocal(parseArgs(process.argv.slice(2)))
+    console.log(JSON.stringify({ status: 'ok', runId }))
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exitCode = 1
+  }
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  runJobsRefreshLocal(parseArgs(process.argv.slice(2)))
-    .then((runId) => {
-      console.log(JSON.stringify({ status: 'ok', runId }))
-    })
-    .catch((error: unknown) => {
-      console.error(error instanceof Error ? error.message : String(error))
-      process.exitCode = 1
-    })
+  await main()
 }

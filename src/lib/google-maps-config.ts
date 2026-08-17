@@ -18,8 +18,12 @@ export type GoogleMapsConfigResult =
   | { status: 'ready'; config: GoogleMapsRuntimeConfig }
   | { status: 'error'; error: Error }
 
+function isStringValue(value: string | boolean | undefined): value is string {
+  return typeof value === 'string'
+}
+
 function normalizeOptionalString(value: string | boolean | undefined) {
-  if (typeof value !== 'string') {
+  if (!isStringValue(value)) {
     return undefined
   }
 
@@ -62,7 +66,7 @@ export function readGoogleMapsConfig(
   }
 }
 
-function resolveGoogleMapsConfig(
+export function resolveGoogleMapsConfig(
   env: Record<string, string | boolean | undefined>,
 ): GoogleMapsConfigResult {
   try {

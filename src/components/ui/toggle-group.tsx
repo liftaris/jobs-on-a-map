@@ -5,6 +5,10 @@ import * as ToggleGroupPrimitive from "radix-ui/toggle-group"
 import { cn } from "@/lib/utils"
 import { toggleVariants } from "@/components/ui/toggle"
 
+type ToggleGroupStyle = React.CSSProperties & {
+  "--gap": number
+}
+
 const ToggleGroupContext = React.createContext<
   VariantProps<typeof toggleVariants> & {
     spacing?: number
@@ -30,6 +34,8 @@ function ToggleGroup({
     spacing?: number
     orientation?: "horizontal" | "vertical"
   }) {
+  const style: ToggleGroupStyle = { "--gap": spacing }
+
   return (
     <ToggleGroupPrimitive.Root
       data-slot="toggle-group"
@@ -37,7 +43,7 @@ function ToggleGroup({
       data-size={size}
       data-spacing={spacing}
       data-orientation={orientation}
-      style={{ "--gap": spacing } as React.CSSProperties}
+      style={style}
       className={cn(
         "group/toggle-group flex w-fit flex-row items-center gap-[--spacing(var(--gap))] rounded-lg data-[size=sm]:rounded-[min(var(--radius-md),10px)] data-vertical:flex-col data-vertical:items-stretch",
         className

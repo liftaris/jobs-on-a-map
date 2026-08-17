@@ -188,7 +188,7 @@ describe('Worker job data source', () => {
       id: 'unanchored',
       name: 'Unanchored Incorporated',
       location: { state: 'unanchored' },
-    } as typeof unanchored.company
+    }
     unanchored.jobs = [
       {
         ...unanchored.jobs[0]!,

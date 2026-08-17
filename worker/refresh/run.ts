@@ -21,7 +21,7 @@ export const MAX_COMPANY_SOURCE_COUNT = 300
 const MAX_SOURCE_DRIFT_REPLACEMENTS = 1
 
 type RefreshQueueBinding = {
-  sendBatch(messages: Iterable<MessageSendRequest>): Promise<unknown>
+  sendBatch(messages: Iterable<MessageSendRequest>): Promise<QueueSendBatchResponse | void>
 }
 
 export type RefreshRunEnvironment = {

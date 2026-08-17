@@ -1,54 +1,72 @@
-import type { Job, JobSource, NycBorough, RoleFamily, Salary, WorkplaceType } from '../types'
+import type {
+  Job,
+  JobSource,
+  JsonField,
+  JsonRecord,
+  NycBorough,
+  ParsedJson,
+  RoleFamily,
+  Salary,
+  WorkplaceType,
+} from '../types'
 import type { BoardProvider, BoardSnapshot } from './types'
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: JsonField): value is JsonRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-export function expectRecord(value: unknown, context: string): Record<string, unknown> {
+export function expectRecord(value: JsonField, context: string): JsonRecord {
   if (!isRecord(value)) throw new Error(`${context} must be an object`)
   return value
 }
 
-export function expectArray(value: unknown, context: string): unknown[] {
+export function expectArray(value: JsonField, context: string): ParsedJson[] {
   if (!Array.isArray(value)) throw new Error(`${context} must be an array`)
   return value
 }
 
-export function isNonEmptyString(value: unknown): value is string {
+export function isNonEmptyString(value: JsonField): value is string {
   return typeof value === 'string' && value.trim().length > 0
 }
 
-export function expectString(value: unknown, context: string): string {
+export function expectString(value: JsonField, context: string): string {
   if (!isNonEmptyString(value)) throw new Error(`${context} must be a non-empty string`)
   return value
 }
 
-export function expectOptionalString(value: unknown, context: string): string | undefined {
+export function expectOptionalString(value: JsonField, context: string): string | undefined {
   if (value === undefined || value === null) return undefined
   return expectString(value, context)
 }
 
-export function expectStringId(value: unknown, context: string): string {
+export function expectStringId(value: JsonField, context: string): string {
   return expectString(value, context)
 }
 
-export function expectNumericId(value: unknown, context: string): string {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+function isNonNegativeSafeInteger(value: JsonField): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+export function expectNumericId(value: JsonField, context: string): string {
+  if (!isNonNegativeSafeInteger(value)) {
     throw new Error(`${context} must be a non-negative safe integer`)
   }
   return String(value)
 }
 
-export function expectBoolean(value: unknown, context: string): boolean {
-  if (typeof value !== 'boolean') throw new Error(`${context} must be a boolean`)
+function isBoolean(value: JsonField): value is boolean {
+  return typeof value === 'boolean'
+}
+
+export function expectBoolean(value: JsonField, context: string): boolean {
+  if (!isBoolean(value)) throw new Error(`${context} must be a boolean`)
   return value
 }
 
 const ZONED_ISO_TIMESTAMP_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/
 
-export function isValidTimestamp(value: unknown): value is string {
+export function isValidTimestamp(value: JsonField): value is string {
   if (typeof value !== 'string') return false
 
   const match = ZONED_ISO_TIMESTAMP_PATTERN.exec(value)
@@ -83,13 +101,13 @@ export function isValidTimestamp(value: unknown): value is string {
   return day >= 1 && day <= daysInMonth && Number.isFinite(Date.parse(value))
 }
 
-export function expectOptionalTimestamp(value: unknown, context: string): string | undefined {
+export function expectOptionalTimestamp(value: JsonField, context: string): string | undefined {
   if (value === undefined || value === null) return undefined
   if (!isValidTimestamp(value)) throw new Error(`${context} must be a valid timestamp`)
   return value
 }
 
-export function isFullIsoTimestamp(value: unknown): value is string {
+export function isFullIsoTimestamp(value: JsonField): value is string {
   if (!isNonEmptyString(value)) return false
 
   try {
@@ -99,18 +117,18 @@ export function isFullIsoTimestamp(value: unknown): value is string {
   }
 }
 
-export function expectFullIsoTimestamp(value: unknown, context: string): string {
+export function expectFullIsoTimestamp(value: JsonField, context: string): string {
   if (!isFullIsoTimestamp(value)) {
     throw new Error(`${context} must be a full UTC ISO timestamp`)
   }
   return value
 }
 
-export function dateOnlyFromIso(value: unknown, context: string): string {
+export function dateOnlyFromIso(value: JsonField, context: string): string {
   return expectFullIsoTimestamp(value, context).slice(0, 10)
 }
 
-export function isHttpsUrl(value: unknown): value is string {
+export function isHttpsUrl(value: JsonField): value is string {
   if (typeof value !== 'string' || value.trim() !== value || !value.startsWith('https://')) {
     return false
   }
@@ -128,13 +146,13 @@ export function isHttpsUrl(value: unknown): value is string {
   }
 }
 
-export function expectHttpsUrl(value: unknown, context: string): string {
+export function expectHttpsUrl(value: JsonField, context: string): string {
   if (!isHttpsUrl(value)) throw new Error(`${context} must be an HTTPS URL`)
   return value
 }
 
 export function expectCanonicalJobUrl(
-  value: unknown,
+  value: JsonField,
   context: string,
   companyDomain: string,
   providerHosts: readonly string[],
@@ -149,19 +167,19 @@ export function expectCanonicalJobUrl(
   return normalized
 }
 
-function isJobSource(value: unknown): value is JobSource {
+export function isJobSource(value: JsonField): value is JobSource {
   return value === 'greenhouse' || value === 'ashby' || value === 'lever' || value === 'company'
 }
 
-function isBoardProvider(value: unknown): value is BoardProvider {
+export function isBoardProvider(value: JsonField): value is BoardProvider {
   return value === 'greenhouse' || value === 'ashby' || value === 'lever'
 }
 
-function isWorkplaceType(value: unknown): value is WorkplaceType {
+export function isWorkplaceType(value: JsonField): value is WorkplaceType {
   return value === 'onsite' || value === 'hybrid' || value === 'remote' || value === 'unknown'
 }
 
-function isNycBorough(value: unknown): value is NycBorough {
+export function isNycBorough(value: JsonField): value is NycBorough {
   return (
     value === 'manhattan' ||
     value === 'brooklyn' ||
@@ -171,7 +189,7 @@ function isNycBorough(value: unknown): value is NycBorough {
   )
 }
 
-function isRoleFamily(value: unknown): value is RoleFamily {
+export function isRoleFamily(value: JsonField): value is RoleFamily {
   return (
     value === 'engineering' ||
     value === 'data-ai' ||
@@ -185,7 +203,7 @@ function isRoleFamily(value: unknown): value is RoleFamily {
   )
 }
 
-function hasOptionalLocationDecision(record: Record<string, unknown>): boolean {
+function hasOptionalLocationDecision(record: JsonRecord): boolean {
   const keys = ['borough', 'locationRuleId', 'locationRuleVersion'] as const
   const present = keys.filter((key) => key in record)
   if (present.length === 0) return true
@@ -197,7 +215,7 @@ function hasOptionalLocationDecision(record: Record<string, unknown>): boolean {
   )
 }
 
-function hasOptionalRoleDecision(record: Record<string, unknown>): boolean {
+function hasOptionalRoleDecision(record: JsonRecord): boolean {
   const keys = ['roleFamily', 'roleRuleId', 'roleRuleVersion'] as const
   const present = keys.filter((key) => key in record)
   if (present.length === 0) return true
@@ -209,7 +227,7 @@ function hasOptionalRoleDecision(record: Record<string, unknown>): boolean {
   )
 }
 
-function isDateOnly(value: unknown): value is string {
+function isDateOnly(value: JsonField): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
 
   try {
@@ -219,15 +237,15 @@ function isDateOnly(value: unknown): value is string {
   }
 }
 
-function hasOptionalString(record: Record<string, unknown>, key: string): boolean {
+function hasOptionalString(record: JsonRecord, key: string): boolean {
   return !(key in record) || isNonEmptyString(record[key])
 }
 
-function hasOnlyKeys(record: Record<string, unknown>, allowedKeys: readonly string[]): boolean {
+function hasOnlyKeys(record: JsonRecord, allowedKeys: readonly string[]): boolean {
   return Object.keys(record).every((key) => allowedKeys.includes(key))
 }
 
-function isSalary(value: unknown): value is Salary {
+function isSalary(value: JsonField): value is Salary {
   if (!isRecord(value) || !hasOnlyKeys(value, ['min', 'max', 'currency', 'interval'])) {
     return false
   }
@@ -241,7 +259,7 @@ function isSalary(value: unknown): value is Salary {
   )
 }
 
-export function isJob(value: unknown): value is Job {
+export function isJob(value: JsonField): value is Job {
   if (
     !isRecord(value) ||
     !hasOnlyKeys(value, [
@@ -286,7 +304,7 @@ export function isJob(value: unknown): value is Job {
   )
 }
 
-export function isBoardSnapshot(value: unknown): value is BoardSnapshot {
+export function isBoardSnapshot(value: JsonField): value is BoardSnapshot {
   if (
     !isRecord(value) ||
     !hasOnlyKeys(value, ['cacheKey', 'companyId', 'provider', 'fetchedAt', 'jobs']) ||
@@ -329,12 +347,12 @@ export function isBoardSnapshot(value: unknown): value is BoardSnapshot {
   return true
 }
 
-export function assertBoardSnapshot(value: unknown): BoardSnapshot {
+export function assertBoardSnapshot(value: JsonField): BoardSnapshot {
   if (!isBoardSnapshot(value)) throw new Error('Invalid normalized board snapshot')
   return value
 }
 
-export function throwSanitizedJsonError(error: unknown, message: string): never {
-  if (error instanceof Error && error.name === 'AbortError') throw error
+export function throwSanitizedJsonError(cause: unknown, message: string): never {
+  if (cause instanceof Error && cause.name === 'AbortError') throw cause
   throw new Error(message)
 }

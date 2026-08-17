@@ -2,21 +2,15 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const loader = vi.hoisted(() => ({ load: vi.fn(), reset: vi.fn() }))
-
-vi.mock('./job-map-feature-loader', () => ({
-  loadJobMapFeature: loader.load,
-  resetJobMapFeature: loader.reset,
-}))
-
-import { JobMapFeatureBoundary } from './lazy-job-map-feature'
+import {
+  JobMapFeatureBoundary,
+  type JobMapFeatureBoundaryProps,
+} from './lazy-job-map-feature'
 
 let consoleError: ReturnType<typeof vi.spyOn>
 
 describe('JobMapFeatureBoundary', () => {
   beforeEach(() => {
-    loader.load.mockReset()
-    loader.reset.mockReset()
     consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
   })
 
@@ -24,11 +18,16 @@ describe('JobMapFeatureBoundary', () => {
 
   it('renders the raw lazy-chunk error and retries with a fresh lazy component', async () => {
     const user = userEvent.setup()
-    loader.load
+    const loadFeature = vi.fn<NonNullable<JobMapFeatureBoundaryProps['loadFeature']>>()
+    const resetFeature = vi.fn()
+    loadFeature
       .mockRejectedValueOnce(new Error('map chunk unavailable'))
       .mockResolvedValueOnce({ default: () => <div data-testid="loaded-map">Map loaded</div> })
+
     render(
       <JobMapFeatureBoundary
+        loadFeature={loadFeature}
+        resetFeature={resetFeature}
         groups={[]}
         onSelectCompany={vi.fn()}
         onSelectUnanchoredCompany={vi.fn()}
@@ -42,8 +41,8 @@ describe('JobMapFeatureBoundary', () => {
     await user.click(screen.getByRole('button', { name: 'Retry map' }))
 
     expect(await screen.findByTestId('loaded-map')).toBeInTheDocument()
-    expect(loader.reset).toHaveBeenCalledOnce()
-    expect(loader.load).toHaveBeenCalledTimes(2)
+    expect(resetFeature).toHaveBeenCalledOnce()
+    expect(loadFeature).toHaveBeenCalledTimes(2)
     expect(consoleError).toHaveBeenCalled()
   })
 })

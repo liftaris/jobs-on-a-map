@@ -1,3 +1,9 @@
+import {
+  jsonValueSchema,
+  type JsonInput,
+  type JsonValue,
+} from './contracts'
+
 const SEARCH_MODEL = 'openai/gpt-4o-mini'
 const SEARCH_GATEWAY_ID = 'default'
 const MAX_SEARCH_RESULTS = 10
@@ -14,14 +20,39 @@ export type SearchCandidate = {
   extract: string
 }
 
-function object(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null
+type JsonObject = { [key: string]: JsonValue }
+
+type SearchRequest = {
+  input: string
+  max_output_tokens: number
+  max_tool_calls: number
+  tools: Array<{ type: 'web_search_preview' }>
 }
 
-function canonicalHttpsUrl(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length > 2048) return null
+type SearchOptions = {
+  gateway: {
+    id: string
+    collectLog: boolean
+    requestTimeoutMs: number
+  }
+}
+
+export type SearchRunner = (
+  model: typeof SEARCH_MODEL,
+  request: SearchRequest,
+  options: SearchOptions,
+) => Promise<JsonValue>
+
+function object(value: JsonValue): value is JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function stringValue(value: JsonValue): value is string {
+  return typeof value === 'string'
+}
+
+function canonicalHttpsUrl(value: JsonValue): string | null {
+  if (!stringValue(value) || value.length > 2048) return null
   try {
     const url = new URL(value)
     if (url.protocol !== 'https:' || url.username || url.password) return null
@@ -38,8 +69,8 @@ function canonicalHttpsUrl(value: unknown): string | null {
   }
 }
 
-function boundedText(value: unknown, maximum: number): string | null {
-  if (typeof value !== 'string') return null
+function boundedText(value: JsonValue, maximum: number): string | null {
+  if (!stringValue(value)) return null
   const normalized = value.trim().replace(/\s+/g, ' ')
   if (!normalized) return null
   return normalized.slice(0, maximum)
@@ -54,20 +85,21 @@ async function evidenceId(url: string): Promise<string> {
 }
 
 function collectCitations(
-  value: unknown,
+  value: JsonValue,
   candidates: Array<{ title: string; url: string }>,
 ): void {
-  const pending: unknown[] = [value]
+  const pending: JsonValue[] = [value]
   let inspected = 0
   while (pending.length > 0 && inspected < MAX_RESPONSE_NODES) {
     const current = pending.pop()
+    if (current === undefined) continue
     inspected += 1
     if (Array.isArray(current)) {
       for (let index = current.length - 1; index >= 0; index -= 1) pending.push(current[index])
       continue
     }
-    const record = object(current)
-    if (record === null) continue
+    if (!object(current)) continue
+    const record = current
     if (record.type === 'url_citation') {
       const url = canonicalHttpsUrl(record.url)
       if (url !== null) {
@@ -80,9 +112,11 @@ function collectCitations(
   }
 }
 
-export async function parseAiGatewayWebSearchResults(value: unknown): Promise<SearchCandidate[]> {
+export async function parseAiGatewayWebSearchResults(value: JsonInput): Promise<SearchCandidate[]> {
+  const parsed = jsonValueSchema.safeParse(value)
+  if (!parsed.success) throw new Error('Web search returned no usable results')
   const citations: Array<{ title: string; url: string }> = []
-  collectCitations(value, citations)
+  collectCitations(parsed.data, citations)
   const unique = new Map<string, string>()
   for (const citation of citations) {
     if (!unique.has(citation.url)) unique.set(citation.url, citation.title)
@@ -101,12 +135,15 @@ export async function parseAiGatewayWebSearchResults(value: unknown): Promise<Se
   )
 }
 
-export async function searchWeb(ai: Ai, query: string): Promise<SearchCandidate[]> {
+export async function searchWebWithRunner(
+  run: SearchRunner,
+  query: string,
+): Promise<SearchCandidate[]> {
   const checkedQuery = query.trim()
   if (!checkedQuery || checkedQuery.length > MAX_QUERY_LENGTH) {
     throw new Error('Search query must contain between 1 and 500 characters')
   }
-  const response = await ai.run(
+  const response = await run(
     SEARCH_MODEL,
     {
       input: `Search the public web for: ${checkedQuery}\nReturn up to ten relevant source pages. Prefer original publisher pages. Cite every listed page.`,
@@ -123,4 +160,13 @@ export async function searchWeb(ai: Ai, query: string): Promise<SearchCandidate[
     },
   )
   return parseAiGatewayWebSearchResults(response)
+}
+
+export async function searchWeb(ai: Ai, query: string): Promise<SearchCandidate[]> {
+  return searchWebWithRunner(
+    async (model, request, options) => jsonValueSchema.parse(
+      await ai.run(model, request, options),
+    ),
+    query,
+  )
 }

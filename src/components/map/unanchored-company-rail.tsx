@@ -15,6 +15,10 @@ import { companyMonogram } from './company-monogram'
 
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
+type CompanyNameMarqueeStyle = CSSProperties & {
+  '--unanchored-company-name-travel': string
+}
+
 export type UnanchoredCompanyRailProps = {
   groups: CompanyWithJobs[]
   selectedCompanyId?: string
@@ -92,9 +96,9 @@ function SelectedCompanyName({
   }, [company.name])
 
   const marqueeActive = measurement.overflow && !reducedMotion
-  const marqueeStyle = {
+  const marqueeStyle: CompanyNameMarqueeStyle = {
     '--unanchored-company-name-travel': `${measurement.travel}px`,
-  } as CSSProperties
+  }
 
   return (
     <div

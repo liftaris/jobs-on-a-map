@@ -1,4 +1,4 @@
-import type { Company, Job, WorkplaceType } from '../types'
+import type { Company, Job, JsonField, ParsedJson, WorkplaceType } from '../types'
 import type { LocationOverride } from '../company-seed/types'
 import { classifyNycLocation } from './location'
 import type { AshbyBoardConfig, BoardAdapter, BoardSnapshot } from './types'
@@ -18,7 +18,7 @@ import {
 
 const PROVIDER = 'ashby'
 
-function mapWorkplaceType(value: unknown, context: string): WorkplaceType {
+function mapWorkplaceType(value: JsonField, context: string): WorkplaceType {
   const workplaceType = expectOptionalString(value, context)
   switch (workplaceType) {
     case 'OnSite':
@@ -33,7 +33,7 @@ function mapWorkplaceType(value: unknown, context: string): WorkplaceType {
 }
 
 export function parseAshbyBoard(
-  value: unknown,
+  value: ParsedJson,
   config: AshbyBoardConfig,
   company: Company,
   fetchedAt: string,
@@ -138,7 +138,7 @@ export async function fetchAshbyBoard(
     )
   }
 
-  let value: unknown
+  let value: ParsedJson
   try {
     value = await response.json()
   } catch (error) {

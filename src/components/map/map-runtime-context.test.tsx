@@ -1,34 +1,31 @@
 import { act, render, screen } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import type { APIProviderProps } from '@vis.gl/react-google-maps'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { GoogleMapsConfigResult } from '@/lib/google-maps-config'
 
-const apiProviderSpy = vi.hoisted(() => vi.fn())
+import { GoogleMapsProvider } from './google-maps-provider'
+import { JobMap, type JobMapGoogleAdapter } from './job-map'
+import { useMapRuntime } from './map-runtime-context'
 
-vi.mock('@vis.gl/react-google-maps', () => ({
-  AdvancedMarkerAnchorPoint: { BOTTOM: 'BOTTOM', CENTER: 'CENTER' },
-  ColorScheme: { LIGHT: 'LIGHT' },
-  RenderingType: { VECTOR: 'VECTOR' },
-  APIProvider: (props: {
-    apiKey: string
-    children?: ReactNode
-    libraries?: string[]
-    onError?: (error: unknown) => void
-  }) => {
-    apiProviderSpy(props)
-    return <div data-testid="api-provider">{props.children}</div>
-  },
-  Map: ({ children }: { children?: ReactNode }) => (
+let apiProviderRenderCount = 0
+let receivedApiProviderProps: APIProviderProps | undefined
+
+function TestApiProvider(props: APIProviderProps) {
+  apiProviderRenderCount += 1
+  receivedApiProviderProps = props
+  return <div data-testid="api-provider">{props.children}</div>
+}
+
+const testGoogleAdapter: JobMapGoogleAdapter = {
+  CameraController: () => null,
+  MapCanvas: ({ children }) => (
     <div data-testid="google-map">{children}</div>
   ),
-  AdvancedMarker: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-  useMap: () => null,
-}))
-
-import { GoogleMapsProvider } from './google-maps-provider'
-import { JobMap } from './job-map'
-import { useMapRuntime } from './map-runtime-context'
+  Marker: ({ children }) => <div>{children}</div>,
+  StreetViewController: () => null,
+  useViewport: () => null,
+}
 
 function RuntimeStatus() {
   const runtime = useMapRuntime()
@@ -41,7 +38,8 @@ function RuntimeStatus() {
 }
 
 beforeEach(() => {
-  apiProviderSpy.mockClear()
+  apiProviderRenderCount = 0
+  receivedApiProviderProps = undefined
 })
 
 describe('Google Maps runtime boundary', () => {
@@ -55,7 +53,7 @@ describe('Google Maps runtime boundary', () => {
     } satisfies GoogleMapsConfigResult
 
     render(
-      <GoogleMapsProvider config={config}>
+      <GoogleMapsProvider apiProvider={TestApiProvider} config={config}>
         <RuntimeStatus />
         <p>Job list survives</p>
       </GoogleMapsProvider>,
@@ -64,8 +62,9 @@ describe('Google Maps runtime boundary', () => {
     expect(screen.getByTestId('api-provider')).toBeInTheDocument()
     expect(screen.getByText('Job list survives')).toBeInTheDocument()
     expect(screen.getByText('production')).toBeInTheDocument()
-    expect(apiProviderSpy).toHaveBeenCalledWith(expect.objectContaining({ apiKey }))
-    expect(apiProviderSpy.mock.calls[0]?.[0]).not.toHaveProperty('libraries')
+    expect(apiProviderRenderCount).toBe(1)
+    expect(receivedApiProviderProps?.apiKey).toBe(apiKey)
+    expect(receivedApiProviderProps?.libraries).toBeUndefined()
     expect(screen.queryByText(apiKey)).not.toBeInTheDocument()
     expect(screen.queryByText(mapId)).not.toBeInTheDocument()
     expect(logSpy.mock.calls.flat().join(' ')).not.toContain(apiKey)
@@ -79,7 +78,7 @@ describe('Google Maps runtime boundary', () => {
     } satisfies GoogleMapsConfigResult
 
     render(
-      <GoogleMapsProvider config={config}>
+      <GoogleMapsProvider apiProvider={TestApiProvider} config={config}>
         <RuntimeStatus />
         <p>Job list survives</p>
       </GoogleMapsProvider>,
@@ -88,7 +87,7 @@ describe('Google Maps runtime boundary', () => {
     expect(screen.getByText('Job list survives')).toBeInTheDocument()
     expect(screen.getByText('test')).toBeInTheDocument()
     expect(screen.queryByTestId('api-provider')).not.toBeInTheDocument()
-    expect(apiProviderSpy).not.toHaveBeenCalled()
+    expect(apiProviderRenderCount).toBe(0)
   })
 
   it('exposes configuration errors through context while preserving children', () => {
@@ -96,7 +95,7 @@ describe('Google Maps runtime boundary', () => {
     const config = { status: 'error', error } satisfies GoogleMapsConfigResult
 
     render(
-      <GoogleMapsProvider config={config}>
+      <GoogleMapsProvider apiProvider={TestApiProvider} config={config}>
         <RuntimeStatus />
         <p>Job list survives</p>
       </GoogleMapsProvider>,
@@ -105,7 +104,7 @@ describe('Google Maps runtime boundary', () => {
     expect(screen.getByText('Job list survives')).toBeInTheDocument()
     expect(screen.getByText(`error: ${error.message}`)).toBeInTheDocument()
     expect(screen.queryByTestId('api-provider')).not.toBeInTheDocument()
-    expect(apiProviderSpy).not.toHaveBeenCalled()
+    expect(apiProviderRenderCount).toBe(0)
   })
 
   it('propagates API load failures to JobMap while preserving list children', async () => {
@@ -120,8 +119,9 @@ describe('Google Maps runtime boundary', () => {
     } satisfies GoogleMapsConfigResult
 
     render(
-      <GoogleMapsProvider config={config}>
+      <GoogleMapsProvider apiProvider={TestApiProvider} config={config}>
         <JobMap
+          googleAdapter={testGoogleAdapter}
           groups={[]}
           onSelectCompany={vi.fn()}
           onClearCompany={vi.fn()}
@@ -133,12 +133,11 @@ describe('Google Maps runtime boundary', () => {
 
     expect(screen.getByRole('status')).toHaveTextContent('Loading map…')
     expect(screen.getByTestId('google-map')).toBeInTheDocument()
-    const providerProps = apiProviderSpy.mock.calls[0]?.[0] as
-      | { onError?: (error: unknown) => void }
-      | undefined
+    const onLoadError = receivedApiProviderProps?.onError
+    if (!onLoadError) throw new Error('Test API provider did not receive an error handler')
 
     await act(async () => {
-      providerProps?.onError?.(loadError)
+      onLoadError(loadError)
     })
 
     expect(screen.queryByRole('status')).not.toBeInTheDocument()

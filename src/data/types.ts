@@ -8,6 +8,14 @@ export type AnchorKind = 'exact'
 
 export type AnchorConfidenceLevel = 1 | 2 | 3
 
+export type ParsedJson = string | number | boolean | null | ParsedJson[] | JsonRecord
+
+export type JsonRecord = {
+  [key: string]: ParsedJson
+}
+
+export type JsonField = ParsedJson | undefined
+
 export type RoleFamily =
   | 'engineering'
   | 'data-ai'

@@ -4,6 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
+import { parseFeedStream } from '../src/data/feed/validation'
+import type { ParsedJson } from '../src/data/types'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = 4187
@@ -16,6 +18,10 @@ const OMITTED_TOP_LEVEL = new Set([
   'node_modules',
   'test-results',
 ])
+
+function parseJsonLine(line: string): ParsedJson {
+  return JSON.parse(line)
+}
 
 function waitForExit(child: ChildProcess): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -153,11 +159,10 @@ async function main(): Promise<void> {
     const records = (await warm.text())
       .split('\n')
       .filter(Boolean)
-      .map((line) => JSON.parse(line) as { type: string; company?: { id?: string } })
-    const companyIds = records
-      .filter(({ type }) => type === 'company')
-      .map(({ company }) => company?.id)
-    if (companyIds.length !== 22 || new Set(companyIds).size !== 22 || records.at(-1)?.type !== 'completion') {
+      .map(parseJsonLine)
+    const parsed = parseFeedStream(records)
+    const companyIds = parsed.companies.map(({ company }) => company.id)
+    if (companyIds.length !== 22 || new Set(companyIds).size !== 22 || parsed.terminal.type !== 'completion') {
       throw new Error('Warm feed did not publish 22 distinct controlled companies and completion')
     }
     const logs = serverOutput.join('')

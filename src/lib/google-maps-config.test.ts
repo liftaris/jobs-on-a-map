@@ -1,19 +1,12 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { readGoogleMapsConfig } from './google-maps-config'
+import { describe, expect, it } from 'vitest'
+import {
+  readGoogleMapsConfig,
+  resolveGoogleMapsConfig,
+} from './google-maps-config'
 
 const missingApiKeyMessage = 'VITE_GOOGLE_MAPS_API_KEY is required to load Google Maps.'
 const missingMapIdMessage =
   'VITE_GOOGLE_MAPS_ID is required to use Advanced Markers in Google Maps.'
-
-async function importFreshGoogleMapsConfig() {
-  vi.resetModules()
-  return import('./google-maps-config')
-}
-
-afterEach(() => {
-  vi.unstubAllEnvs()
-  vi.resetModules()
-})
 
 describe('Google Maps runtime configuration', () => {
   it('reads and trims the production API key and map ID', () => {
@@ -79,15 +72,13 @@ describe('Google Maps runtime configuration', () => {
     })).toThrow(missingApiKeyMessage)
   })
 
-  it('exports a ready result when blank environment values fall back to Vite test mode', async () => {
-    vi.stubEnv('MODE', 'test')
-    vi.stubEnv('VITE_GOOGLE_MAPS_API_KEY', '')
-    vi.stubEnv('VITE_GOOGLE_MAPS_ID', '')
-    vi.stubEnv('VITE_GOOGLE_MAPS_TEST_MODE', '')
-
-    const { googleMapsConfig } = await importFreshGoogleMapsConfig()
-
-    expect(googleMapsConfig).toEqual({
+  it('resolves a ready result when blank environment values fall back to Vite test mode', () => {
+    expect(resolveGoogleMapsConfig({
+      MODE: 'test',
+      VITE_GOOGLE_MAPS_API_KEY: '',
+      VITE_GOOGLE_MAPS_ID: '',
+      VITE_GOOGLE_MAPS_TEST_MODE: '',
+    })).toEqual({
       status: 'ready',
       config: {
         apiKey: undefined,
@@ -97,13 +88,13 @@ describe('Google Maps runtime configuration', () => {
     })
   })
 
-  it('exports an error result instead of throwing during module evaluation', async () => {
-    vi.stubEnv('MODE', 'production')
-    vi.stubEnv('VITE_GOOGLE_MAPS_API_KEY', '   ')
-    vi.stubEnv('VITE_GOOGLE_MAPS_ID', '   ')
-    vi.stubEnv('VITE_GOOGLE_MAPS_TEST_MODE', '0')
-
-    const { googleMapsConfig } = await importFreshGoogleMapsConfig()
+  it('resolves an error result instead of throwing for invalid production input', () => {
+    const googleMapsConfig = resolveGoogleMapsConfig({
+      MODE: 'production',
+      VITE_GOOGLE_MAPS_API_KEY: '   ',
+      VITE_GOOGLE_MAPS_ID: '   ',
+      VITE_GOOGLE_MAPS_TEST_MODE: '0',
+    })
 
     expect(googleMapsConfig.status).toBe('error')
     if (googleMapsConfig.status === 'error') {
@@ -111,13 +102,13 @@ describe('Google Maps runtime configuration', () => {
     }
   })
 
-  it('exports a non-throwing singleton error when the production map ID is missing', async () => {
-    vi.stubEnv('MODE', 'production')
-    vi.stubEnv('VITE_GOOGLE_MAPS_API_KEY', 'test-key')
-    vi.stubEnv('VITE_GOOGLE_MAPS_ID', '   ')
-    vi.stubEnv('VITE_GOOGLE_MAPS_TEST_MODE', '0')
-
-    const { googleMapsConfig } = await importFreshGoogleMapsConfig()
+  it('resolves a non-throwing error when the production map ID is missing', () => {
+    const googleMapsConfig = resolveGoogleMapsConfig({
+      MODE: 'production',
+      VITE_GOOGLE_MAPS_API_KEY: 'test-key',
+      VITE_GOOGLE_MAPS_ID: '   ',
+      VITE_GOOGLE_MAPS_TEST_MODE: '0',
+    })
 
     expect(googleMapsConfig.status).toBe('error')
     if (googleMapsConfig.status === 'error') {

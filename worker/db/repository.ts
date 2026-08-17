@@ -64,6 +64,119 @@ export const D1_JSON_CHUNK_SIZE = 100
 const D1_MAX_BATCH_QUERIES = 50
 const D1_MAX_JSON_PARAMETER_BYTES = 1_500_000
 
+type D1Scalar = string | number | null
+type D1Row = Readonly<Record<string, D1Scalar>>
+
+type RefreshRunStateRow = D1Row & {
+  readonly state: string
+}
+
+type RefreshRunSourceStatusRow = RefreshRunStateRow & {
+  readonly source_current: number
+}
+
+type RefreshRunRow = RefreshRunStateRow & {
+  readonly id: string
+  readonly source: string
+  readonly expected_count: number
+  readonly settled_count: number
+  readonly successful_count: number
+  readonly failed_count: number
+  readonly created_at: string
+  readonly started_at: string | null
+  readonly completed_at: string | null
+  readonly published_at: string | null
+  readonly publication_key: string | null
+  readonly publication_version: number | null
+}
+
+type PublicationStateRow = D1Row & {
+  readonly current_kv_key: string | null
+  readonly current_schema_version: number | null
+  readonly current_run_id: string | null
+  readonly generated_at: string | null
+  readonly total_companies: number
+  readonly total_jobs: number
+  readonly content_generation: number
+  readonly published_generation: number
+}
+
+type PublishableJobD1Row = D1Row & {
+  readonly sequence: number
+  readonly company_id: string
+  readonly id: string
+  readonly title: string
+  readonly location_label: string
+  readonly team: string | null
+  readonly department: string | null
+  readonly workplace_type: string
+  readonly source: string
+  readonly source_url: string
+  readonly published_at: string | null
+  readonly captured_at: string
+  readonly borough: string
+  readonly location_rule_id: string
+  readonly location_rule_version: string
+  readonly role_family: string
+  readonly role_rule_id: string
+  readonly role_rule_version: string
+}
+
+type PublishedCompanyRow = D1Row & {
+  readonly sequence: number
+  readonly company_id: string
+  readonly company_name: string
+  readonly company_domain: string
+  readonly logo_path: string | null
+  readonly anchor_kind: string | null
+  readonly anchor_confidence_level: number | null
+  readonly anchor_label: string | null
+  readonly anchor_address: string | null
+  readonly anchor_borough: string | null
+  readonly anchor_latitude: number | null
+  readonly anchor_longitude: number | null
+  readonly anchor_reviewed_at: string | null
+  readonly last_good_run_id: string
+  readonly last_good_provider: string
+  readonly last_good_board_id: string
+  readonly last_good_fetched_at: string
+}
+
+type ColdBoardD1Row = D1Row & {
+  readonly company_id: string
+  readonly sequence: number
+  readonly provider: string
+  readonly board_id: string
+  readonly state: string
+  readonly fetched_at: string | null
+  readonly job_count: number | null
+  readonly error_code: string | null
+  readonly error_message: string | null
+}
+
+type RefreshQueueOutboxD1Row = D1Row & {
+  readonly company_id: string
+  readonly sequence: number
+  readonly provider: string
+  readonly board_id: string
+}
+
+type BoardRunConsumerClaimRow = D1Row & {
+  readonly board_state: string
+  readonly lease_expires_at: string | null
+  readonly provider: string
+  readonly board_id: string
+  readonly company_revision: number
+  readonly source_revision: number
+  readonly refresh_state: string
+  readonly current_company_status: string | null
+  readonly current_company_revision: number | null
+  readonly current_source_status: string | null
+  readonly current_source_revision: number | null
+  readonly current_provider: string | null
+  readonly current_board_id: string | null
+}
+
 function serializeD1Chunks<T>(
   values: readonly T[],
   statementsPerChunk: number,
@@ -84,47 +197,55 @@ function serializeD1Chunks<T>(
   return chunks
 }
 
-function field(row: Record<string, unknown>, name: string): unknown {
+function field(row: D1Row, name: string): D1Scalar {
   return row[name]
 }
 
-function stringField(row: Record<string, unknown>, name: string): string {
+function isStringField(value: D1Scalar): value is string {
+  return typeof value === 'string'
+}
+
+function isFiniteNumberField(value: D1Scalar): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function isIntegerField(value: D1Scalar): value is number {
+  return typeof value === 'number' && Number.isInteger(value)
+}
+
+function stringField(row: D1Row, name: string): string {
   const value = field(row, name)
-  if (typeof value !== 'string') throw new Error(`Expected ${name} to be a string`)
+  if (!isStringField(value)) throw new Error(`Expected ${name} to be a string`)
   return value
 }
 
-function nullableStringField(row: Record<string, unknown>, name: string): string | null {
+function nullableStringField(row: D1Row, name: string): string | null {
   const value = field(row, name)
   if (value === null) return null
-  if (typeof value !== 'string') throw new Error(`Expected ${name} to be a string or null`)
+  if (!isStringField(value)) throw new Error(`Expected ${name} to be a string or null`)
   return value
 }
 
-function numberField(row: Record<string, unknown>, name: string): number {
+function numberField(row: D1Row, name: string): number {
   const value = field(row, name)
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`Expected ${name} to be a finite number`)
-  }
+  if (!isFiniteNumberField(value)) throw new Error(`Expected ${name} to be a finite number`)
   return value
 }
 
-function integerField(row: Record<string, unknown>, name: string): number {
+function integerField(row: D1Row, name: string): number {
   const value = numberField(row, name)
   if (!Number.isInteger(value)) throw new Error(`Expected ${name} to be an integer`)
   return value
 }
 
-function nullableIntegerField(row: Record<string, unknown>, name: string): number | null {
+function nullableIntegerField(row: D1Row, name: string): number | null {
   const value = field(row, name)
   if (value === null) return null
-  if (typeof value !== 'number' || !Number.isInteger(value)) {
-    throw new Error(`Expected ${name} to be an integer or null`)
-  }
+  if (!isIntegerField(value)) throw new Error(`Expected ${name} to be an integer or null`)
   return value
 }
 
-function confidenceLevelField(row: Record<string, unknown>, name: string): 1 | 2 | 3 {
+function confidenceLevelField(row: D1Row, name: string): 1 | 2 | 3 {
   const value = integerField(row, name)
   if (value !== 1 && value !== 2 && value !== 3) {
     throw new Error(`Expected ${name} to be 1, 2, or 3`)
@@ -133,7 +254,7 @@ function confidenceLevelField(row: Record<string, unknown>, name: string): 1 | 2
 }
 
 function enumValue<T extends string>(
-  row: Record<string, unknown>,
+  row: D1Row,
   name: string,
   allowed: readonly T[],
 ): T {
@@ -144,7 +265,7 @@ function enumValue<T extends string>(
   throw new Error(`Unexpected ${name}: ${value}`)
 }
 
-function mapRefreshRun(row: Record<string, unknown>): RefreshRun {
+function mapRefreshRun(row: RefreshRunRow): RefreshRun {
   return {
     id: stringField(row, 'id'),
     source: enumValue<RefreshSource>(row, 'source', REFRESH_SOURCES),
@@ -162,7 +283,7 @@ function mapRefreshRun(row: Record<string, unknown>): RefreshRun {
   }
 }
 
-function mapPublicationState(row: Record<string, unknown>): PublicationState {
+function mapPublicationState(row: PublicationStateRow): PublicationState {
   return {
     key: nullableStringField(row, 'current_kv_key'),
     schemaVersion: nullableIntegerField(row, 'current_schema_version'),
@@ -175,7 +296,7 @@ function mapPublicationState(row: Record<string, unknown>): PublicationState {
   }
 }
 
-function mapPublishableJob(row: Record<string, unknown>): PublishableJobRow {
+function mapPublishableJob(row: PublishableJobD1Row): PublishableJobRow {
   return {
     sequence: integerField(row, 'sequence'),
     companyId: stringField(row, 'company_id'),
@@ -198,7 +319,7 @@ function mapPublishableJob(row: Record<string, unknown>): PublishableJobRow {
   }
 }
 
-function mapCompanyOfficeAddress(row: Record<string, unknown>): CompanyOfficeAddress {
+function mapCompanyOfficeAddress(row: PublishedCompanyRow): CompanyOfficeAddress {
   const base = {
     label: stringField(row, 'anchor_label'),
     confidenceLevel: confidenceLevelField(row, 'anchor_confidence_level'),
@@ -214,7 +335,7 @@ function mapCompanyOfficeAddress(row: Record<string, unknown>): CompanyOfficeAdd
   }
 }
 
-function mapCompanyOffice(row: Record<string, unknown>): CompanyOffice {
+function mapCompanyOffice(row: PublishedCompanyRow): CompanyOffice {
   return {
     ...mapCompanyOfficeAddress(row),
     borough: enumValue<NycBorough>(row, 'anchor_borough', BOROUGHS),
@@ -223,7 +344,7 @@ function mapCompanyOffice(row: Record<string, unknown>): CompanyOffice {
   }
 }
 
-function mapColdBoard(row: Record<string, unknown>): ColdBoardProgress {
+function mapColdBoard(row: ColdBoardD1Row): ColdBoardProgress {
   return {
     companyId: stringField(row, 'company_id'),
     sequence: integerField(row, 'sequence'),
@@ -237,7 +358,7 @@ function mapColdBoard(row: Record<string, unknown>): ColdBoardProgress {
   }
 }
 
-function mapRefreshQueueOutboxRow(row: Record<string, unknown>): RefreshQueueOutboxRow {
+function mapRefreshQueueOutboxRow(row: RefreshQueueOutboxD1Row): RefreshQueueOutboxRow {
   return {
     companyId: stringField(row, 'company_id'),
     sequence: integerField(row, 'sequence'),
@@ -433,7 +554,7 @@ export async function readRefreshRunState(
   runId: string,
 ): Promise<RefreshRunState | null> {
   assertText(runId, 'runId')
-  const row = await db.prepare('SELECT state FROM refresh_runs WHERE id = ?').bind(runId).first()
+  const row = await db.prepare('SELECT state FROM refresh_runs WHERE id = ?').bind(runId).first<RefreshRunStateRow>()
   return row === null ? null : enumValue(row, 'state', REFRESH_STATES)
 }
 
@@ -450,7 +571,7 @@ export async function readRefreshRunSourceStatus(
        WHERE refresh.id = ?`,
     )
     .bind(runId)
-    .first()
+    .first<RefreshRunSourceStatusRow>()
   if (row === null) return null
   return {
     state: enumValue(row, 'state', REFRESH_STATES),
@@ -467,7 +588,7 @@ async function readActiveRun(db: D1Database): Promise<RefreshRun | null> {
        ORDER BY created_at, id
        LIMIT 1`,
     )
-    .first()
+    .first<RefreshRunRow>()
   return row === null ? null : mapRefreshRun(row)
 }
 
@@ -550,16 +671,16 @@ export async function reserveRefreshRun(
     )
   }
 
-  let results: D1Result[]
+  let results: D1Result<RefreshRunRow>[]
   try {
-    results = await db.batch(statements)
+    results = await db.batch<RefreshRunRow>(statements)
   } catch (error) {
     const winner = await readActiveRun(db)
     if (winner !== null) return { run: winner, created: false }
     throw error
   }
 
-  const created = results[0]?.results[0] as Record<string, unknown> | undefined
+  const created = results[0]?.results[0]
   if (created === undefined) {
     throw new Error(`Refresh run ${id} was not created`)
   }
@@ -660,7 +781,7 @@ export async function listUnsentRefreshQueueOutbox(
        LIMIT ?`,
     )
     .bind(runId, claimToken, limit)
-    .all()
+    .all<RefreshQueueOutboxD1Row>()
   return result.results.map(mapRefreshQueueOutboxRow)
 }
 
@@ -847,7 +968,7 @@ export async function claimBoardRunForConsumer(
   const provider = employer.board.provider
   const employerBoardId = boardId(employer)
   const leaseExpiresAt = new Date(Date.parse(now) + leaseMilliseconds).toISOString()
-  const results = await db.batch([
+  const results = await db.batch<BoardRunConsumerClaimRow>([
     db
       .prepare(
         `UPDATE board_runs
@@ -918,7 +1039,7 @@ export async function claimBoardRunForConsumer(
   ])
   if (results[0]?.meta.changes === 1) return { status: 'claimed', token, leaseExpiresAt }
 
-  const row = results[1]?.results[0] as Record<string, unknown> | undefined
+  const row = results[1]?.results[0]
   if (row === undefined) return { status: 'missing' }
   const refreshState = enumValue(row, 'refresh_state', REFRESH_STATES)
   if (refreshState !== 'queued' && refreshState !== 'running') return { status: 'terminal' }
@@ -982,7 +1103,7 @@ export async function cancelRefreshRunForSourceDrift(
 ): Promise<SourceDriftCancellationResult> {
   assertText(runId, 'runId')
   assertTimestamp(now, 'now')
-  const results = await db.batch([
+  const results = await db.batch<RefreshRunStateRow>([
     db
       .prepare(
         `UPDATE board_runs
@@ -1056,7 +1177,7 @@ export async function cancelRefreshRunForSourceDrift(
   ])
 
   if (results[3]?.meta.changes === 1) return { status: 'cancelled' }
-  const row = results[4]?.results[0] as Record<string, unknown> | undefined
+  const row = results[4]?.results[0]
   if (row === undefined) return { status: 'missing' }
   const state = enumValue(row, 'state', REFRESH_STATES)
   if (state === 'queued' || state === 'running' || state === 'finalizing') {
@@ -1545,7 +1666,7 @@ export async function listPublishableJobs(db: D1Database): Promise<PublishableJo
          AND job.role_eligible = 1
        ORDER BY sequence, board.company_id, job.title COLLATE NOCASE, job.id`,
     )
-    .all()
+    .all<PublishableJobD1Row>()
   return result.results.map(mapPublishableJob)
 }
 
@@ -1586,7 +1707,7 @@ export async function listPublishedCompanies(
          ORDER BY sequence, board.company_id`,
       )
       .bind(runId)
-      .all(),
+      .all<PublishedCompanyRow>(),
     listPublishableJobs(db),
   ])
   const jobsByCompany = new Map<string, PublishableJobRow[]>()
@@ -1597,21 +1718,21 @@ export async function listPublishedCompanies(
     const companyId = stringField(row, 'company_id')
     const lastGoodRunId = stringField(row, 'last_good_run_id')
     const anchorKind = nullableStringField(row, 'anchor_kind')
+    const logoPath = nullableStringField(row, 'logo_path')
+    const company: PublishedCompanyData['company'] = {
+      id: companyId,
+      name: stringField(row, 'company_name'),
+      domain: stringField(row, 'company_domain'),
+      location: anchorKind === null
+        ? { state: 'unanchored' }
+        : nullableStringField(row, 'anchor_borough') === null
+          ? { state: 'unanchored', office: mapCompanyOfficeAddress(row) }
+          : { state: 'anchored', office: mapCompanyOffice(row) },
+    }
+    if (logoPath !== null) company.logoPath = logoPath
     return {
       sequence: integerField(row, 'sequence'),
-      company: {
-        id: companyId,
-        name: stringField(row, 'company_name'),
-        domain: stringField(row, 'company_domain'),
-        ...(nullableStringField(row, 'logo_path') === null
-          ? {}
-          : { logoPath: stringField(row, 'logo_path') }),
-        location: anchorKind === null
-          ? { state: 'unanchored' }
-          : nullableStringField(row, 'anchor_borough') === null
-            ? { state: 'unanchored', office: mapCompanyOfficeAddress(row) }
-            : { state: 'anchored', office: mapCompanyOffice(row) },
-      },
+      company,
       source: {
         provider: enumValue(row, 'last_good_provider', BOARD_PROVIDERS),
         boardId: stringField(row, 'last_good_board_id'),
@@ -1635,7 +1756,7 @@ export async function readColdProgress(
     throw new Error('limit must be an integer between 1 and 100')
   }
 
-  const runRowPromise = db.prepare('SELECT * FROM refresh_runs WHERE id = ?').bind(runId).first()
+  const runRowPromise = db.prepare('SELECT * FROM refresh_runs WHERE id = ?').bind(runId).first<RefreshRunRow>()
   const boardRowsPromise = db
     .prepare(
       `SELECT company_id, sequence, provider, board_id, state,
@@ -1647,7 +1768,7 @@ export async function readColdProgress(
        LIMIT ?`,
     )
     .bind(runId, afterSequence, limit + 1)
-    .all()
+    .all<ColdBoardD1Row>()
   const [runRow, result] = await Promise.all([runRowPromise, boardRowsPromise])
   if (runRow === null) return null
   const boards: ColdBoardProgress[] = []
@@ -1673,7 +1794,7 @@ export async function readPublicationState(db: D1Database): Promise<PublicationS
        FROM publication_state
        WHERE singleton_id = 1`,
     )
-    .first()
+    .first<PublicationStateRow>()
   if (row === null) {
     return {
       key: null,

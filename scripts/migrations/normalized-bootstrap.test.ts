@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 
 import companySeed from '../../data/companies.json' with { type: 'json' }
 import { buildCompanyBootstrapSql } from '../bootstrap-companies-sql'
@@ -15,6 +16,8 @@ const FORBIDDEN_SCHEMA_TERMS = [
   'officePlaceId',
 ]
 
+const schemaRowSchema = z.object({ sql: z.string() })
+
 function database(): DatabaseSync {
   const db = new DatabaseSync(':memory:')
   db.exec(readFileSync('migrations/0001_job_feed.sql', 'utf8'))
@@ -22,9 +25,10 @@ function database(): DatabaseSync {
 }
 
 function schemaSql(db: DatabaseSync): string {
-  return db
+  const row = db
     .prepare("SELECT COALESCE(group_concat(sql, '\n'), '') AS sql FROM sqlite_schema")
-    .get()!.sql as string
+    .get()
+  return schemaRowSchema.parse(row).sql
 }
 
 describe('normalized company bootstrap schema', () => {

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   parseAiGatewayWebSearchResults,
-  searchWeb,
+  searchWebWithRunner,
+  type SearchRunner,
 } from './search'
 
 const rawSearchResults = {
@@ -61,10 +62,9 @@ describe('parseAiGatewayWebSearchResults', () => {
 
 describe('searchWeb', () => {
   it('calls OpenAI native web search through AI Gateway and returns cited candidates', async () => {
-    const run = vi.fn(async () => rawSearchResults)
-    const ai = { run } as unknown as Ai
+    const run = vi.fn<SearchRunner>(async () => rawSearchResults)
 
-    const results = await searchWeb(ai, 'Example Systems New York office address')
+    const results = await searchWebWithRunner(run, 'Example Systems New York office address')
     expect(results).toHaveLength(1)
     expect(run).toHaveBeenCalledWith(
       'openai/gpt-4o-mini',
@@ -84,8 +84,8 @@ describe('searchWeb', () => {
   })
 
   it.each(['', 'x'.repeat(501)])('rejects an invalid query before provider I/O', async (query) => {
-    const run = vi.fn()
-    await expect(searchWeb({ run } as unknown as Ai, query)).rejects.toThrow('between 1 and 500')
+    const run = vi.fn<SearchRunner>()
+    await expect(searchWebWithRunner(run, query)).rejects.toThrow('between 1 and 500')
     expect(run).not.toHaveBeenCalled()
   })
 })

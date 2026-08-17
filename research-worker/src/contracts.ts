@@ -1,5 +1,19 @@
 import { z } from 'zod'
 
+export const jsonValueSchema = z.json()
+export type JsonValue = z.infer<typeof jsonValueSchema>
+export type JsonInput =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly JsonInput[]
+  | { readonly [key: string]: JsonInput | undefined }
+
+export type ResearchHealthResult = {
+  status: 'ready'
+}
+
 const canonicalDomainPattern = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const caseIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 const evidenceIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/

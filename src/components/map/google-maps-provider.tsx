@@ -1,5 +1,10 @@
-import { APIProvider } from '@vis.gl/react-google-maps'
-import { useCallback, useState, type PropsWithChildren } from 'react'
+import { APIProvider, type APIProviderProps } from '@vis.gl/react-google-maps'
+import {
+  useCallback,
+  useState,
+  type ComponentType,
+  type PropsWithChildren,
+} from 'react'
 
 import {
   googleMapsConfig,
@@ -12,6 +17,7 @@ import {
 } from './map-runtime-context'
 
 type GoogleMapsProviderProps = PropsWithChildren<{
+  apiProvider?: ComponentType<APIProviderProps>
   config?: GoogleMapsConfigResult
 }>
 
@@ -20,19 +26,27 @@ type GoogleMapsProductionRuntimeConfig = Extract<
   { testMode: false }
 >
 
-function normalizeGoogleMapsLoadError(error: unknown): Error {
-  if (error instanceof Error) return error
-  if (typeof error === 'string' && error.trim()) return new Error(error.trim())
+function isNonBlankString(cause: unknown): cause is string {
+  return typeof cause === 'string' && cause.trim().length > 0
+}
+
+function normalizeGoogleMapsLoadError(cause: unknown): Error {
+  if (cause instanceof Error) return cause
+  if (isNonBlankString(cause)) return new Error(cause.trim())
   return new Error('Google Maps failed to load.')
 }
 
 function ProductionGoogleMapsProvider({
   children,
   config,
-}: PropsWithChildren<{ config: GoogleMapsProductionRuntimeConfig }>) {
+  provider: Provider,
+}: PropsWithChildren<{
+  config: GoogleMapsProductionRuntimeConfig
+  provider: ComponentType<APIProviderProps>
+}>) {
   const [loadError, setLoadError] = useState<Error>()
-  const handleLoadError = useCallback((error: unknown) => {
-    setLoadError(normalizeGoogleMapsLoadError(error))
+  const handleLoadError = useCallback((cause: unknown) => {
+    setLoadError(normalizeGoogleMapsLoadError(cause))
   }, [])
   const runtime: MapRuntimeContextValue = loadError
     ? { status: 'error', testMode: false, error: loadError }
@@ -40,17 +54,18 @@ function ProductionGoogleMapsProvider({
 
   return (
     <MapRuntimeContext value={runtime}>
-      <APIProvider
+      <Provider
         apiKey={config.apiKey}
         onError={handleLoadError}
       >
         {children}
-      </APIProvider>
+      </Provider>
     </MapRuntimeContext>
   )
 }
 
 export function GoogleMapsProvider({
+  apiProvider = APIProvider,
   children,
   config = googleMapsConfig,
 }: GoogleMapsProviderProps) {
@@ -74,7 +89,7 @@ export function GoogleMapsProvider({
   }
 
   return (
-    <ProductionGoogleMapsProvider config={config.config}>
+    <ProductionGoogleMapsProvider config={config.config} provider={apiProvider}>
       {children}
     </ProductionGoogleMapsProvider>
   )

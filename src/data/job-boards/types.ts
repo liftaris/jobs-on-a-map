@@ -1,4 +1,4 @@
-import type { BoardConfig, Company, Job } from '../types'
+import type { BoardConfig, Company, Job, ParsedJson } from '../types'
 import type { LocationOverride } from '../company-seed/types'
 
 export type BoardProvider = BoardConfig['provider']
@@ -16,7 +16,7 @@ export type BoardSnapshot = {
 }
 
 export type BoardParser<C extends BoardConfig> = (
-  value: unknown,
+  value: ParsedJson,
   config: C,
   company: Company,
   fetchedAt: string,

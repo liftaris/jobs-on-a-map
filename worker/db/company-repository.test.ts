@@ -390,6 +390,28 @@ describe('D1 dynamic company repository', () => {
     })
   })
 
+  it('rejects persisted source configuration that is not a JSON object', async () => {
+    const { company } = await resolve('fake-a', 'source-1', 'Configured', null, 'company-configured')
+    await upsertCompanySource(env.DB, {
+      companyId: company.id,
+      adapterId: 'greenhouse',
+      sourceKey: 'configured-board',
+      sourceConfig: { boardToken: 'configured-board' },
+      observedAt: T0,
+    })
+    await env.DB
+      .prepare(
+        `UPDATE company_sources
+         SET source_config_json = '[]'
+         WHERE adapter_id = 'greenhouse' AND source_key = 'configured-board'`,
+      )
+      .run()
+
+    await expect(getCompanySource(env.DB, 'greenhouse', 'configured-board')).rejects.toThrow(
+      /must contain a JSON object/,
+    )
+  })
+
   it('uses revision guards for suppression changes', async () => {
     const { company } = await resolve('fake-a', 'source-1', 'Suppressible', null, 'company-suppressible')
 

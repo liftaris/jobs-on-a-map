@@ -1,18 +1,20 @@
-import type { BoardConfig, Company } from '../types'
+import type { BoardConfig, Company, ParsedJson } from '../types'
 import type { LocationOverride } from '../company-seed/types'
 import { ashbyAdapter } from './ashby'
 import { greenhouseAdapter } from './greenhouse'
 import { leverAdapter } from './lever'
 import type { BoardSnapshot } from './types'
 
+export type BoardIdentity = {
+  boardId: string
+  cacheKey: string
+}
+
 function assertNever(value: never): never {
   throw new Error(`Unsupported job-board config: ${JSON.stringify(value)}`)
 }
 
-export function getBoardIdentity(config: BoardConfig): {
-  boardId: string
-  cacheKey: string
-} {
+export function getBoardIdentity(config: BoardConfig): BoardIdentity {
   switch (config.provider) {
     case 'greenhouse':
       return {
@@ -35,7 +37,7 @@ export function getBoardIdentity(config: BoardConfig): {
 }
 
 export function parseBoard(
-  value: unknown,
+  value: ParsedJson,
   config: BoardConfig,
   company: Company,
   fetchedAt: string,

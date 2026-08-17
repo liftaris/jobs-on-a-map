@@ -10,6 +10,7 @@ import type {
   JobSource,
   Company,
   CompanyOfficeAddress,
+  JsonRecord,
   NycBorough,
   RoleFamily,
   WorkplaceType,
@@ -43,11 +44,13 @@ export type CompanySourceAlias = {
 
 export type CompanySourceStatus = 'active' | 'disabled'
 
+export type CompanySourceConfig = JsonRecord
+
 export type CompanySource = {
   companyId: string
   adapterId: string
   sourceKey: string
-  sourceConfig: Record<string, unknown>
+  sourceConfig: CompanySourceConfig
   status: CompanySourceStatus
   firstSeenAt: string
   lastSeenAt: string

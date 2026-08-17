@@ -82,17 +82,14 @@ function compareText(left: string, right: string): number {
 }
 
 function publishedJob(row: PublishableJobRow): PublishedJob {
-  return {
+  const job: PublishedJob = {
     id: row.id,
     companyId: row.companyId,
     title: row.title,
     locationLabel: row.locationLabel,
-    ...(row.team === null ? {} : { team: row.team }),
-    ...(row.department === null ? {} : { department: row.department }),
     workplaceType: row.workplaceType,
     source: row.source,
     sourceUrl: row.sourceUrl,
-    ...(row.publishedAt === null ? {} : { publishedAt: row.publishedAt }),
     capturedAt: row.capturedAt,
     borough: row.borough,
     locationRuleId: row.locationRuleId,
@@ -101,6 +98,10 @@ function publishedJob(row: PublishableJobRow): PublishedJob {
     roleRuleId: row.roleRuleId,
     roleRuleVersion: row.roleRuleVersion,
   }
+  if (row.team !== null) job.team = row.team
+  if (row.department !== null) job.department = row.department
+  if (row.publishedAt !== null) job.publishedAt = row.publishedAt
+  return job
 }
 
 export function companyRecord(value: PublishedCompanyData): CompanyEnvelope {

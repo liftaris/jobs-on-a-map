@@ -14,6 +14,10 @@ import { handleOfficeAnchorResearchRequest } from './research/routes'
 import { startRefreshRun } from './refresh/run'
 import type { RefreshQueueMessage } from './refresh/message'
 
+type WorkerEnvironment = Env & OfficeAnchorResearchEnvironment & {
+  OFFICE_ANCHOR_RESEARCH_TOKEN?: string
+}
+
 export default {
   fetch(request, env) {
     const { pathname } = new URL(request.url)
@@ -31,10 +35,7 @@ export default {
     }
 
     if (pathname.startsWith('/api/local/office-anchor-research/')) {
-      return handleOfficeAnchorResearchRequest(
-        request,
-        env as Env & OfficeAnchorResearchEnvironment & { OFFICE_ANCHOR_RESEARCH_TOKEN?: string },
-      )
+      return handleOfficeAnchorResearchRequest(request, env)
     }
 
     if (pathname.startsWith('/api/')) {
@@ -60,7 +61,7 @@ export default {
     context.waitUntil(startRefreshRun(env, 'scheduled').then(() => undefined))
     context.waitUntil(startRefreshForPublicationDebt(env, 'scheduled').then(() => undefined))
     context.waitUntil(
-      reconcileOfficeAnchorResearchRuns(env as Env & OfficeAnchorResearchEnvironment).then(() => undefined),
+      reconcileOfficeAnchorResearchRuns(env).then(() => undefined),
     )
   },
-} satisfies ExportedHandler<Env, RefreshQueueMessage>
+} satisfies ExportedHandler<WorkerEnvironment, RefreshQueueMessage>

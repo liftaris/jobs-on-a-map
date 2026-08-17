@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { FEED_SCHEMA_VERSION } from './protocol'
+import type { AnchoredCompany, PublishedJob } from '../types'
+import {
+  FEED_SCHEMA_VERSION,
+  type CompanyEnvelope,
+  type FeedCompletion,
+  type FeedErrorRecord,
+  type FeedHeader,
+  type FeedRecord,
+} from './protocol'
 import { assertFeedRecord, assertFeedStream } from './validation'
 
-function company() {
+type AnchoredCompanyEnvelope = CompanyEnvelope & {
+  company: AnchoredCompany
+}
+
+function company(): AnchoredCompany {
   return {
     id: 'synthetic-labs',
     name: 'Synthetic Labs',
@@ -24,7 +36,7 @@ function company() {
   }
 }
 
-function publishedJob(id = 'greenhouse:synthetic-labs:job-1') {
+function publishedJob(id = 'greenhouse:synthetic-labs:job-1'): PublishedJob {
   return {
     id,
     companyId: 'synthetic-labs',
@@ -44,7 +56,7 @@ function publishedJob(id = 'greenhouse:synthetic-labs:job-1') {
   }
 }
 
-function header() {
+function header(): FeedHeader {
   return {
     type: 'feed',
     schemaVersion: FEED_SCHEMA_VERSION,
@@ -54,7 +66,7 @@ function header() {
   }
 }
 
-function companyRecord(sequence = 1) {
+function companyRecord(sequence = 1): AnchoredCompanyEnvelope {
   return {
     type: 'company',
     schemaVersion: FEED_SCHEMA_VERSION,
@@ -71,7 +83,7 @@ function companyRecord(sequence = 1) {
   }
 }
 
-function completion(companyCount = 1, errorCount = 0) {
+function completion(companyCount = 1, errorCount = 0): FeedCompletion {
   return {
     type: 'completion',
     schemaVersion: FEED_SCHEMA_VERSION,
@@ -81,7 +93,7 @@ function completion(companyCount = 1, errorCount = 0) {
   }
 }
 
-function errorRecord(sequence = 2) {
+function errorRecord(sequence = 2): FeedErrorRecord {
   return {
     type: 'error',
     schemaVersion: FEED_SCHEMA_VERSION,
@@ -98,14 +110,14 @@ describe('NDJSON feed validation', () => {
   })
 
   it('accepts a complete self-contained stream and each standalone record', () => {
-    const records = [header(), companyRecord(), completion()]
+    const records: FeedRecord[] = [header(), companyRecord(), completion()]
 
     for (const record of records) expect(assertFeedRecord(record)).toBe(record)
     expect(() => assertFeedStream(records)).not.toThrow()
   })
 
   it('supports a cold partial stream with a sanitized error and continuation cursor', () => {
-    const records = [
+    const records: FeedRecord[] = [
       { ...header(), status: 'partial' },
       companyRecord(),
       errorRecord(),
@@ -117,33 +129,40 @@ describe('NDJSON feed validation', () => {
 
   it('accepts anchored companies with an omitted domain', () => {
     const record = companyRecord()
-    delete (record.company as { domain?: string }).domain
+    delete record.company.domain
 
     expect(() => assertFeedRecord(record)).not.toThrow()
   })
 
   it('accepts unanchored companies without domain, logo, board, or office fields', () => {
-    const record = companyRecord()
-    record.company = {
-      id: 'unanchored-labs',
-      name: 'Unanchored Labs',
-      location: { state: 'unanchored' },
-    } as typeof record.company
-    record.jobs = [{ ...publishedJob(), companyId: 'unanchored-labs' }]
+    const record: CompanyEnvelope = {
+      ...companyRecord(),
+      company: {
+        id: 'unanchored-labs',
+        name: 'Unanchored Labs',
+        location: { state: 'unanchored' },
+      },
+      jobs: [{ ...publishedJob(), companyId: 'unanchored-labs' }],
+    }
 
     expect(() => assertFeedStream([header(), record, completion()])).not.toThrow()
   })
 
   it('accepts addressed unanchored companies without placement', () => {
-    const record = companyRecord()
-    ;(record.company as { location: unknown }).location = {
-      state: 'unanchored',
-      office: {
-        kind: 'exact',
-        confidenceLevel: 2,
-        label: 'New York office',
-        address: '10 Test Street, Brooklyn, NY 11201',
-        evidenceDate: '2026-08-07',
+    const record: CompanyEnvelope = {
+      ...companyRecord(),
+      company: {
+        ...company(),
+        location: {
+          state: 'unanchored',
+          office: {
+            kind: 'exact',
+            confidenceLevel: 2,
+            label: 'New York office',
+            address: '10 Test Street, Brooklyn, NY 11201',
+            evidenceDate: '2026-08-07',
+          },
+        },
       },
     }
 

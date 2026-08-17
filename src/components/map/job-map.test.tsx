@@ -1,114 +1,87 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render as renderWithTestingLibrary,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AnchoredCompany, AnchoredCompanyWithJobs, Job } from '@/data/types'
-import type { MapRuntimeContextValue } from './map-runtime-context'
+import {
+  JobMap,
+  type GoogleMapCanvasProps,
+  type GoogleMapMarkerProps,
+  type GoogleMapViewport,
+  type JobMapGoogleAdapter,
+} from './job-map'
+import type { GoogleProjectionOverlay } from './google-projection-overlay'
+import {
+  MapRuntimeContext,
+  type MapRuntimeContextValue,
+} from './map-runtime-context'
+import { OfficeViewProvider, useOfficeViewActions } from './office-view-context'
+import type { StreetViewControllerProps } from './street-view-controller'
 
-const googleMockState = vi.hoisted(() => {
-  const panTo = vi.fn()
-  const moveCamera = vi.fn()
-  const mapDiv = { clientWidth: 800, clientHeight: 600 }
-  return {
-    runtime: { status: 'ready', testMode: true } as MapRuntimeContextValue,
-    mapProps: undefined as
-      | {
-          children?: ReactNode
-          colorScheme?: string
-          mapId?: string
-          onIdle?: () => void
-          reuseMaps?: boolean
-        }
-      | undefined,
-    mapRenderCount: 0,
-    advancedMarkerProps: [] as Array<{
-      children?: ReactNode
-      clickable?: boolean
-      onClick?: () => void
-      onKeyDown?: () => void
-      onKeyUp?: () => void
-      position: { lat: number; lng: number }
-      zIndex?: number
-    }>,
-    hideEasternMarkers: false,
-    mapDiv,
-    resizeCallbacks: [] as ResizeObserverCallback[],
-    panTo,
-    moveCamera,
-    zoom: 13,
-    map: {
-      getDiv: () => mapDiv,
-      getZoom: () => googleMockState.zoom,
-      panTo,
-      moveCamera,
-    },
-    streetViewControllerProps: undefined as
-      | {
-          active: boolean
-          companyId?: string
-          officePosition?: { lat: number; lng: number }
-          onError: (error?: Error) => void
-        }
-      | undefined,
-    detachOverlay: vi.fn(),
+class GoogleMapHarness {
+  runtime: MapRuntimeContextValue = { status: 'ready', testMode: true }
+  mapProps?: GoogleMapCanvasProps
+  markerProps: GoogleMapMarkerProps[] = []
+  mapRenderCount = 0
+  hideEasternMarkers = false
+  width = 800
+  height = 600
+  zoom: number | undefined = 13
+  streetViewControllerProps?: StreetViewControllerProps
+  readonly detachOverlay = vi.fn()
+  readonly resizeCallbacks = new Set<() => void>()
+  readonly viewport: GoogleMapViewport
+  readonly adapter: JobMapGoogleAdapter
+
+  constructor() {
+    this.viewport = createGoogleMapViewport(this)
+    this.adapter = createGoogleMapAdapter(this)
   }
-})
 
-vi.mock('./map-runtime-context', () => ({
-  useMapRuntime: () => googleMockState.runtime,
-}))
+  createProjectionOverlay(): GoogleProjectionOverlay {
+    return {
+      project: ({ lat, lng }) => ({
+        x: this.hideEasternMarkers && lng > -73.985 ? 1_200 : (lng + 74.1) * 4_000,
+        y: (40.9 - lat) * 2_500,
+      }),
+      detach: this.detachOverlay,
+    }
+  }
 
-vi.mock('./google-projection-overlay', () => ({
-  createGoogleProjectionOverlay: vi.fn(() => ({
-    project: ({ lat, lng }: { lat: number; lng: number }) => ({
-      x: googleMockState.hideEasternMarkers && lng > -73.985 ? 1_200 : (lng + 74.1) * 4_000,
-      y: (40.9 - lat) * 2_500,
-    }),
-    detach: googleMockState.detachOverlay,
-  })),
-}))
+  resize(width: number, height: number) {
+    this.width = width
+    this.height = height
+    for (const callback of this.resizeCallbacks) callback()
+  }
+}
 
-vi.mock('./street-view-controller', () => ({
-  StreetViewController: (props: NonNullable<typeof googleMockState.streetViewControllerProps>) => {
-    googleMockState.streetViewControllerProps = props
-    return null
-  },
-}))
+function createGoogleMapViewport(harness: GoogleMapHarness): GoogleMapViewport {
+  return {
+    createProjectionOverlay: () => harness.createProjectionOverlay(),
+    getSize: () => ({ width: harness.width, height: harness.height }),
+    getZoom: () => harness.zoom,
+    subscribeToResize: (callback) => {
+      harness.resizeCallbacks.add(callback)
+      return () => harness.resizeCallbacks.delete(callback)
+    },
+  }
+}
 
-vi.mock('@vis.gl/react-google-maps', () => ({
-  AdvancedMarkerAnchorPoint: { BOTTOM: 'BOTTOM', CENTER: 'CENTER' },
-  ColorScheme: { LIGHT: 'LIGHT' },
-  RenderingType: { VECTOR: 'VECTOR' },
-  Map: (props: {
-    children?: ReactNode
-    colorScheme?: string
-    mapId?: string
-    onIdle?: () => void
-    reuseMaps?: boolean
-  }) => {
-    googleMockState.mapProps = props
-    googleMockState.mapRenderCount += 1
+function createGoogleMapAdapter(harness: GoogleMapHarness): JobMapGoogleAdapter {
+  const MapCanvas = (props: GoogleMapCanvasProps) => {
+    harness.mapProps = props
+    harness.mapRenderCount += 1
     return <div data-testid="google-map">{props.children}</div>
-  },
-  AdvancedMarker: (props: {
-    children?: ReactNode
-    clickable?: boolean
-    onClick?: () => void
-    onKeyDown?: () => void
-    onKeyUp?: () => void
-    position: { lat: number; lng: number }
-    zIndex?: number
-  }) => {
-    googleMockState.advancedMarkerProps.push({
-      children: props.children,
-      clickable: props.clickable,
-      onClick: props.onClick,
-      onKeyDown: props.onKeyDown,
-      onKeyUp: props.onKeyUp,
-      position: props.position,
-      zIndex: props.zIndex,
-    })
+  }
+  const Marker = (props: GoogleMapMarkerProps) => {
+    harness.markerProps.push(props)
     return (
       <div
         data-testid="advanced-marker"
@@ -118,12 +91,31 @@ vi.mock('@vis.gl/react-google-maps', () => ({
         {props.children}
       </div>
     )
-  },
-  useMap: () => googleMockState.map,
-}))
+  }
+  const CameraController = () => null
+  const StreetViewController = (props: StreetViewControllerProps) => {
+    harness.streetViewControllerProps = props
+    return null
+  }
 
-import { JobMap } from './job-map'
-import { OfficeViewProvider, useOfficeViewActions } from './office-view-context'
+  return {
+    CameraController,
+    MapCanvas,
+    Marker,
+    StreetViewController,
+    useViewport: () => harness.viewport,
+  }
+}
+
+let mapHarness = new GoogleMapHarness()
+
+function RuntimeProvider({ children }: { children: ReactNode }) {
+  return <MapRuntimeContext value={mapHarness.runtime}>{children}</MapRuntimeContext>
+}
+
+function render(ui: ReactNode) {
+  return renderWithTestingLibrary(ui, { wrapper: RuntimeProvider })
+}
 
 function ExternalStreetViewControl() {
   const { openStreetView } = useOfficeViewActions()
@@ -181,7 +173,7 @@ function makeJob(id: string, companyId: string): Job {
 function makeGroup(
   id: string,
   name: string,
-  coordinates = [-73.987, 40.747],
+  coordinates: readonly [number, number] = [-73.987, 40.747],
 ): AnchoredCompanyWithJobs {
   const company: AnchoredCompany = {
     id,
@@ -196,8 +188,8 @@ function makeGroup(
         label: 'Manhattan office',
         address: '123 Broadway, New York, NY',
         borough: 'manhattan',
-        longitude: coordinates[0] as number,
-        latitude: coordinates[1] as number,
+        longitude: coordinates[0],
+        latitude: coordinates[1],
         evidenceDate: '2026-08-07',
       },
     },
@@ -218,40 +210,12 @@ const defaultProps: ComponentProps<typeof JobMap> = {
 
 async function settleGoogleMap() {
   await act(async () => {
-    googleMockState.mapProps?.onIdle?.()
+    mapHarness.mapProps?.onIdle?.()
   })
 }
 
 beforeEach(() => {
-  googleMockState.runtime = { status: 'ready', testMode: true }
-  googleMockState.mapProps = undefined
-  googleMockState.mapRenderCount = 0
-  googleMockState.advancedMarkerProps = []
-  googleMockState.hideEasternMarkers = false
-  googleMockState.mapDiv.clientWidth = 800
-  googleMockState.mapDiv.clientHeight = 600
-  googleMockState.zoom = 13
-  googleMockState.resizeCallbacks = []
-  googleMockState.panTo.mockClear()
-  googleMockState.moveCamera.mockClear()
-  googleMockState.streetViewControllerProps = undefined
-  googleMockState.detachOverlay.mockClear()
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      constructor(callback: ResizeObserverCallback) {
-        googleMockState.resizeCallbacks.push(callback)
-      }
-
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  )
-})
-
-afterEach(() => {
-  vi.unstubAllGlobals()
+  mapHarness = new GoogleMapHarness()
 })
 
 describe('JobMap', () => {
@@ -260,7 +224,7 @@ describe('JobMap', () => {
 
     expect(screen.getByTestId('test-map')).toBeInTheDocument()
     expect(screen.queryByTestId('google-map')).not.toBeInTheDocument()
-    expect(googleMockState.mapRenderCount).toBe(0)
+    expect(mapHarness.mapRenderCount).toBe(0)
     expect(
       await screen.findByRole('button', {
         name: 'Acme Labs, 2 open jobs',
@@ -502,18 +466,23 @@ describe('JobMap', () => {
   })
 
   it('connects production Street View to the existing map and keeps raw errors local', async () => {
-    googleMockState.runtime = { status: 'ready', testMode: false, mapId: 'jobs-map-id' }
+    mapHarness.runtime = { status: 'ready', testMode: false, mapId: 'jobs-map-id' }
     const user = userEvent.setup()
     render(
       <OfficeViewProvider>
-        <JobMap {...defaultProps} selectedCompanyId="acme" showViewModeControl />
+        <JobMap
+          {...defaultProps}
+          googleAdapter={mapHarness.adapter}
+          selectedCompanyId="acme"
+          showViewModeControl
+        />
       </OfficeViewProvider>,
     )
 
     await user.click(screen.getByRole('button', { name: 'Street View' }))
 
     await waitFor(() => {
-      expect(googleMockState.streetViewControllerProps).toMatchObject({
+      expect(mapHarness.streetViewControllerProps).toMatchObject({
         active: true,
         companyId: 'acme',
         officePosition: { lat: 40.747, lng: -73.987 },
@@ -522,14 +491,14 @@ describe('JobMap', () => {
     expect(screen.getAllByTestId('google-map')).toHaveLength(1)
 
     await act(async () => {
-      googleMockState.streetViewControllerProps?.onError(new Error('ZERO_RESULTS'))
+      mapHarness.streetViewControllerProps?.onError(new Error('ZERO_RESULTS'))
     })
     expect(screen.getByRole('alert')).toHaveTextContent('Street View unavailable')
     expect(screen.getByRole('alert')).toHaveTextContent('ZERO_RESULTS')
 
     await user.click(screen.getByRole('button', { name: 'Return to map' }))
     await waitFor(() => {
-      expect(googleMockState.streetViewControllerProps?.active).toBe(false)
+      expect(mapHarness.streetViewControllerProps?.active).toBe(false)
       expect(screen.getByRole('button', { name: 'Map' })).toHaveFocus()
     })
     expect(screen.getAllByTestId('google-map')).toHaveLength(1)
@@ -603,17 +572,17 @@ describe('JobMap', () => {
   })
 
   it('uses Google Map, mapId, AdvancedMarker, and settled projection in production', async () => {
-    googleMockState.runtime = {
+    mapHarness.runtime = {
       status: 'ready',
       testMode: false,
       mapId: 'jobs-map-id',
     }
-    render(<JobMap {...defaultProps} />)
+    render(<JobMap {...defaultProps} googleAdapter={mapHarness.adapter} />)
 
     expect(screen.getByTestId('google-map')).toBeInTheDocument()
-    expect(googleMockState.mapProps?.mapId).toBe('jobs-map-id')
-    expect(googleMockState.mapProps?.reuseMaps).toBe(true)
-    expect(googleMockState.mapProps?.colorScheme).toBe('LIGHT')
+    expect(mapHarness.mapProps?.mapId).toBe('jobs-map-id')
+    expect(mapHarness.mapProps?.reuseMaps).toBe(true)
+    expect(mapHarness.mapProps?.colorScheme).toBe('light')
     expect(screen.queryByRole('button', { name: /Acme Labs/ })).toBeNull()
 
     await settleGoogleMap()
@@ -625,28 +594,27 @@ describe('JobMap', () => {
   })
 
   it('keeps CompanyMarker as the sole pointer and focus target inside AdvancedMarker', async () => {
-    googleMockState.runtime = { status: 'ready', testMode: false, mapId: 'jobs-map-id' }
-    render(<JobMap {...defaultProps} />)
+    mapHarness.runtime = { status: 'ready', testMode: false, mapId: 'jobs-map-id' }
+    render(<JobMap {...defaultProps} googleAdapter={mapHarness.adapter} />)
 
     await settleGoogleMap()
 
     const marker = await screen.findByRole('button', { name: /Acme Labs, 2 open jobs/ })
     expect(marker).toHaveClass('pointer-events-auto')
     expect(screen.getAllByRole('button', { name: /Acme Labs/ })).toHaveLength(1)
-    expect(googleMockState.advancedMarkerProps.length).toBeGreaterThanOrEqual(2)
-    for (const markerProps of googleMockState.advancedMarkerProps) {
-      expect(markerProps.clickable).toBeUndefined()
-      expect(markerProps.onClick).toBeUndefined()
-      expect(markerProps.onKeyDown).toBeUndefined()
-      expect(markerProps.onKeyUp).toBeUndefined()
+    expect(mapHarness.markerProps.length).toBeGreaterThanOrEqual(2)
+    for (const markerContainer of screen.getAllByTestId('advanced-marker')) {
+      expect(markerContainer).not.toHaveAttribute('role')
+      expect(markerContainer).not.toHaveAttribute('tabindex')
     }
   })
 
   it('invalidates production marker layout when the map div resizes without another idle', async () => {
-    googleMockState.runtime = { status: 'ready', testMode: false, mapId: 'jobs-map-id' }
+    mapHarness.runtime = { status: 'ready', testMode: false, mapId: 'jobs-map-id' }
     render(
       <JobMap
         {...defaultProps}
+        googleAdapter={mapHarness.adapter}
         groups={[
           makeGroup('acme', 'Acme Labs'),
           makeGroup('edge', 'Edge Works', [-73.92, 40.747]),
@@ -656,13 +624,10 @@ describe('JobMap', () => {
     await settleGoogleMap()
 
     expect(await screen.findByRole('button', { name: /Edge Works/ })).toBeVisible()
-    expect(googleMockState.resizeCallbacks).not.toHaveLength(0)
+    expect(mapHarness.resizeCallbacks.size).toBeGreaterThan(0)
 
-    googleMockState.mapDiv.clientWidth = 600
     await act(async () => {
-      for (const callback of googleMockState.resizeCallbacks) {
-        callback([], {} as ResizeObserver)
-      }
+      mapHarness.resize(600, 600)
     })
 
     await waitFor(() => {
@@ -672,11 +637,12 @@ describe('JobMap', () => {
   })
 
   it('moves marker focus deterministically when a settled camera hides it', async () => {
-    googleMockState.runtime = { status: 'ready', testMode: false, mapId: 'jobs-map-id' }
+    mapHarness.runtime = { status: 'ready', testMode: false, mapId: 'jobs-map-id' }
     const onHighlightCompany = vi.fn()
     render(
       <JobMap
         {...defaultProps}
+        googleAdapter={mapHarness.adapter}
         groups={[
           makeGroup('acme', 'Acme Labs'),
           makeGroup('beta', 'Beta Systems', [-73.98, 40.747]),
@@ -688,7 +654,7 @@ describe('JobMap', () => {
 
     const beta = await screen.findByRole('button', { name: /Beta Systems/ })
     beta.focus()
-    googleMockState.hideEasternMarkers = true
+    mapHarness.hideEasternMarkers = true
     await settleGoogleMap()
 
     await waitFor(() => expect(screen.getByRole('button', { name: /Acme Labs/ })).toHaveFocus())
@@ -717,7 +683,7 @@ describe('JobMap', () => {
   })
 
   it('uses MapError for runtime failures while preserving the map region', () => {
-    googleMockState.runtime = {
+    mapHarness.runtime = {
       status: 'error',
       testMode: false,
       error: new Error('VITE_GOOGLE_MAPS_API_KEY is required to load Google Maps.'),

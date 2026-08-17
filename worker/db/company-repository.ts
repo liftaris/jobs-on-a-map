@@ -2,10 +2,12 @@ import type {
   CompanyAnchor,
   CompanySource,
   CompanySourceAlias,
+  CompanySourceConfig,
   CompanySourceStatus,
   RuntimeCompany,
   RuntimeCompanyStatus,
 } from './types'
+import { z } from 'zod'
 
 const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const IPV4_LITERAL = /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/
@@ -22,6 +24,8 @@ const BOROUGHS = new Set<NonNullable<CompanyAnchor['borough']>>([
   'staten-island',
 ])
 const COMPANY_MERGE_HOP_LIMIT = 3
+const JSON_VALUE_SCHEMA = z.json()
+const COMPANY_SOURCE_CONFIG_SCHEMA = z.record(z.string(), JSON_VALUE_SCHEMA)
 
 export type ResolveRuntimeCompanyInput = {
   adapterId: string
@@ -41,7 +45,7 @@ export type UpsertCompanySourceInput = {
   companyId: string
   adapterId: string
   sourceKey: string
-  sourceConfig: Record<string, unknown>
+  sourceConfig: CompanySourceConfig
   observedAt: string
   status?: CompanySourceStatus
 }
@@ -62,17 +66,57 @@ export type CompanyStatusUpdateResult =
   | { status: 'updated'; company: RuntimeCompany }
   | { status: 'rejected'; reason: 'stale-or-invalid' }
 
-function record(value: unknown, label: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error(`${label} must be an object`)
-  }
-  return value as Record<string, unknown>
-}
+const COMPANY_ROW_SCHEMA = z.object({
+  id: z.string(),
+  display_name: z.string(),
+  canonical_domain: z.string().nullable(),
+  logo_json: z.string().nullable(),
+  status: z.enum(['active', 'merged', 'suppressed']),
+  first_seen_at: z.string(),
+  last_seen_at: z.string(),
+  created_by_adapter: z.string(),
+  merged_into_company_id: z.string().nullable(),
+  seed_sequence: z.number().nullable(),
+  revision: z.number(),
+})
+type CompanyRow = z.infer<typeof COMPANY_ROW_SCHEMA>
 
-function text(value: unknown, label: string): string {
-  if (typeof value !== 'string') throw new Error(`${label} must be a string`)
-  return value
-}
+const COMPANY_SOURCE_ALIAS_ROW_SCHEMA = z.object({
+  adapter_id: z.string(),
+  source_employer_id: z.string(),
+  company_id: z.string(),
+  observed_name: z.string(),
+  observed_domain: z.string().nullable(),
+  first_seen_at: z.string(),
+  last_seen_at: z.string(),
+})
+type CompanySourceAliasRow = z.infer<typeof COMPANY_SOURCE_ALIAS_ROW_SCHEMA>
+
+const COMPANY_SOURCE_ROW_SCHEMA = z.object({
+  company_id: z.string(),
+  adapter_id: z.string(),
+  source_key: z.string(),
+  source_config_json: z.string(),
+  status: z.enum(['active', 'disabled']),
+  first_seen_at: z.string(),
+  last_seen_at: z.string(),
+})
+type CompanySourceRow = z.infer<typeof COMPANY_SOURCE_ROW_SCHEMA>
+
+const COMPANY_ANCHOR_ROW_SCHEMA = z.object({
+  company_id: z.string(),
+  kind: z.literal('exact'),
+  confidence_level: z.number(),
+  label: z.string(),
+  address: z.string(),
+  borough: z.enum(['manhattan', 'brooklyn', 'queens', 'bronx', 'staten-island']).nullable(),
+  latitude: z.number().nullable(),
+  longitude: z.number().nullable(),
+  evidence_json: z.string(),
+  source: z.enum(['seed', 'manual', 'research']),
+  reviewed_at: z.string(),
+})
+type CompanyAnchorRow = z.infer<typeof COMPANY_ANCHOR_ROW_SCHEMA>
 
 function boundedText(value: string, label: string, maximum: number): string {
   if (value.length === 0 || value.length > maximum || value.trim() !== value) {
@@ -81,54 +125,84 @@ function boundedText(value: string, label: string, maximum: number): string {
   return value
 }
 
-function nullableText(value: unknown, label: string): string | null {
-  if (value === null) return null
-  return text(value, label)
-}
-
-function integer(value: unknown, label: string): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+function integer(value: number, label: string): number {
+  if (!Number.isSafeInteger(value)) {
     throw new Error(`${label} must be a safe integer`)
   }
   return value
 }
 
-function nullableInteger(value: unknown, label: string): number | null {
+function nullableInteger(value: number | null, label: string): number | null {
   if (value === null) return null
   return integer(value, label)
 }
 
-function number(value: unknown, label: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
+function number(value: number, label: string): number {
+  if (!Number.isFinite(value)) {
     throw new Error(`${label} must be finite`)
   }
   return value
 }
 
-function nullableNumber(value: unknown, label: string): number | null {
+function nullableNumber(value: number | null, label: string): number | null {
   if (value === null) return null
   return number(value, label)
 }
 
-function confidenceLevel(value: unknown, label: string): 1 | 2 | 3 {
+function confidenceLevel(value: number, label: string): 1 | 2 | 3 {
   if (value !== 1 && value !== 2 && value !== 3) {
     throw new Error(`${label} must be 1, 2, or 3`)
   }
   return value
 }
 
-function enumValue<T extends string>(value: unknown, label: string, values: Set<T>): T {
-  if (typeof value !== 'string' || !values.has(value as T)) {
-    throw new Error(`${label} is invalid`)
-  }
-  return value as T
+function companyStatus(value: RuntimeCompanyStatus): RuntimeCompanyStatus {
+  if (!COMPANY_STATUSES.has(value)) throw new Error('companies.status is invalid')
+  return value
 }
 
-function json(value: unknown, label: string): unknown {
+function sourceStatus(value: CompanySourceStatus): CompanySourceStatus {
+  if (!SOURCE_STATUSES.has(value)) throw new Error('company_sources.status is invalid')
+  return value
+}
+
+function anchorKind(value: CompanyAnchor['kind']): CompanyAnchor['kind'] {
+  if (!ANCHOR_KINDS.has(value)) throw new Error('company_anchors.kind is invalid')
+  return value
+}
+
+function anchorBorough(value: CompanyAnchor['borough']): CompanyAnchor['borough'] {
+  if (value === null) return null
+  if (!BOROUGHS.has(value)) throw new Error('company_anchors.borough is invalid')
+  return value
+}
+
+function anchorSource(value: CompanyAnchor['source']): CompanyAnchor['source'] {
+  if (value !== 'seed' && value !== 'manual' && value !== 'research') {
+    throw new Error('company_anchors.source is invalid')
+  }
+  return value
+}
+
+function parsedJson(value: string, label: string): z.infer<typeof JSON_VALUE_SCHEMA> {
   try {
-    return JSON.parse(text(value, label))
+    return JSON_VALUE_SCHEMA.parse(JSON.parse(value))
   } catch {
     throw new Error(`${label} must contain valid JSON`)
+  }
+}
+
+function companySourceConfig(value: CompanySourceConfig, label: string): CompanySourceConfig {
+  const parsed = COMPANY_SOURCE_CONFIG_SCHEMA.safeParse(value)
+  if (!parsed.success) throw new Error(`${label} must be an object containing JSON values`)
+  return parsed.data
+}
+
+function parsedCompanySourceConfig(value: string, label: string): CompanySourceConfig {
+  try {
+    return COMPANY_SOURCE_CONFIG_SCHEMA.parse(JSON.parse(value))
+  } catch {
+    throw new Error(`${label} must contain a JSON object`)
   }
 }
 
@@ -182,70 +256,63 @@ export function validateCanonicalCompanyDomain(value: string): string {
   return value
 }
 
-function mapCompany(value: Record<string, unknown>): RuntimeCompany {
+function mapCompany(value: CompanyRow): RuntimeCompany {
+  const row = COMPANY_ROW_SCHEMA.parse(value)
   return {
-    id: text(value.id, 'companies.id'),
-    displayName: text(value.display_name, 'companies.display_name'),
-    canonicalDomain: nullableText(value.canonical_domain, 'companies.canonical_domain'),
-    logo: value.logo_json === null ? null : json(value.logo_json, 'companies.logo_json'),
-    status: enumValue(value.status, 'companies.status', COMPANY_STATUSES),
-    firstSeenAt: text(value.first_seen_at, 'companies.first_seen_at'),
-    lastSeenAt: text(value.last_seen_at, 'companies.last_seen_at'),
-    createdByAdapter: text(value.created_by_adapter, 'companies.created_by_adapter'),
-    mergedIntoCompanyId: nullableText(
-      value.merged_into_company_id,
-      'companies.merged_into_company_id',
-    ),
-    seedSequence: nullableInteger(value.seed_sequence, 'companies.seed_sequence'),
-    revision: integer(value.revision, 'companies.revision'),
+    id: row.id,
+    displayName: row.display_name,
+    canonicalDomain: row.canonical_domain,
+    logo: row.logo_json === null ? null : parsedJson(row.logo_json, 'companies.logo_json'),
+    status: companyStatus(row.status),
+    firstSeenAt: row.first_seen_at,
+    lastSeenAt: row.last_seen_at,
+    createdByAdapter: row.created_by_adapter,
+    mergedIntoCompanyId: row.merged_into_company_id,
+    seedSequence: nullableInteger(row.seed_sequence, 'companies.seed_sequence'),
+    revision: integer(row.revision, 'companies.revision'),
   }
 }
 
-function mapAlias(value: Record<string, unknown>): CompanySourceAlias {
+function mapAlias(value: CompanySourceAliasRow): CompanySourceAlias {
+  const row = COMPANY_SOURCE_ALIAS_ROW_SCHEMA.parse(value)
   return {
-    adapterId: text(value.adapter_id, 'company_source_aliases.adapter_id'),
-    sourceEmployerId: text(
-      value.source_employer_id,
-      'company_source_aliases.source_employer_id',
-    ),
-    companyId: text(value.company_id, 'company_source_aliases.company_id'),
-    observedName: text(value.observed_name, 'company_source_aliases.observed_name'),
-    observedDomain: nullableText(
-      value.observed_domain,
-      'company_source_aliases.observed_domain',
-    ),
-    firstSeenAt: text(value.first_seen_at, 'company_source_aliases.first_seen_at'),
-    lastSeenAt: text(value.last_seen_at, 'company_source_aliases.last_seen_at'),
+    adapterId: row.adapter_id,
+    sourceEmployerId: row.source_employer_id,
+    companyId: row.company_id,
+    observedName: row.observed_name,
+    observedDomain: row.observed_domain,
+    firstSeenAt: row.first_seen_at,
+    lastSeenAt: row.last_seen_at,
   }
 }
 
-function mapSource(value: Record<string, unknown>): CompanySource {
+function mapSource(value: CompanySourceRow): CompanySource {
+  const row = COMPANY_SOURCE_ROW_SCHEMA.parse(value)
   return {
-    companyId: text(value.company_id, 'company_sources.company_id'),
-    adapterId: text(value.adapter_id, 'company_sources.adapter_id'),
-    sourceKey: text(value.source_key, 'company_sources.source_key'),
-    sourceConfig: record(json(value.source_config_json, 'company_sources.source_config_json'), 'sourceConfig'),
-    status: enumValue(value.status, 'company_sources.status', SOURCE_STATUSES),
-    firstSeenAt: text(value.first_seen_at, 'company_sources.first_seen_at'),
-    lastSeenAt: text(value.last_seen_at, 'company_sources.last_seen_at'),
+    companyId: row.company_id,
+    adapterId: row.adapter_id,
+    sourceKey: row.source_key,
+    sourceConfig: parsedCompanySourceConfig(row.source_config_json, 'company_sources.source_config_json'),
+    status: sourceStatus(row.status),
+    firstSeenAt: row.first_seen_at,
+    lastSeenAt: row.last_seen_at,
   }
 }
 
-function mapAnchor(value: Record<string, unknown>): CompanyAnchor {
+function mapAnchor(value: CompanyAnchorRow): CompanyAnchor {
+  const row = COMPANY_ANCHOR_ROW_SCHEMA.parse(value)
   return {
-    companyId: text(value.company_id, 'company_anchors.company_id'),
-    kind: enumValue(value.kind, 'company_anchors.kind', ANCHOR_KINDS),
-    confidenceLevel: confidenceLevel(value.confidence_level, 'company_anchors.confidence_level'),
-    label: text(value.label, 'company_anchors.label'),
-    address: text(value.address, 'company_anchors.address'),
-    borough: value.borough === null
-      ? null
-      : enumValue(text(value.borough, 'company_anchors.borough'), 'company_anchors.borough', BOROUGHS),
-    latitude: nullableNumber(value.latitude, 'company_anchors.latitude'),
-    longitude: nullableNumber(value.longitude, 'company_anchors.longitude'),
-    evidence: json(value.evidence_json, 'company_anchors.evidence_json'),
-    source: enumValue(value.source, 'company_anchors.source', new Set(['seed', 'manual', 'research'])),
-    reviewedAt: text(value.reviewed_at, 'company_anchors.reviewed_at'),
+    companyId: row.company_id,
+    kind: anchorKind(row.kind),
+    confidenceLevel: confidenceLevel(row.confidence_level, 'company_anchors.confidence_level'),
+    label: row.label,
+    address: row.address,
+    borough: anchorBorough(row.borough),
+    latitude: nullableNumber(row.latitude, 'company_anchors.latitude'),
+    longitude: nullableNumber(row.longitude, 'company_anchors.longitude'),
+    evidence: parsedJson(row.evidence_json, 'company_anchors.evidence_json'),
+    source: anchorSource(row.source),
+    reviewedAt: row.reviewed_at,
   }
 }
 
@@ -262,7 +329,7 @@ async function readAliasCompany(
        WHERE alias.adapter_id = ? AND alias.source_employer_id = ?`,
     )
     .bind(adapterId, sourceEmployerId)
-    .first()
+    .first<CompanyRow>()
   return value === null ? null : mapCompany(value)
 }
 
@@ -296,7 +363,7 @@ async function readCompanyByDomain(
       `SELECT * FROM companies WHERE canonical_domain = ?`,
     )
     .bind(canonicalDomain)
-    .first()
+    .first<CompanyRow>()
   if (value === null) return null
   return (await followCompanyMergeChain(
     db,
@@ -434,7 +501,7 @@ export async function getRuntimeCompany(
   companyId: string,
 ): Promise<RuntimeCompany | null> {
   boundedText(companyId, 'companyId', 128)
-  const value = await db.prepare('SELECT * FROM companies WHERE id = ?').bind(companyId).first()
+  const value = await db.prepare('SELECT * FROM companies WHERE id = ?').bind(companyId).first<CompanyRow>()
   return value === null ? null : mapCompany(value)
 }
 
@@ -450,8 +517,8 @@ export async function listCompanySourceAliases(
        ORDER BY adapter_id, source_employer_id`,
     )
     .bind(companyId)
-    .all()
-  return (result.results as Record<string, unknown>[]).map(mapAlias)
+    .all<CompanySourceAliasRow>()
+  return result.results.map(mapAlias)
 }
 
 export async function getCompanySource(
@@ -464,7 +531,7 @@ export async function getCompanySource(
   const value = await db
     .prepare('SELECT * FROM company_sources WHERE adapter_id = ? AND source_key = ?')
     .bind(adapterId, sourceKey)
-    .first()
+    .first<CompanySourceRow>()
   return value === null ? null : mapSource(value)
 }
 
@@ -476,7 +543,7 @@ export async function getCompanyAnchor(
   const value = await db
     .prepare('SELECT * FROM company_anchors WHERE company_id = ?')
     .bind(companyId)
-    .first()
+    .first<CompanyAnchorRow>()
   return value === null ? null : mapAnchor(value)
 }
 
@@ -567,10 +634,9 @@ export async function upsertCompanySource(
   timestamp(input.observedAt, 'observedAt')
   const status = input.status ?? 'active'
   if (!SOURCE_STATUSES.has(status)) throw new Error('source status is invalid')
-  record(input.sourceConfig, 'sourceConfig')
-  const sourceConfigJson = JSON.stringify(input.sourceConfig)
-  const parsedConfig = JSON.parse(sourceConfigJson) as unknown
-  record(parsedConfig, 'sourceConfig')
+  const sourceConfig = companySourceConfig(input.sourceConfig, 'sourceConfig')
+  const sourceConfigJson = JSON.stringify(sourceConfig)
+  parsedCompanySourceConfig(sourceConfigJson, 'sourceConfig')
 
   const existing = await getCompanySource(db, input.adapterId, input.sourceKey)
   if (existing !== null && existing.companyId !== input.companyId) {

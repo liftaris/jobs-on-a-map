@@ -12,10 +12,7 @@ import {
 } from '@/components/ui/drawer'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { JobList } from '@/components/jobs/job-list'
-import {
-  prepareJobMapFeature,
-} from '@/components/map/job-map-feature-loader'
-import { JobMapFeatureBoundary } from '@/components/map/lazy-job-map-feature'
+import type { JobMapFeatureIntegration } from '@/components/map/lazy-job-map-feature'
 import type { CompanyWithJobs, Job } from '@/data/types'
 import type { MobileView } from '@/lib/url-state'
 
@@ -24,6 +21,7 @@ function initials(value: string): string {
 }
 
 export type MobileWorkspaceProps = {
+  mapFeatureIntegration: JobMapFeatureIntegration
   groups: CompanyWithJobs[]
   view: MobileView
   onViewChange: (view: MobileView) => void
@@ -39,6 +37,8 @@ export type MobileWorkspaceProps = {
 }
 
 export const MobileWorkspace = memo(function MobileWorkspace(props: MobileWorkspaceProps) {
+  const MapFeature = props.mapFeatureIntegration.component
+  const prepareMapFeature = props.mapFeatureIntegration.prepare
   const jobsTabRef = useRef<HTMLButtonElement>(null)
   const [mapVisited, setMapVisited] = useState(() => props.view === 'map')
   const selectedGroup = props.groups.find((group) => group.company.id === props.selectedCompanyId)
@@ -56,7 +56,7 @@ export const MobileWorkspace = memo(function MobileWorkspace(props: MobileWorksp
           onValueChange={(value) => {
             if (value === 'map') {
               setMapVisited(true)
-              prepareJobMapFeature()
+              prepareMapFeature()
               props.onViewChange(value)
             } else if (value === 'list') {
               props.onViewChange(value)
@@ -70,8 +70,8 @@ export const MobileWorkspace = memo(function MobileWorkspace(props: MobileWorksp
           <ToggleGroupItem
             value="map"
             aria-label="Show office map"
-            onPointerEnter={prepareJobMapFeature}
-            onFocus={prepareJobMapFeature}
+            onPointerEnter={prepareMapFeature}
+            onFocus={prepareMapFeature}
           >
             <MapIcon aria-hidden="true" />
             Map
@@ -93,7 +93,7 @@ export const MobileWorkspace = memo(function MobileWorkspace(props: MobileWorksp
         {mapVisited ? (
           <Activity mode={props.view === 'map' ? 'visible' : 'hidden'}>
             <section className="map-vignette h-full" aria-label="Company office map">
-              <JobMapFeatureBoundary
+              <MapFeature
                 groups={props.groups}
                 selectedCompanyId={props.selectedCompanyId}
                 highlightedCompanyId={props.highlightedCompanyId}

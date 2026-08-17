@@ -1,4 +1,4 @@
-import type { Company, Job } from '../types'
+import type { Company, Job, JsonField, ParsedJson } from '../types'
 import type { LocationOverride } from '../company-seed/types'
 import { classifyNycLocation } from './location'
 import type { BoardAdapter, BoardSnapshot, GreenhouseBoardConfig } from './types'
@@ -17,7 +17,7 @@ import {
 const PROVIDER = 'greenhouse'
 
 function normalizeSourceUrl(
-  value: unknown,
+  value: JsonField,
   context: string,
   companyDomain: string,
 ): string {
@@ -53,7 +53,7 @@ function normalizeSourceUrl(
 }
 
 export function parseGreenhouseBoard(
-  value: unknown,
+  value: ParsedJson,
   config: GreenhouseBoardConfig,
   company: Company,
   fetchedAt: string,
@@ -132,7 +132,7 @@ export async function fetchGreenhouseBoard(
     )
   }
 
-  let value: unknown
+  let value: ParsedJson
   try {
     value = await response.json()
   } catch (error) {

@@ -4,6 +4,21 @@
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/jetbrains-mono";
 
+@source not "../.agent";
+@source not "../.agents";
+@source not "../.claude";
+@source not "../.codex";
+@source not "../.continue";
+@source not "../.cursor";
+@source not "../.gemini";
+@source not "../.ignore";
+@source not "../.opencode";
+@source not "../.pi";
+@source not "../.roo";
+@source not "../.windsurf";
+@source not "../data/skills";
+@source not "../tools/oxlint/anti-slop";
+
 @custom-variant dark (&:is(.dark *));
 
 :root {

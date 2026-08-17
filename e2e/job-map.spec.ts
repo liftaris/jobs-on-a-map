@@ -38,7 +38,12 @@ test.describe('job map workflow', () => {
     )
     const exactIds = await exactPoints.evaluateAll((elements) =>
       elements
-        .map((element) => (element as HTMLElement).dataset.companyLocationPoint)
+        .map((element) => {
+          if (!(element instanceof HTMLElement)) {
+            throw new Error('Company location point is not an HTML element')
+          }
+          return element.dataset.companyLocationPoint
+        })
         .filter((id): id is string => Boolean(id))
         .toSorted(),
     )
@@ -48,7 +53,14 @@ test.describe('job map workflow', () => {
     const firstStack = page.locator('[data-stack-marker-id]').first()
     const stackId = await firstStack.getAttribute('data-stack-marker-id')
     const stackMembers = await firstStack.locator('[data-stack-member-id]').evaluateAll((elements) =>
-      elements.map((element) => (element as HTMLElement).dataset.stackMemberId!),
+      elements.map((element) => {
+        if (!(element instanceof HTMLElement)) {
+          throw new Error('Stack member is not an HTML element')
+        }
+        const companyId = element.dataset.stackMemberId
+        if (companyId === undefined) throw new Error('Stack member is missing its company ID')
+        return companyId
+      }),
     )
     await firstStack.click()
     for (const companyId of stackMembers) {
@@ -61,9 +73,12 @@ test.describe('job map workflow', () => {
 
     const overlaps = await markers.evaluateAll((elements) => {
       const boxes = elements.map((element) => {
+        if (!(element instanceof HTMLElement)) {
+          throw new Error('Map node is not an HTML element')
+        }
         const rect = element.getBoundingClientRect()
         return {
-          id: (element as HTMLElement).dataset.mapNodeId,
+          id: element.dataset.mapNodeId,
           left: rect.left,
           right: rect.right,
           top: rect.top,
@@ -226,14 +241,16 @@ test.describe('job map workflow', () => {
     const railElement = page.locator('[data-unanchored-company-rail]')
     const buttonIds = await buttons.evaluateAll((elements) =>
       elements.map((element) =>
-        (element as HTMLElement).dataset.unanchoredCompanyRailButton,
+        element instanceof HTMLElement
+          ? element.dataset.unanchoredCompanyRailButton
+          : undefined,
       ),
     )
     await expect
       .poll(() =>
         railElement.evaluate((element) => {
-          const scrollRoot = element.firstElementChild as HTMLElement | null
-          return Boolean(scrollRoot && scrollRoot.scrollHeight > scrollRoot.clientHeight)
+          const scrollRoot = element.firstElementChild
+          return scrollRoot instanceof HTMLElement && scrollRoot.scrollHeight > scrollRoot.clientHeight
         }),
       )
       .toBe(true)
@@ -247,8 +264,8 @@ test.describe('job map workflow', () => {
         )?.click()
       }, selectedId)
       await railElement.evaluate((element, buttonIndex) => {
-        const scrollRoot = element.firstElementChild as HTMLElement | null
-        if (!scrollRoot) throw new Error('Missing rail scroll root')
+        const scrollRoot = element.firstElementChild
+        if (!(scrollRoot instanceof HTMLElement)) throw new Error('Missing rail scroll root')
         const target = scrollRoot.querySelectorAll<HTMLElement>(
           '[data-unanchored-company-rail-button]',
         )[buttonIndex]
@@ -276,12 +293,16 @@ test.describe('job map workflow', () => {
           left.bottom <= right.top + 0.5 ||
           right.bottom <= left.top + 0.5
         )
-        const workspace = rail.parentElement as HTMLElement
-        const canvas = workspace.querySelector<HTMLElement>('section[aria-label="Job locations map"]')!
-        const label = workspace.querySelector<HTMLElement>('[data-unanchored-company-name]')!
+        const workspace = rail.parentElement
+        if (workspace === null) throw new Error('Missing map workspace')
+        const canvas = workspace.querySelector<HTMLElement>('section[aria-label="Job locations map"]')
+        const label = workspace.querySelector<HTMLElement>('[data-unanchored-company-name]')
         const selectedButton = workspace.querySelector<HTMLElement>(
           '[data-unanchored-company-rail-button][aria-pressed="true"]',
-        )!
+        )
+        if (canvas === null || label === null || selectedButton === null) {
+          throw new Error('Missing selected rail geometry element')
+        }
         const canvasRect = rectOf(canvas)
         const labelRect = rectOf(label)
         const workspaceRect = rectOf(workspace)
@@ -354,15 +375,23 @@ test.describe('job map workflow', () => {
     await expect.poll(() => markers.count()).toBeGreaterThan(1)
     expect(await markers.count()).toBeLessThanOrEqual(initialIdentityCount)
     const visibleIds = await markers.evaluateAll((elements) =>
-      elements.map((element) => (element as HTMLElement).dataset.companyMarkerId),
+      elements.map((element) => {
+        if (!(element instanceof HTMLElement)) {
+          throw new Error('Company marker is not an HTML element')
+        }
+        return element.dataset.companyMarkerId
+      }),
     )
 
     const first = markers.first()
     await first.focus()
     await first.press('ArrowRight')
-    const focusedId = await page.evaluate(
-      () => (document.activeElement as HTMLElement | null)?.dataset.companyMarkerId,
-    )
+    const focusedId = await page.evaluate(() => {
+      const activeElement = document.activeElement
+      return activeElement instanceof HTMLElement
+        ? activeElement.dataset.companyMarkerId
+        : undefined
+    })
     expect(visibleIds).toContain(focusedId)
   })
 
@@ -389,10 +418,13 @@ test.describe('job map workflow', () => {
       .toBe('column')
 
     const geometry = await unanchoredRail.evaluate((unanchoredRail) => {
-      const rail = document.querySelector<HTMLElement>('aside[aria-label="Job results"]')!
-      const mapWorkspace = unanchoredRail.parentElement as HTMLElement
-      const map = mapWorkspace.closest<HTMLElement>('[aria-label="Company office map"]')!
-      const mapCanvas = mapWorkspace.querySelector<HTMLElement>('section[aria-label="Job locations map"]')!
+      const rail = document.querySelector<HTMLElement>('aside[aria-label="Job results"]')
+      const mapWorkspace = unanchoredRail.parentElement
+      const map = mapWorkspace?.closest<HTMLElement>('[aria-label="Company office map"]')
+      const mapCanvas = mapWorkspace?.querySelector<HTMLElement>('section[aria-label="Job locations map"]')
+      if (rail === null || mapWorkspace === null || map === null || map === undefined || mapCanvas === null || mapCanvas === undefined) {
+        throw new Error('Missing desktop map geometry element')
+      }
       const railRect = rail.getBoundingClientRect()
       const mapRect = map.getBoundingClientRect()
       const mapWorkspaceRect = mapWorkspace.getBoundingClientRect()
@@ -602,8 +634,10 @@ test.describe('job map workflow', () => {
     const mapRail = page.getByRole('region', { name: 'Companies without mapped offices' })
     await expect(mapRail).toBeVisible()
     const narrowMapGeometry = await mapRail.evaluate((rail) => {
-      const workspace = rail.parentElement as HTMLElement
-      const canvas = workspace.querySelector<HTMLElement>('section[aria-label="Job locations map"]')!
+      const workspace = rail.parentElement
+      if (workspace === null) throw new Error('Missing narrow map workspace')
+      const canvas = workspace.querySelector<HTMLElement>('section[aria-label="Job locations map"]')
+      if (canvas === null) throw new Error('Missing narrow map canvas')
       const workspaceRect = workspace.getBoundingClientRect()
       const canvasRect = canvas.getBoundingClientRect()
       const railRect = rail.getBoundingClientRect()

@@ -13,7 +13,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentType,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
 } from 'react'
 import CameraIcon from 'lucide-react/dist/esm/icons/camera.mjs'
@@ -42,7 +44,11 @@ import {
   type PixelPoint,
 } from './google-projection-overlay'
 import { MapError } from './map-error'
-import { DEFAULT_MAP_ZOOM, MapCameraController } from './map-camera-controller'
+import {
+  DEFAULT_MAP_ZOOM,
+  MapCameraController,
+  type MapCameraControllerProps,
+} from './map-camera-controller'
 import { useMapRuntime } from './map-runtime-context'
 import { MapViewModeControl } from './map-view-mode-control'
 import {
@@ -50,7 +56,10 @@ import {
   useOfficeViewState,
   type MapCameraRequest,
 } from './office-view-context'
-import { StreetViewController } from './street-view-controller'
+import {
+  StreetViewController,
+  type StreetViewControllerProps,
+} from './street-view-controller'
 
 const NYC_BOUNDS = {
   west: -74.28,
@@ -64,6 +73,7 @@ const MARKER_POINT_GAP = 6
 const LOW_ZOOM_THRESHOLD = 12.5
 
 export type JobMapProps = {
+  googleAdapter?: JobMapGoogleAdapter
   groups: AnchoredCompanyWithJobs[]
   selectedCompanyId?: string
   detailCompanyId?: string
@@ -73,6 +83,37 @@ export type JobMapProps = {
   onHighlightCompany: (companyId?: string) => void
   showViewModeControl?: boolean
   className?: string
+}
+
+export type GoogleMapCanvasProps = {
+  children?: ReactNode
+  colorScheme: 'light'
+  mapId: string
+  onIdle: () => void
+  renderingType: 'vector'
+  reuseMaps: boolean
+}
+
+export type GoogleMapMarkerProps = {
+  anchor: 'bottom' | 'center'
+  children?: ReactNode
+  position: LatLngLiteral
+  zIndex: number
+}
+
+export type GoogleMapViewport = {
+  createProjectionOverlay(onProjectionReady: () => void): GoogleProjectionOverlay
+  getSize(): ViewportSize
+  getZoom(): number | undefined
+  subscribeToResize(onResize: () => void): () => void
+}
+
+export type JobMapGoogleAdapter = {
+  CameraController: ComponentType<MapCameraControllerProps>
+  MapCanvas: ComponentType<GoogleMapCanvasProps>
+  Marker: ComponentType<GoogleMapMarkerProps>
+  StreetViewController: ComponentType<StreetViewControllerProps>
+  useViewport: () => GoogleMapViewport | null
 }
 
 type LayoutById = Record<string, MarkerLayout>
@@ -89,8 +130,86 @@ type IdentityLayoutCalculation = {
   error?: Error
 }
 
-type MarkerSurfaceProps = JobMapProps & {
+type MarkerSurfaceProps = Omit<JobMapProps, 'googleAdapter'> & {
   rootRef: RefObject<HTMLElement | null>
+}
+
+function ProductionGoogleMapCanvas({ children, mapId, onIdle }: GoogleMapCanvasProps) {
+  return (
+    <Map
+      reuseMaps
+      mapId={mapId}
+      colorScheme={ColorScheme.LIGHT}
+      renderingType={RenderingType.VECTOR}
+      defaultCenter={INITIAL_CENTER}
+      defaultZoom={DEFAULT_MAP_ZOOM}
+      defaultHeading={0}
+      defaultTilt={0}
+      minZoom={9.5}
+      maxZoom={18}
+      restriction={{ latLngBounds: NYC_BOUNDS, strictBounds: false }}
+      clickableIcons={false}
+      mapTypeControl={false}
+      fullscreenControl={false}
+      streetViewControl={false}
+      headingInteractionEnabled
+      tiltInteractionEnabled
+      internalUsageAttributionIds={['gmp_git_agentskills_v1']}
+      onIdle={onIdle}
+    >
+      {children}
+    </Map>
+  )
+}
+
+function ProductionGoogleMapMarker({
+  anchor,
+  children,
+  position,
+  zIndex,
+}: GoogleMapMarkerProps) {
+  return (
+    <AdvancedMarker
+      position={position}
+      anchorPoint={
+        anchor === 'center' ? AdvancedMarkerAnchorPoint.CENTER : AdvancedMarkerAnchorPoint.BOTTOM
+      }
+      zIndex={zIndex}
+    >
+      {children}
+    </AdvancedMarker>
+  )
+}
+
+function useProductionGoogleMapViewport(): GoogleMapViewport | null {
+  const map = useMap()
+
+  return useMemo(() => {
+    if (!map) return null
+
+    return {
+      createProjectionOverlay: (onProjectionReady) =>
+        createGoogleProjectionOverlay(map, onProjectionReady),
+      getSize: () => {
+        const mapDiv = map.getDiv()
+        return { width: mapDiv.clientWidth, height: mapDiv.clientHeight }
+      },
+      getZoom: () => map.getZoom(),
+      subscribeToResize: (onResize) => {
+        const observer = new ResizeObserver(onResize)
+        observer.observe(map.getDiv())
+        return () => observer.disconnect()
+      },
+    }
+  }, [map])
+}
+
+const productionGoogleAdapter: JobMapGoogleAdapter = {
+  CameraController: MapCameraController,
+  MapCanvas: ProductionGoogleMapCanvas,
+  Marker: ProductionGoogleMapMarker,
+  StreetViewController,
+  useViewport: useProductionGoogleMapViewport,
 }
 
 function markerPosition(group: AnchoredCompanyWithJobs): LatLngLiteral {
@@ -193,11 +312,13 @@ function calculateIdentityMarkerLayouts({
         reservedTopRight: { width: 72, height: 100 },
       },
     )
+    const layouts: LayoutById = {}
+    for (const layout of nodeLayouts) layouts[layout.id] = layout
 
     return {
       snapshot: {
         nodes,
-        layouts: Object.fromEntries(nodeLayouts.map((layout) => [layout.id, layout])) as LayoutById,
+        layouts,
         pointsByCompanyId,
       },
     }
@@ -663,6 +784,8 @@ function TestJobMap({
         if (!layout || !baseCompanyId || !basePoint) return null
         const xCorrection = node.x - basePoint.x
         const yCorrection = node.y - basePoint.y
+        const companyGroup =
+          node.kind === 'company' ? groupsById.get(node.companyId) : undefined
 
         return (
           <div
@@ -673,20 +796,22 @@ function TestJobMap({
           >
             <div className="absolute -translate-x-1/2 -translate-y-full">
               {node.kind === 'company' ? (
-                <MarkerControl
-                  node={node}
-                  group={groupsById.get(node.companyId)!}
-                  highlightedCompanyId={props.highlightedCompanyId}
-                  layout={layout}
-                  onHighlightCompany={props.onHighlightCompany}
-                  onKeyDown={markerKeyboard.handleKeyDown}
-                  onNodeFocus={markerKeyboard.handleNodeFocus}
-                  onSelectCompany={props.onSelectCompany}
-                  selectedCompanyId={props.selectedCompanyId}
-                  tabIndex={markerKeyboard.tabIndexFor(node.id)}
-                  xCorrection={xCorrection}
-                  yCorrection={yCorrection}
-                />
+                companyGroup ? (
+                  <MarkerControl
+                    node={node}
+                    group={companyGroup}
+                    highlightedCompanyId={props.highlightedCompanyId}
+                    layout={layout}
+                    onHighlightCompany={props.onHighlightCompany}
+                    onKeyDown={markerKeyboard.handleKeyDown}
+                    onNodeFocus={markerKeyboard.handleNodeFocus}
+                    onSelectCompany={props.onSelectCompany}
+                    selectedCompanyId={props.selectedCompanyId}
+                    tabIndex={markerKeyboard.tabIndexFor(node.id)}
+                    xCorrection={xCorrection}
+                    yCorrection={yCorrection}
+                  />
+                ) : null
               ) : (
                 <StackControl
                   node={node}
@@ -729,15 +854,18 @@ function TestStreetView({ group }: { group: AnchoredCompanyWithJobs }) {
 }
 
 function GoogleMarkerLayer({
+  adapter,
   onMapError,
   rootRef,
   settledRevision,
   ...props
 }: MarkerSurfaceProps & {
+  adapter: JobMapGoogleAdapter
   onMapError: (error: Error) => void
   settledRevision: number
 }) {
-  const map = useMap()
+  const { Marker, useViewport } = adapter
+  const map = useViewport()
   const [overlay, setOverlay] = useState<GoogleProjectionOverlay>()
   const [projectionRevision, setProjectionRevision] = useState(0)
 
@@ -746,14 +874,9 @@ function GoogleMarkerLayer({
 
     try {
       let active = true
-      const nextOverlay = createGoogleProjectionOverlay(
-        map,
-        undefined,
-        undefined,
-        () => {
-          if (active) setProjectionRevision((revision) => revision + 1)
-        },
-      )
+      const nextOverlay = map.createProjectionOverlay(() => {
+        if (active) setProjectionRevision((revision) => revision + 1)
+      })
       setOverlay(nextOverlay)
       return () => {
         active = false
@@ -767,11 +890,7 @@ function GoogleMarkerLayer({
   const [viewport, setViewport] = useState<ViewportSize>({ width: 0, height: 0 })
   const measureViewport = useCallback(() => {
     if (!map) return
-    const mapDiv = map.getDiv()
-    const nextViewport = {
-      width: mapDiv.clientWidth,
-      height: mapDiv.clientHeight,
-    }
+    const nextViewport = map.getSize()
     setViewport((current) =>
       current.width === nextViewport.width && current.height === nextViewport.height
         ? current
@@ -781,12 +900,9 @@ function GoogleMarkerLayer({
 
   useEffect(() => {
     if (!map) return
-    const mapDiv = map.getDiv()
 
     measureViewport()
-    const observer = new ResizeObserver(measureViewport)
-    observer.observe(mapDiv)
-    return () => observer.disconnect()
+    return map.subscribeToResize(measureViewport)
   }, [map, measureViewport])
   const project = useCallback(
     (position: LatLngLiteral) => overlay?.project(position),
@@ -837,17 +953,17 @@ function GoogleMarkerLayer({
     const highlighted = group.company.id === props.highlightedCompanyId
 
     return (
-      <AdvancedMarker
+      <Marker
         key={`point:${group.company.id}`}
         position={markerPosition(group)}
-        anchorPoint={AdvancedMarkerAnchorPoint.CENTER}
+        anchor="center"
         zIndex={5}
       >
         <CompanyLocationPoint
           companyId={group.company.id}
           active={selected || highlighted}
         />
-      </AdvancedMarker>
+      </Marker>
     )
   })
   const identityMarkers = markerSnapshot.nodes.map((node) => {
@@ -863,29 +979,33 @@ function GoogleMarkerLayer({
     const selected = node.kind === 'company' && node.companyId === props.selectedCompanyId
     const highlighted =
       node.kind === 'company' && node.companyId === props.highlightedCompanyId
+    const companyGroup =
+      node.kind === 'company' ? groupsById.get(node.companyId) : undefined
 
     return (
-      <AdvancedMarker
+      <Marker
         key={node.id}
         position={markerPosition(baseGroup)}
-        anchorPoint={AdvancedMarkerAnchorPoint.BOTTOM}
+        anchor="bottom"
         zIndex={selected ? 40 : highlighted ? 30 : node.kind === 'stack' ? 20 : 10}
       >
         {node.kind === 'company' ? (
-          <MarkerControl
-            node={node}
-            group={groupsById.get(node.companyId)!}
-            highlightedCompanyId={props.highlightedCompanyId}
-            layout={layout}
-            onHighlightCompany={props.onHighlightCompany}
-            onKeyDown={markerKeyboard.handleKeyDown}
-            onNodeFocus={markerKeyboard.handleNodeFocus}
-            onSelectCompany={props.onSelectCompany}
-            selectedCompanyId={props.selectedCompanyId}
-            tabIndex={markerKeyboard.tabIndexFor(node.id)}
-            xCorrection={xCorrection}
-            yCorrection={yCorrection}
-          />
+          companyGroup ? (
+            <MarkerControl
+              node={node}
+              group={companyGroup}
+              highlightedCompanyId={props.highlightedCompanyId}
+              layout={layout}
+              onHighlightCompany={props.onHighlightCompany}
+              onKeyDown={markerKeyboard.handleKeyDown}
+              onNodeFocus={markerKeyboard.handleNodeFocus}
+              onSelectCompany={props.onSelectCompany}
+              selectedCompanyId={props.selectedCompanyId}
+              tabIndex={markerKeyboard.tabIndexFor(node.id)}
+              xCorrection={xCorrection}
+              yCorrection={yCorrection}
+            />
+          ) : null
         ) : (
           <StackControl
             node={node}
@@ -900,7 +1020,7 @@ function GoogleMarkerLayer({
             yCorrection={yCorrection}
           />
         )}
-      </AdvancedMarker>
+      </Marker>
     )
   })
 
@@ -908,6 +1028,7 @@ function GoogleMarkerLayer({
 }
 
 function GoogleJobMap({
+  adapter,
   cameraRequest,
   mapId,
   onStreetViewError,
@@ -916,53 +1037,46 @@ function GoogleJobMap({
   streetViewGroup,
   ...props
 }: MarkerSurfaceProps & {
+  adapter: JobMapGoogleAdapter
   cameraRequest?: MapCameraRequest
   mapId: string
   onStreetViewError: (error?: Error) => void
   streetViewActive: boolean
   streetViewGroup?: AnchoredCompanyWithJobs
 }) {
+  const {
+    CameraController,
+    MapCanvas,
+    StreetViewController: GoogleStreetViewController,
+  } = adapter
   const [settledRevision, setSettledRevision] = useState(0)
   const [mapError, setMapError] = useState<Error>()
   const handleMapError = useCallback((error: Error) => setMapError(error), [])
 
   return (
     <>
-      <Map
+      <MapCanvas
         reuseMaps
         mapId={mapId}
-        colorScheme={ColorScheme.LIGHT}
-        renderingType={RenderingType.VECTOR}
-        defaultCenter={INITIAL_CENTER}
-        defaultZoom={DEFAULT_MAP_ZOOM}
-        defaultHeading={0}
-        defaultTilt={0}
-        minZoom={9.5}
-        maxZoom={18}
-        restriction={{ latLngBounds: NYC_BOUNDS, strictBounds: false }}
-        clickableIcons={false}
-        mapTypeControl={false}
-        fullscreenControl={false}
-        streetViewControl={false}
-        headingInteractionEnabled
-        tiltInteractionEnabled
-        internalUsageAttributionIds={['gmp_git_agentskills_v1']}
+        colorScheme="light"
+        renderingType="vector"
         onIdle={() => setSettledRevision((revision) => revision + 1)}
       >
-        <MapCameraController groups={props.groups} request={cameraRequest} />
+        <CameraController groups={props.groups} request={cameraRequest} />
         <GoogleMarkerLayer
           {...props}
+          adapter={adapter}
           rootRef={rootRef}
           settledRevision={settledRevision}
           onMapError={handleMapError}
         />
-        <StreetViewController
+        <GoogleStreetViewController
           active={streetViewActive}
           companyId={streetViewGroup?.company.id}
           officePosition={streetViewGroup ? markerPosition(streetViewGroup) : undefined}
           onError={onStreetViewError}
         />
-      </Map>
+      </MapCanvas>
 
       {settledRevision === 0 && !mapError ? (
         <div
@@ -979,7 +1093,7 @@ function GoogleJobMap({
   )
 }
 
-export function JobMap(props: JobMapProps) {
+export function JobMap({ googleAdapter = productionGoogleAdapter, ...props }: JobMapProps) {
   const runtime = useMapRuntime()
   const { cameraRequest, mode, streetViewCompanyId } = useOfficeViewState()
   const { openStreetView, showMap } = useOfficeViewActions()
@@ -1057,6 +1171,7 @@ export function JobMap(props: JobMapProps) {
       ) : (
         <GoogleJobMap
           {...props}
+          adapter={googleAdapter}
           cameraRequest={cameraRequest}
           rootRef={rootRef}
           mapId={runtime.mapId}

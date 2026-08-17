@@ -1,56 +1,94 @@
 import type { NycBorough } from '../../src/data/types'
+import { z } from 'zod'
 
 const CENSUS_GEOCODER_URL = 'https://geocoding.geo.census.gov/geocoder/geographies/onelineaddress'
 const MAX_CENSUS_RESPONSE_BYTES = 64 * 1024
 const DEFAULT_CENSUS_TIMEOUT_MS = 3_000
 
-const COUNTY_BOROUGHS: Readonly<Record<string, NycBorough>> = {
-  '061': 'manhattan',
-  '047': 'brooklyn',
-  '081': 'queens',
-  '005': 'bronx',
-  '085': 'staten-island',
-}
+const COUNTY_BOROUGHS = new Map<string, NycBorough>([
+  ['061', 'manhattan'],
+  ['047', 'brooklyn'],
+  ['081', 'queens'],
+  ['005', 'bronx'],
+  ['085', 'staten-island'],
+])
 
-const STREET_TOKENS: Readonly<Record<string, string>> = {
-  avenue: 'ave',
-  boulevard: 'blvd',
-  broadway: 'broadway',
-  court: 'ct',
-  drive: 'dr',
-  east: 'e',
-  lane: 'ln',
-  north: 'n',
-  parkway: 'pkwy',
-  place: 'pl',
-  plaza: 'plz',
-  road: 'rd',
-  south: 's',
-  street: 'st',
-  west: 'w',
-}
+const STREET_TOKENS = new Map([
+  ['avenue', 'ave'],
+  ['boulevard', 'blvd'],
+  ['broadway', 'broadway'],
+  ['court', 'ct'],
+  ['drive', 'dr'],
+  ['east', 'e'],
+  ['lane', 'ln'],
+  ['north', 'n'],
+  ['parkway', 'pkwy'],
+  ['place', 'pl'],
+  ['plaza', 'plz'],
+  ['road', 'rd'],
+  ['south', 's'],
+  ['street', 'st'],
+  ['west', 'w'],
+])
 
-const ORDINAL_TOKENS: Readonly<Record<string, string>> = {
-  first: '1',
-  second: '2',
-  third: '3',
-  fourth: '4',
-  fifth: '5',
-  sixth: '6',
-  seventh: '7',
-  eighth: '8',
-  ninth: '9',
-  tenth: '10',
-  eleventh: '11',
-  twelfth: '12',
-  thirteenth: '13',
-  fourteenth: '14',
-  fifteenth: '15',
-  sixteenth: '16',
-  seventeenth: '17',
-  eighteenth: '18',
-  nineteenth: '19',
-  twentieth: '20',
+const ORDINAL_TOKENS = new Map([
+  ['first', '1'],
+  ['second', '2'],
+  ['third', '3'],
+  ['fourth', '4'],
+  ['fifth', '5'],
+  ['sixth', '6'],
+  ['seventh', '7'],
+  ['eighth', '8'],
+  ['ninth', '9'],
+  ['tenth', '10'],
+  ['eleventh', '11'],
+  ['twelfth', '12'],
+  ['thirteenth', '13'],
+  ['fourteenth', '14'],
+  ['fifteenth', '15'],
+  ['sixteenth', '16'],
+  ['seventeenth', '17'],
+  ['eighteenth', '18'],
+  ['nineteenth', '19'],
+  ['twentieth', '20'],
+])
+
+const censusRootSchema = z
+  .object({
+    result: z
+      .object({
+        addressMatches: z.array(z.unknown()),
+      })
+      .passthrough(),
+  })
+  .passthrough()
+
+const censusMatchSchema = z
+  .object({
+    matchedAddress: z.string(),
+    coordinates: z
+      .object({
+        x: z.number().finite(),
+        y: z.number().finite(),
+      })
+      .passthrough(),
+    geographies: z
+      .object({
+        Counties: z.array(z.object({ STATE: z.string(), COUNTY: z.string() }).passthrough()),
+      })
+      .passthrough(),
+  })
+  .passthrough()
+
+type CensusRootPayload = z.infer<typeof censusRootSchema>
+
+export type CensusAudit = {
+  provider: 'us-census-geocoder'
+  benchmark: 'Public_AR_Current'
+  vintage: 'Current_Current'
+  matchedAddress: string
+  countyFips: string
 }
 
 export type CensusPlacement = {
@@ -62,7 +100,7 @@ export type CensusPlacement = {
 }
 
 export type CensusGeocodeResult =
-  | { status: 'matched'; placement: CensusPlacement; audit: Record<string, unknown> }
+  | { status: 'matched'; placement: CensusPlacement; audit: CensusAudit }
   | { status: 'rejected'; code: 'no-match' | 'multiple-matches' | 'address-mismatch' | 'non-nyc' | 'bad-coordinates' }
   | { status: 'retryable'; code: 'http-error' | 'aborted' | 'malformed-response' | 'oversized-response' | 'network-error' }
 
@@ -90,10 +128,10 @@ function normalizeStreet(value: string): string {
     .split(' ')
     .filter(Boolean)
     .map((token) => (
-      ORDINAL_TOKENS[token]
+      ORDINAL_TOKENS.get(token)
       ?? token.replace(/^(\d+)(?:st|nd|rd|th)$/, '$1')
     ))
-    .map((token) => STREET_TOKENS[token] ?? token)
+    .map((token) => STREET_TOKENS.get(token) ?? token)
     .join(' ')
 }
 
@@ -141,14 +179,9 @@ export function censusAddressesAgree(proposal: string, matched: string): boolean
     left.postalCode === right.postalCode
 }
 
-function object(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null
-}
-
-function finiteCoordinate(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
+function boroughForCountyFips(countyFips: string): { countyFips: string; borough: NycBorough } | null {
+  const borough = COUNTY_BOROUGHS.get(countyFips)
+  return borough === undefined ? null : { countyFips, borough }
 }
 
 function inNycRange(latitude: number, longitude: number): boolean {
@@ -182,54 +215,42 @@ async function readBoundedBody(response: Response): Promise<string | 'oversized'
   return new TextDecoder().decode(body)
 }
 
-function parseCensusPlacement(payload: unknown, proposalAddress: string): CensusGeocodeResult {
-  const root = object(payload)
-  const result = object(root?.result)
-  const matches = result?.addressMatches
-  if (!Array.isArray(matches)) return { status: 'retryable', code: 'malformed-response' }
+function parseCensusPlacement(payload: CensusRootPayload, proposalAddress: string): CensusGeocodeResult {
+  const matches = payload.result.addressMatches
   if (matches.length === 0) return { status: 'rejected', code: 'no-match' }
   if (matches.length !== 1) return { status: 'rejected', code: 'multiple-matches' }
 
-  const match = object(matches[0])
-  const matchedAddress = match?.matchedAddress
-  const coordinates = object(match?.coordinates)
-  const longitude = finiteCoordinate(coordinates?.x)
-  const latitude = finiteCoordinate(coordinates?.y)
-  if (typeof matchedAddress !== 'string' || longitude === null || latitude === null) {
-    return { status: 'retryable', code: 'malformed-response' }
-  }
+  const parsedMatch = censusMatchSchema.safeParse(matches[0])
+  if (!parsedMatch.success) return { status: 'retryable', code: 'malformed-response' }
+  const match = parsedMatch.data
+  const matchedAddress = match.matchedAddress
+  const longitude = match.coordinates.x
+  const latitude = match.coordinates.y
   if (!censusAddressesAgree(proposalAddress, matchedAddress)) {
     return { status: 'rejected', code: 'address-mismatch' }
   }
   if (!inNycRange(latitude, longitude)) return { status: 'rejected', code: 'bad-coordinates' }
 
-  const geographies = object(match?.geographies)
-  const counties = geographies?.Counties
-  if (!Array.isArray(counties)) return { status: 'retryable', code: 'malformed-response' }
-  const county = counties.map(object).find((candidate) => (
-    candidate !== null &&
-    typeof candidate.STATE === 'string' &&
-    candidate.STATE === '36' &&
-    typeof candidate.COUNTY === 'string' &&
-    COUNTY_BOROUGHS[candidate.COUNTY] !== undefined
-  ))
+  const county = match.geographies.Counties
+    .filter((candidate) => candidate.STATE === '36')
+    .map((candidate) => boroughForCountyFips(candidate.COUNTY))
+    .find((candidate) => candidate !== null)
   if (county === undefined || county === null) return { status: 'rejected', code: 'non-nyc' }
-  const countyFips = county.COUNTY as keyof typeof COUNTY_BOROUGHS
   return {
     status: 'matched',
     placement: {
-      borough: COUNTY_BOROUGHS[countyFips],
+      borough: county.borough,
       latitude,
       longitude,
       matchedAddress,
-      countyFips,
+      countyFips: county.countyFips,
     },
     audit: {
       provider: 'us-census-geocoder',
       benchmark: 'Public_AR_Current',
       vintage: 'Current_Current',
       matchedAddress,
-      countyFips,
+      countyFips: county.countyFips,
     },
   }
 }
@@ -256,7 +277,9 @@ export async function geocodeOfficeAddressWithCensus(
     const body = await readBoundedBody(response)
     if (body === 'oversized') return { status: 'retryable', code: 'oversized-response' }
     try {
-      return parseCensusPlacement(JSON.parse(body), address)
+      const payload = censusRootSchema.safeParse(JSON.parse(body))
+      if (!payload.success) return { status: 'retryable', code: 'malformed-response' }
+      return parseCensusPlacement(payload.data, address)
     } catch {
       return { status: 'retryable', code: 'malformed-response' }
     }

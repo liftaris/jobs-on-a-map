@@ -4,13 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ExactAnchoredCompany } from '@/data/types'
 
-const loader = vi.hoisted(() => vi.fn())
-
-vi.mock('./office-media-gallery-loader', () => ({
-  loadOfficeMediaGallery: loader,
-}))
-
 import { LazyOfficeMediaGallery } from './lazy-office-media-gallery'
+import { loadOfficeMediaGallery } from './office-media-gallery-loader'
+
+const loader = vi.fn<typeof loadOfficeMediaGallery>()
 
 const company: ExactAnchoredCompany = {
   id: 'acme',
@@ -48,7 +45,7 @@ describe('LazyOfficeMediaGallery', () => {
       .mockResolvedValueOnce({
         default: () => <div data-testid="loaded-office-media">Office media loaded</div>,
       })
-    render(<LazyOfficeMediaGallery company={company} />)
+    render(<LazyOfficeMediaGallery company={company} load={loader} />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('office media chunk unavailable')
     await user.click(screen.getByRole('button', { name: 'Retry office media' }))

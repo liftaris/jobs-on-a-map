@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { lookupPlacePhotos } from './place-photo-client'
+import {
+  lookupPlacePhotos,
+  type PlacePhotoProviderAuthor,
+  type PlacePhotoProviderMedia,
+  type PlacePhotoProviderPlace,
+  type PlacePhotoSearchClient,
+} from './place-photo-client'
 
 const companyName = 'Acme Labs'
 const address = '1600 Amphitheatre Pkwy, Mountain View, CA 94043'
@@ -15,29 +21,34 @@ const expectedRequest = {
   maxResultCount: 5,
 }
 
-function makePlacesLibrary(searchByText: unknown) {
+type SearchByText = PlacePhotoSearchClient['Place']['searchByText']
+
+function makePlacesLibrary(searchByText: SearchByText): PlacePhotoSearchClient {
   return {
     Place: { searchByText },
-  } as unknown as google.maps.PlacesLibrary
+  }
 }
 
-function makeAuthor(displayName: string, uri: string | null = null) {
-  return { displayName, uri } as unknown as google.maps.places.AuthorAttribution
+function makeAuthor(
+  displayName: string,
+  uri: string | null = null,
+): PlacePhotoProviderAuthor {
+  return { displayName, uri }
 }
 
 function makePhoto(
   index: number,
-  authorAttributions: google.maps.places.AuthorAttribution[] = [],
+  authorAttributions: PlacePhotoProviderAuthor[] = [],
 ) {
   const getURI = vi.fn((_options?: google.maps.places.PhotoOptions) =>
     `https://places.googleapis.test/photo-${index}.jpg`,
   )
-  const photo = {
+  const photo: PlacePhotoProviderMedia = {
     authorAttributions,
     getURI,
     heightPx: 720 + index,
     widthPx: 1280 + index,
-  } as unknown as google.maps.places.Photo
+  }
 
   return { getURI, photo }
 }
@@ -53,21 +64,20 @@ function makePlace({
   formattedAddress?: string
   placeLatitude?: number
   placeLongitude?: number
-  photos?: google.maps.places.Photo[]
-} = {}) {
+  photos?: PlacePhotoProviderMedia[]
+} = {}): PlacePhotoProviderPlace {
   return {
     displayName,
     formattedAddress,
-    id: 'provider-place-id',
     location: {
       lat: () => placeLatitude,
       lng: () => placeLongitude,
     },
     photos,
-  } as unknown as google.maps.places.Place
+  }
 }
 
-function lookup(places: google.maps.PlacesLibrary) {
+function lookup(places: PlacePhotoSearchClient) {
   return lookupPlacePhotos({
     address,
     companyName,
@@ -87,7 +97,7 @@ describe('lookupPlacePhotos', () => {
     const distantPhoto = makePhoto(1)
     const nearbyPhoto = makePhoto(2)
     const searchByText = vi
-      .fn<typeof google.maps.places.Place.searchByText>()
+      .fn<SearchByText>()
       .mockResolvedValue({
         places: [
           makePlace({ displayName: 'Acme Without Photos', photos: [] }),
@@ -137,7 +147,7 @@ describe('lookupPlacePhotos', () => {
       photos: [photo],
     })
     const searchByText = vi
-      .fn<typeof google.maps.places.Place.searchByText>()
+      .fn<SearchByText>()
       .mockResolvedValueOnce({ places: [companyPlace] })
       .mockResolvedValueOnce({ places: [buildingPlace] })
 
@@ -158,7 +168,7 @@ describe('lookupPlacePhotos', () => {
     const companyPhoto = makePhoto(3)
     const buildingPhoto = makePhoto(4)
     const searchByText = vi
-      .fn<typeof google.maps.places.Place.searchByText>()
+      .fn<SearchByText>()
       .mockResolvedValueOnce({
         places: [
           makePlace({
@@ -193,7 +203,7 @@ describe('lookupPlacePhotos', () => {
       ]),
     )
     const searchByText = vi
-      .fn<typeof google.maps.places.Place.searchByText>()
+      .fn<SearchByText>()
       .mockResolvedValue({
         places: [makePlace({ photos: providerPhotos.map(({ photo }) => photo) })],
       })
@@ -229,7 +239,7 @@ describe('lookupPlacePhotos', () => {
   it('preserves provider error rejections', async () => {
     const providerError = new Error('Places request failed')
     const searchByText = vi
-      .fn<typeof google.maps.places.Place.searchByText>()
+      .fn<SearchByText>()
       .mockRejectedValue(providerError)
 
     await expect(lookup(makePlacesLibrary(searchByText))).rejects.toBe(providerError)

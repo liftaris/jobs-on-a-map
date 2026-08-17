@@ -3,19 +3,21 @@ import type {
   NycBorough,
   ProviderFailureCode,
 } from './contracts'
+import { z } from 'zod'
 import { readBoundedJson } from './provider-response'
+import { jsonValueSchema, type JsonValue } from '../contracts'
 
 const ENDPOINT = 'https://api.nyc.gov/geoclient/v2/address'
 const MAX_RESPONSE_BYTES = 256 * 1024
 const TIMEOUT_MS = 10_000
 
-const boroughs: Record<string, NycBorough> = {
-  MANHATTAN: 'manhattan',
-  BROOKLYN: 'brooklyn',
-  QUEENS: 'queens',
-  BRONX: 'bronx',
-  'STATEN ISLAND': 'staten-island',
-}
+const boroughs = new Map<string, NycBorough>([
+  ['MANHATTAN', 'manhattan'],
+  ['BROOKLYN', 'brooklyn'],
+  ['QUEENS', 'queens'],
+  ['BRONX', 'bronx'],
+  ['STATEN ISLAND', 'staten-island'],
+])
 
 type GeoclientInput = {
   subscriptionKey: string
@@ -27,11 +29,30 @@ type GeoclientOptions = {
   timeoutMilliseconds?: number
 }
 
-function object(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null
+type AddressParameters = {
+  houseNumber: string
+  street: string
+  borough: string
+  zip?: string
 }
+
+const geoclientAddressSchema = z.object({
+  houseNumber: z.string(),
+  firstStreetNameNormalized: z.string(),
+  firstBoroughName: z.string(),
+  zipCode: z.string(),
+  latitude: z.number().finite(),
+  longitude: z.number().finite(),
+}).passthrough()
+
+const geoclientCandidateEnvelopeSchema = z
+  .object({ response: geoclientAddressSchema })
+  .passthrough()
+
+const geoclientResponseSchema = z.object({
+  address: jsonValueSchema.optional(),
+  results: z.array(jsonValueSchema).optional(),
+}).passthrough()
 
 function httpCode(status: number): ProviderFailureCode {
   if (status === 401 || status === 403) return 'authentication'
@@ -39,12 +60,7 @@ function httpCode(status: number): ProviderFailureCode {
   return 'provider-error'
 }
 
-function addressParameters(value: string): {
-  houseNumber: string
-  street: string
-  borough: string
-  zip?: string
-} | null {
+function addressParameters(value: string): AddressParameters | null {
   const segments = value.split(',').map((segment) => segment.trim()).filter(Boolean)
   const streetPattern = /^(\d+[A-Za-z-]*)\s+(.+)$/
   const streetSuffixPattern = /(?:\b(?:street|st|avenue|ave|road|rd|place|pl|plaza|boulevard|blvd|lane|ln|drive|dr|way|parkway|pkwy|court|ct)|^broadway)$/i
@@ -69,38 +85,34 @@ function addressParameters(value: string): {
             : null
   if (borough === null) return null
   const zip = joined.match(/\b(\d{5})(?:-\d{4})?\b/)?.[1]
-  return {
+  const parameters: AddressParameters = {
     houseNumber: streetMatch[1],
     street: streetMatch[2],
     borough,
-    ...(zip === undefined ? {} : { zip }),
   }
+  if (zip !== undefined) parameters.zip = zip
+  return parameters
 }
 
 
-function mappedResult(value: unknown): Extract<GeoclientComparison, { status: 'matched' }> | null {
-  const item = object(value)
-  const response = object(item?.response) ?? item
+function mappedResult(value: JsonValue): Extract<GeoclientComparison, { status: 'matched' }> | null {
+  const envelope = geoclientCandidateEnvelopeSchema.safeParse(value)
+  const direct = geoclientAddressSchema.safeParse(value)
+  const response = envelope.success
+    ? envelope.data.response
+    : direct.success
+      ? direct.data
+      : null
   if (response === null) return null
-  const houseNumber = response.houseNumber
-  const street = response.firstStreetNameNormalized
-  const boroughName = response.firstBoroughName
-  const zip = response.zipCode
-  const latitude = response.latitude
-  const longitude = response.longitude
-  if (
-    typeof houseNumber !== 'string' ||
-    typeof street !== 'string' ||
-    typeof boroughName !== 'string' ||
-    typeof zip !== 'string' ||
-    typeof latitude !== 'number' ||
-    typeof longitude !== 'number' ||
-    !Number.isFinite(latitude) ||
-    !Number.isFinite(longitude)
-  ) {
-    return null
-  }
-  const borough = boroughs[boroughName.trim().toUpperCase()]
+  const {
+    houseNumber,
+    firstStreetNameNormalized: street,
+    firstBoroughName: boroughName,
+    zipCode: zip,
+    latitude,
+    longitude,
+  } = response
+  const borough = boroughs.get(boroughName.trim().toUpperCase())
   if (borough === undefined) return null
   return {
     status: 'matched',
@@ -145,9 +157,9 @@ export async function compareGeoclientAddress(
     }
     if (!response.ok) return { status: 'failed', code: httpCode(response.status) }
 
-    let value: unknown
+    let value: z.infer<typeof geoclientResponseSchema>
     try {
-      value = await readBoundedJson(response, MAX_RESPONSE_BYTES, controller)
+      value = await readBoundedJson(response, MAX_RESPONSE_BYTES, controller, geoclientResponseSchema)
     } catch (error) {
       return {
         status: 'failed',
@@ -158,12 +170,9 @@ export async function compareGeoclientAddress(
           : 'malformed-response',
       }
     }
-    const root = object(value)
-    if (root === null) return { status: 'failed', code: 'malformed-response' }
-    const address = object(root.address)
-    const candidates = address === null
-      ? (Array.isArray(root.results) ? root.results : [])
-      : [address]
+    const candidates = value.address === undefined || value.address === null
+      ? (value.results ?? [])
+      : [value.address]
     const matches = candidates
       .map(mappedResult)
       .filter((result): result is NonNullable<typeof result> => result !== null)

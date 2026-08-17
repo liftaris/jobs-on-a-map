@@ -4,8 +4,26 @@ import type { RefreshRunEnvironment } from '../refresh/run'
 import { startRefreshForPublicationDebt } from './publication-debt'
 
 describe('publication debt refresh helper', () => {
+  const unusedDatabase = {
+    prepare(): never {
+      throw new Error('The injected publication-debt dependencies must own database access')
+    },
+    batch(): never {
+      throw new Error('The injected publication-debt dependencies must own database access')
+    },
+    exec(): never {
+      throw new Error('The injected publication-debt dependencies must own database access')
+    },
+    withSession(): never {
+      throw new Error('The injected publication-debt dependencies must own database access')
+    },
+    dump(): never {
+      throw new Error('The injected publication-debt dependencies must own database access')
+    },
+  } satisfies D1Database
+
   const environment: RefreshRunEnvironment = {
-    DB: {} as D1Database,
+    DB: unusedDatabase,
     JOB_REFRESH_QUEUE: { sendBatch: async () => undefined },
   }
 

@@ -1,8 +1,10 @@
 import {
+  jsonValueSchema,
   officeAnchorInputSchema,
   type OfficeAnchorInput,
 } from './contracts'
 import {
+  summarizeWorkflowOutput,
   validateCompletedResearchResult,
   type EvidenceMetadata,
 } from './dev-contract'
@@ -104,12 +106,9 @@ async function researchStatus<Environment>(
     } catch {
       return jsonError('Research status is temporarily unavailable', 502)
     }
-    const candidate = typeof status.output === 'object' && status.output !== null
-      ? status.output as { status?: unknown; evidenceIds?: unknown }
-      : null
-    const requestedEvidenceIds = candidate?.status === 'candidate' && Array.isArray(candidate.evidenceIds)
-      ? candidate.evidenceIds.filter((value): value is string => typeof value === 'string')
-      : []
+    const parsedOutput = jsonValueSchema.safeParse(status.output)
+    const output = parsedOutput.success ? parsedOutput.data : null
+    const requestedEvidenceIds = summarizeWorkflowOutput(output).evidenceIds
 
     let evidence: EvidenceMetadata[]
     try {
@@ -120,7 +119,7 @@ async function researchStatus<Environment>(
 
     let completed: ReturnType<typeof validateCompletedResearchResult>
     try {
-      completed = validateCompletedResearchResult(status.output, evidence)
+      completed = validateCompletedResearchResult(output, evidence)
     } catch {
       return jsonError('Workflow returned an invalid result', 502)
     }

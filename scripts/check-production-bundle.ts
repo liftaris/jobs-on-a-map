@@ -23,6 +23,8 @@ const LAZY_FEATURE_SENTINELS = [
   'Google Places photos',
   'Aerial View lookup failed',
 ] as const
+const MAX_CLIENT_CSS_BYTES = 110_000
+const MAX_OFFICE_MEDIA_CHUNK_BYTES = 20_000
 
 async function files(directory: string): Promise<string[]> {
   const entries = await readdir(directory, { withFileTypes: true })
@@ -100,6 +102,27 @@ if (missingFeatures.length > 0) {
   throw new Error(`Production client omitted expected lazy features: ${missingFeatures.join(', ')}`)
 }
 
+const clientCssBytes = emittedFiles
+  .filter((file) => file.endsWith('.css'))
+  .reduce((total, file) => total + (artifactByPath.get(file)?.byteLength ?? 0), 0)
+if (clientCssBytes > MAX_CLIENT_CSS_BYTES) {
+  throw new Error(
+    `Production client CSS is ${clientCssBytes} bytes; budget is ${MAX_CLIENT_CSS_BYTES} bytes`,
+  )
+}
+
+const officeMediaPath = javascript.find((file) => {
+  const source = sourceByPath.get(file)
+  return source?.includes('Google Places photos') && source.includes('Aerial View lookup failed')
+})
+if (officeMediaPath === undefined) throw new Error('Office media lazy chunk was not found')
+const officeMediaBytes = artifactByPath.get(officeMediaPath)?.byteLength ?? 0
+if (officeMediaBytes > MAX_OFFICE_MEDIA_CHUNK_BYTES) {
+  throw new Error(
+    `Office media lazy chunk is ${officeMediaBytes} bytes; budget is ${MAX_OFFICE_MEDIA_CHUNK_BYTES} bytes`,
+  )
+}
+
 console.info(
   JSON.stringify({
     status: 'ok',
@@ -107,6 +130,8 @@ console.info(
     lazyChecked: LAZY_FEATURE_SENTINELS.length,
     entry: path.relative(CLIENT, entryPath),
     eagerFiles: eagerPaths.size,
+    clientCssBytes,
+    officeMediaBytes,
     client: 'dist/client',
   }),
 )

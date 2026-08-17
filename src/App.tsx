@@ -4,6 +4,11 @@ import { JobDetailSheet } from '@/components/jobs/job-detail-sheet'
 import { AppHeader } from '@/components/layout/app-header'
 import { DesktopWorkspace } from '@/components/layout/desktop-workspace'
 import { MobileWorkspace } from '@/components/layout/mobile-workspace'
+import {
+  JobMapFeatureBoundary,
+  type JobMapFeatureIntegration,
+} from '@/components/map/lazy-job-map-feature'
+import { prepareJobMapFeature } from '@/components/map/job-map-feature-loader'
 import { useOfficeViewActions } from '@/components/map/office-view-context'
 import { SearchBar } from '@/components/search/search-bar'
 import type { JobDataSource } from '@/data/job-boards/data-source'
@@ -14,9 +19,21 @@ import { useMediaQuery } from '@/hooks/use-media-query'
 
 export type AppProps = {
   jobDataSource: JobDataSource
+  mapFeatureIntegration?: JobMapFeatureIntegration
 }
 
-function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
+const defaultJobMapFeatureIntegration: JobMapFeatureIntegration = {
+  component: JobMapFeatureBoundary,
+  prepare: prepareJobMapFeature,
+}
+
+function ReadyApp({
+  jobDataState,
+  mapFeatureIntegration,
+}: {
+  jobDataState: ReadyJobDataState
+  mapFeatureIntegration: JobMapFeatureIntegration
+}) {
   const search = useJobSearch(jobDataState.dataset, jobDataState.progress.complete)
   const {
     clearCompany,
@@ -57,6 +74,7 @@ function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
   )
 
   const workspaceProps = {
+    mapFeatureIntegration,
     groups: search.groups,
     selectedCompanyId: search.focusedCompanyId,
     companyFocusRevision: search.companyFocusRevision,
@@ -114,12 +132,20 @@ function ReadyApp({ jobDataState }: { jobDataState: ReadyJobDataState }) {
   )
 }
 
-export default function App({ jobDataSource }: AppProps) {
+export default function App({
+  jobDataSource,
+  mapFeatureIntegration = defaultJobMapFeatureIntegration,
+}: AppProps) {
   const { state, retry } = useJobData(jobDataSource)
 
   return (
     <JobDataBoundary state={state} retry={retry}>
-      {state.status === 'ready' ? <ReadyApp jobDataState={state} /> : null}
+      {state.status === 'ready' ? (
+        <ReadyApp
+          jobDataState={state}
+          mapFeatureIntegration={mapFeatureIntegration}
+        />
+      ) : null}
     </JobDataBoundary>
   )
 }

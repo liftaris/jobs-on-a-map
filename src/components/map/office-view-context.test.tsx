@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
+import type { OfficeViewStateValue } from './office-view-context'
 import {
   OfficeViewProvider,
   useOfficeViewActions,
@@ -80,7 +81,7 @@ function ActionOnlyConsumer({ onRender }: { onRender: () => void }) {
   )
 }
 
-function expectCameraState(cameraState: object) {
+function expectCameraState(cameraState: OfficeViewStateValue) {
   expect(screen.getByRole('status', { name: 'Camera state' })).toHaveTextContent(
     JSON.stringify(cameraState),
   )

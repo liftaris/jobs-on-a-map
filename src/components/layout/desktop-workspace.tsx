@@ -2,10 +2,11 @@ import { Activity, memo } from 'react'
 import type { Company, CompanyWithJobs, Job } from '@/data/types'
 import { DesktopJobDetailPanel } from '@/components/jobs/desktop-job-detail-panel'
 import { JobList } from '@/components/jobs/job-list'
-import { JobMapFeatureBoundary } from '@/components/map/lazy-job-map-feature'
+import type { JobMapFeatureIntegration } from '@/components/map/lazy-job-map-feature'
 import { cn } from '@/lib/utils'
 
 export type DesktopWorkspaceProps = {
+  mapFeatureIntegration: JobMapFeatureIntegration
   groups: CompanyWithJobs[]
   selectedCompanyId?: string
   companyFocusRevision: number
@@ -24,6 +25,7 @@ export type DesktopWorkspaceProps = {
 }
 
 export const DesktopWorkspace = memo(function DesktopWorkspace(props: DesktopWorkspaceProps) {
+  const MapFeature = props.mapFeatureIntegration.component
   const detailOpen = Boolean(props.selectedJob && props.selectedJobCompany)
 
   return (
@@ -61,7 +63,7 @@ export const DesktopWorkspace = memo(function DesktopWorkspace(props: DesktopWor
         ) : null}
       </aside>
       <section className="map-vignette relative min-h-0 overflow-hidden bg-muted" aria-label="Company office map">
-        <JobMapFeatureBoundary
+        <MapFeature
           groups={props.groups}
           selectedCompanyId={props.selectedCompanyId}
           detailCompanyId={props.selectedJobCompany?.id}

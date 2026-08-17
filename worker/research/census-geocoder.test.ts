@@ -5,7 +5,13 @@ import {
   geocodeOfficeAddressWithCensus,
 } from './census-geocoder'
 
-function censusResponse(overrides: Record<string, unknown> = {}): Response {
+type CensusMatchOverrides = {
+  matchedAddress?: string
+  coordinates?: { x: number; y: number }
+  geographies?: { Counties: readonly { STATE: string; COUNTY: string }[] }
+}
+
+function censusResponse(overrides: CensusMatchOverrides = {}): Response {
   return Response.json({
     result: {
       addressMatches: [{

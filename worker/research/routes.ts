@@ -1,11 +1,23 @@
 import { startOfficeAnchorResearchRun, reconcileOfficeAnchorResearchRun } from './run'
 import type { OfficeAnchorResearchEnvironment } from './run'
 import { readOfficeAnchorResearchRun } from './repository'
+import { z } from 'zod'
 
-type ResearchRouteEnvironment = Env & OfficeAnchorResearchEnvironment & {
+export type ResearchRouteEnvironment = Omit<Env, 'OFFICE_ANCHOR_RESEARCH'> & OfficeAnchorResearchEnvironment & {
   DB: D1Database
   OFFICE_ANCHOR_RESEARCH_TOKEN?: string
 }
+
+const startBodySchema = z
+  .object({
+    companyId: z
+      .string()
+      .min(1)
+      .max(128)
+      .refine((value) => value === value.trim())
+      .optional(),
+  })
+  .strict()
 
 function notFound(): Response {
   return Response.json({ error: 'Not found' }, { status: 404 })
@@ -37,7 +49,7 @@ async function sameText(left: string, right: string): Promise<boolean> {
 
 async function authorized(request: Request, env: ResearchRouteEnvironment): Promise<boolean> {
   const token = env.OFFICE_ANCHOR_RESEARCH_TOKEN
-  if (typeof token !== 'string' || token.length === 0) return false
+  if (token === undefined || token.length === 0) return false
   const authorization = request.headers.get('Authorization')
   if (authorization === null) return false
   const expected = `Bearer ${token}`
@@ -46,25 +58,17 @@ async function authorized(request: Request, env: ResearchRouteEnvironment): Prom
 
 async function start(request: Request, env: ResearchRouteEnvironment): Promise<Response> {
   if (request.method !== 'POST') return methodNotAllowed('POST')
-  let companyId: string | undefined
   if (!request.headers.get('content-type')?.includes('application/json')) {
     return Response.json({ error: 'Expected JSON request body' }, { status: 400 })
   }
-  const body = await request.json().catch(() => null)
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-    return Response.json({ error: 'Invalid request body' }, { status: 400 })
-  }
-  const keys = Object.keys(body)
-  if (keys.some((key) => key !== 'companyId')) {
-    return Response.json({ error: 'Invalid request body' }, { status: 400 })
-  }
-  const value = (body as { companyId?: unknown }).companyId
-  if (value !== undefined) {
-    if (typeof value !== 'string' || value.trim() !== value || value.length === 0 || value.length > 128) {
+  const body = startBodySchema.safeParse(await request.json().catch(() => null))
+  if (!body.success) {
+    if (body.error.issues.some((issue) => issue.path[0] === 'companyId')) {
       return Response.json({ error: 'Invalid company ID' }, { status: 400 })
     }
-    companyId = value
+    return Response.json({ error: 'Invalid request body' }, { status: 400 })
   }
+  const { companyId } = body.data
   const result = await startOfficeAnchorResearchRun(env, { companyId })
   return Response.json(result, {
     status: result.status === 'no-candidate' || result.status === 'stale-or-ineligible' ? 404 : 202,

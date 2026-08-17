@@ -8,7 +8,11 @@ describe('Workflow instance status boundary', () => {
     })).resolves.toEqual({ status: 'unknown' })
 
     await expect(readWorkflowInstanceStatus(async () => {
-      throw { code: 'instance.not_found' }
+      throw { code: 'instance.not_found', message: 'Workflow instance was not found' }
+    })).resolves.toEqual({ status: 'unknown' })
+
+    await expect(readWorkflowInstanceStatus(async () => {
+      throw { code: 'other', message: 'instance.not_found' }
     })).resolves.toEqual({ status: 'unknown' })
   })
 

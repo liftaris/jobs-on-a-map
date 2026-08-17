@@ -7,13 +7,15 @@ import { useMapRuntime } from '@/components/map/map-runtime-context'
 import { Button } from '@/components/ui/button'
 import type { ExactAnchoredCompany, ExactCompanyOffice } from '@/data/types'
 
+import type { PlacePhotoLookupResult } from './place-photo-client'
 import {
-  lookupPlacePhotos,
-  type PlacePhotoLookupResult,
-} from './place-photo-client'
+  createProductionPlacePhotoDependencies,
+  type PlacePhotoCarouselDependencies,
+} from './place-photo-carousel-dependencies'
 
 export type PlacePhotoCarouselProps = {
   company: ExactAnchoredCompany
+  dependencies?: PlacePhotoCarouselDependencies
 }
 
 type ActivePlacePhotoResult = Extract<PlacePhotoLookupResult, { status: 'active' }>
@@ -28,10 +30,6 @@ type CarouselResult =
 type CarouselState = {
   requestIdentity: string
   result: CarouselResult
-}
-
-function normalizeError(error: unknown) {
-  return error instanceof Error ? error : new Error(String(error))
 }
 
 function StateMessage({ children }: { children: ReactNode }) {
@@ -179,12 +177,14 @@ function ActiveCarousel({
 
 function ProductionPlacePhotoCarousel({
   company,
+  dependencies,
   office,
 }: {
   company: ExactAnchoredCompany
+  dependencies: PlacePhotoCarouselDependencies
   office: ExactCompanyOffice
 }) {
-  const apiIsLoaded = useApiIsLoaded()
+  const { apiIsLoaded, loadPlacesLibrary: loadLibrary, lookup } = dependencies
   const [attempt, setAttempt] = useState(0)
   const [activeIndex, setActiveIndex] = useState(0)
   const { address, latitude, longitude } = office
@@ -216,9 +216,7 @@ function ProductionPlacePhotoCarousel({
 
       void (async () => {
         try {
-          const places = (await google.maps.importLibrary(
-            'places',
-          )) as google.maps.PlacesLibrary
+          const places = await loadLibrary('places')
           if (controller.signal.aborted) return
 
           setCarouselState({
@@ -226,7 +224,7 @@ function ProductionPlacePhotoCarousel({
             result: { status: 'lookup-loading' },
           })
 
-          const result = await lookupPlacePhotos({
+          const result = await lookup({
             companyName: company.name,
             address,
             latitude,
@@ -247,11 +245,12 @@ function ProductionPlacePhotoCarousel({
               result: { status: 'unavailable' },
             })
           }
-        } catch (error) {
+        } catch (cause) {
           if (!controller.signal.aborted) {
+            const error = cause instanceof Error ? cause : new Error(String(cause))
             setCarouselState({
               requestIdentity,
-              result: { status: 'error', error: normalizeError(error) },
+              result: { status: 'error', error },
             })
           }
         }
@@ -259,7 +258,16 @@ function ProductionPlacePhotoCarousel({
     })
 
     return () => controller.abort()
-  }, [address, apiIsLoaded, company.name, latitude, longitude, requestIdentity])
+  }, [
+    address,
+    apiIsLoaded,
+    company.name,
+    latitude,
+    loadLibrary,
+    longitude,
+    lookup,
+    requestIdentity,
+  ])
 
   const result: CarouselResult =
     carouselState.requestIdentity === requestIdentity
@@ -296,7 +304,29 @@ function ProductionPlacePhotoCarousel({
   )
 }
 
-export function PlacePhotoCarousel({ company }: PlacePhotoCarouselProps) {
+function ConnectedProductionPlacePhotoCarousel({
+  company,
+  office,
+}: {
+  company: ExactAnchoredCompany
+  office: ExactCompanyOffice
+}) {
+  const apiIsLoaded = useApiIsLoaded()
+  const dependencies = createProductionPlacePhotoDependencies(apiIsLoaded)
+
+  return (
+    <ProductionPlacePhotoCarousel
+      company={company}
+      dependencies={dependencies}
+      office={office}
+    />
+  )
+}
+
+export function PlacePhotoCarousel({
+  company,
+  dependencies,
+}: PlacePhotoCarouselProps) {
   const runtime = useMapRuntime()
   let content: ReactNode
 
@@ -312,8 +342,17 @@ export function PlacePhotoCarousel({ company }: PlacePhotoCarouselProps) {
       </div>
     )
   } else {
-    content = (
-      <ProductionPlacePhotoCarousel company={company} office={company.location.office} />
+    content = dependencies ? (
+      <ProductionPlacePhotoCarousel
+        company={company}
+        dependencies={dependencies}
+        office={company.location.office}
+      />
+    ) : (
+      <ConnectedProductionPlacePhotoCarousel
+        company={company}
+        office={company.location.office}
+      />
     )
   }
 

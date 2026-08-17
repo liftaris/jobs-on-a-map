@@ -1,19 +1,19 @@
-const streetTokens: Readonly<Record<string, string>> = {
-  avenue: 'ave',
-  boulevard: 'blvd',
-  court: 'ct',
-  drive: 'dr',
-  east: 'e',
-  lane: 'ln',
-  parkway: 'pkwy',
-  place: 'pl',
-  plaza: 'plz',
-  road: 'rd',
-  street: 'st',
-  west: 'w',
-  north: 'n',
-  south: 's',
-}
+const streetTokens = new Map([
+  ['avenue', 'ave'],
+  ['boulevard', 'blvd'],
+  ['court', 'ct'],
+  ['drive', 'dr'],
+  ['east', 'e'],
+  ['lane', 'ln'],
+  ['parkway', 'pkwy'],
+  ['place', 'pl'],
+  ['plaza', 'plz'],
+  ['road', 'rd'],
+  ['street', 'st'],
+  ['west', 'w'],
+  ['north', 'n'],
+  ['south', 's'],
+])
 
 type AddressComponents = {
   houseNumber: string
@@ -29,7 +29,7 @@ function normalizedWords(value: string): string {
     .trim()
     .replace(/\s+/g, ' ')
     .split(' ')
-    .map((token) => streetTokens[token] ?? token)
+    .map((token) => streetTokens.get(token) ?? token)
     .join(' ')
 }
 

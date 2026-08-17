@@ -28,8 +28,58 @@ const company: Company = {
 
 const fetchedAt = '2026-08-06T15:04:05.000Z'
 
+type GreenhouseJobPayload = {
+  id: number
+  title: string
+  absolute_url: string
+  location: { name: string }
+  first_published?: string
+  content?: string
+}
+
+type GreenhousePayload = {
+  jobs: GreenhouseJobPayload[]
+}
+
+type AshbyJobPayload = {
+  id: string
+  title: string
+  jobUrl: string
+  location: string
+  secondaryLocations: Array<{ location: string }>
+  isListed: boolean
+  workplaceType: string
+  publishedAt?: string
+  team?: string
+  department?: string
+  descriptionHtml?: string
+  compensation?: { summary: string }
+}
+
+type AshbyPayload = {
+  jobs: AshbyJobPayload[]
+}
+
+type LeverJobPayload = {
+  id: string
+  text: string
+  hostedUrl: string
+  categories: {
+    location: string | null
+    allLocations: string[]
+    team?: string
+    department?: string
+  }
+  workplaceType: string
+  createdAt?: number
+  descriptionPlain?: string
+  salaryRange?: { min: number; max: number }
+}
+
+type LeverPayload = LeverJobPayload[]
+
 const greenhouseConfig = { provider: 'greenhouse', boardToken: 'fixture-board' } as const
-const greenhousePayload = {
+const greenhousePayload: GreenhousePayload = {
   jobs: [
     {
       id: 101,
@@ -49,7 +99,7 @@ const greenhousePayload = {
 }
 
 const ashbyConfig = { provider: 'ashby', boardName: 'fixture-board' } as const
-const ashbyPayload = {
+const ashbyPayload: AshbyPayload = {
   jobs: [
     {
       id: 'job-1',
@@ -90,7 +140,7 @@ const ashbyPayload = {
 }
 
 const leverConfig = { provider: 'lever', site: 'fixture-board' } as const
-const leverPayload = [
+const leverPayload: LeverPayload = [
   {
     id: 'job-1',
     text: 'Lever Analyst',

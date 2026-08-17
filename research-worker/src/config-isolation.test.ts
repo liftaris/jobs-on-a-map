@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -9,8 +10,21 @@ function text(relative: string): string {
   return readFileSync(path.join(root, relative), 'utf8')
 }
 
-function config(relative: string): Record<string, unknown> {
-  return JSON.parse(text(relative)) as Record<string, unknown>
+const isolatedWorkerConfigSchema = z.object({
+  ai: z.json(),
+  durable_objects: z.json(),
+  workflows: z.json(),
+  websearch: z.json().optional(),
+  d1_databases: z.json().optional(),
+  kv_namespaces: z.json().optional(),
+  queues: z.json().optional(),
+  assets: z.json().optional(),
+  browser: z.json().optional(),
+  worker_loaders: z.json().optional(),
+})
+
+function config(relative: string): z.infer<typeof isolatedWorkerConfigSchema> {
+  return isolatedWorkerConfigSchema.parse(JSON.parse(text(relative)))
 }
 
 describe('research Worker isolation', () => {

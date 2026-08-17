@@ -1,4 +1,4 @@
-import type { Company, Job, WorkplaceType } from '../types'
+import type { Company, Job, JsonField, ParsedJson, WorkplaceType } from '../types'
 import type { LocationOverride } from '../company-seed/types'
 import { classifyNycLocation } from './location'
 import type { BoardAdapter, BoardSnapshot, LeverBoardConfig } from './types'
@@ -16,7 +16,7 @@ import {
 
 const PROVIDER = 'lever'
 
-function mapWorkplaceType(value: unknown, context: string): WorkplaceType {
+function mapWorkplaceType(value: JsonField, context: string): WorkplaceType {
   const workplaceType = expectOptionalString(value, context)
   switch (workplaceType) {
     case 'on-site':
@@ -33,7 +33,7 @@ function mapWorkplaceType(value: unknown, context: string): WorkplaceType {
 }
 
 export function parseLeverBoard(
-  value: unknown,
+  value: ParsedJson,
   config: LeverBoardConfig,
   company: Company,
   fetchedAt: string,
@@ -127,7 +127,7 @@ export async function fetchLeverBoard(
     )
   }
 
-  let value: unknown
+  let value: ParsedJson
   try {
     value = await response.json()
   } catch (error) {

@@ -4,22 +4,11 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { CompanyWithJobs } from '@/data/types'
 
-const featureMock = vi.hoisted(() => ({ mapProps: undefined as unknown }))
-
-vi.mock('./google-maps-provider', () => ({
-  GoogleMapsProvider: ({ children }: PropsWithChildren) => (
-    <div data-testid="google-maps-provider">{children}</div>
-  ),
-}))
-
-vi.mock('./job-map', () => ({
-  JobMap: (props: unknown) => {
-    featureMock.mapProps = props
-    return <div data-testid="job-map" />
-  },
-}))
-
-import { JobMapFeature } from './job-map-feature'
+import {
+  JobMapFeature,
+  type JobMapFeatureDependencies,
+} from './job-map-feature'
+import type { JobMapProps } from './job-map'
 
 const groups: CompanyWithJobs[] = [
   {
@@ -54,7 +43,23 @@ const groups: CompanyWithJobs[] = [
 
 describe('JobMapFeature', () => {
   it('keeps the lazy Google provider and forwards only anchored groups to the map', () => {
+    let receivedMapProps: JobMapProps | undefined
+
+    function TestMapProvider({ children }: PropsWithChildren) {
+      return <div data-testid="google-maps-provider">{children}</div>
+    }
+
+    function TestMap(props: JobMapProps) {
+      receivedMapProps = props
+      return <div data-testid="job-map" />
+    }
+
+    const dependencies: JobMapFeatureDependencies = {
+      MapComponent: TestMap,
+      MapProvider: TestMapProvider,
+    }
     const props = {
+      dependencies,
       groups,
       selectedCompanyId: 'acme',
       onSelectCompany: vi.fn(),
@@ -68,7 +73,7 @@ describe('JobMapFeature', () => {
     expect(screen.getByTestId('google-maps-provider')).toContainElement(
       screen.getByTestId('job-map'),
     )
-    expect(featureMock.mapProps).toMatchObject({
+    expect(receivedMapProps).toMatchObject({
       selectedCompanyId: 'acme',
       groups: [groups[0]],
     })

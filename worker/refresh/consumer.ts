@@ -18,11 +18,15 @@ import {
   type FetchBoard,
   type OperationScheduler,
 } from './fetch-board'
-import { parseRefreshQueueMessage, type RefreshQueueMessage } from './message'
+import {
+  parseRefreshQueueMessage,
+  type RefreshQueueMessage,
+} from './message'
+import type { JsonField } from '../../src/data/types'
 
 export type RefreshMessageHandle = {
   readonly id: string
-  readonly body: unknown
+  readonly body: JsonField
   ack(): void
   retry(options?: QueueRetryOptions): void
 }
@@ -33,6 +37,11 @@ export type ResumeTerminalRun = (runId: string) => Promise<void>
 type StructuredLogger = {
   info(record: string): void
   error(record: string): void
+}
+
+type InternalErrorLogFields = {
+  errorName: string
+  errorMessage: string
 }
 
 type RefreshRepository = {
@@ -92,7 +101,7 @@ function log(
   logger[level](JSON.stringify(record))
 }
 
-function internalErrorFields(error: unknown): { errorName: string; errorMessage: string } {
+function internalErrorFields(error: Error): InternalErrorLogFields {
   const normalized = error instanceof Error ? error : new Error('Unknown internal error')
   return {
     errorName: normalized.name.slice(0, 80),
@@ -456,7 +465,8 @@ export async function consumeRefreshMessage(
         'failed',
       )
     }
-  } catch (error) {
+  } catch (cause) {
+    const error = cause instanceof Error ? cause : new Error('Unknown internal error', { cause })
     let claimReleased = false
     let delayedRetry = false
     if (claim !== null) {

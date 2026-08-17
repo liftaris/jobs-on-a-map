@@ -19,15 +19,21 @@ function renderOfficeMediaLoadError(error: Error, onRetry: () => void) {
   )
 }
 
-export function LazyOfficeMediaGallery({ company }: { company: ExactAnchoredCompany }) {
+export function LazyOfficeMediaGallery({
+  company,
+  load = loadOfficeMediaGallery,
+}: {
+  company: ExactAnchoredCompany
+  load?: typeof loadOfficeMediaGallery
+}) {
   const [attempt, setAttempt] = useState(0)
   const [OfficeMediaGallery, setOfficeMediaGallery] = useState(() =>
-    lazy(loadOfficeMediaGallery),
+    lazy(load),
   )
   const retry = useCallback(() => {
-    setOfficeMediaGallery(() => lazy(loadOfficeMediaGallery))
+    setOfficeMediaGallery(() => lazy(load))
     setAttempt((current) => current + 1)
-  }, [])
+  }, [load])
 
   return (
     <LazyImportErrorBoundary

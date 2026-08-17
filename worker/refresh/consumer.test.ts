@@ -19,9 +19,12 @@ import {
 } from '../test/normalized-seed'
 import { consumeRefreshMessage, type RefreshMessageHandle } from './consumer'
 import { BoardOperationFailure } from './fetch-board'
+import type { JsonField } from '../../src/data/types'
 import { startRefreshRun } from './run'
 
-function message(body: unknown): RefreshMessageHandle & { acked: boolean; retried: boolean } {
+function message(
+  body: JsonField,
+): RefreshMessageHandle & { acked: boolean; retried: boolean } {
   return {
     id: 'message-1',
     body,

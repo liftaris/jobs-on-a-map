@@ -16,6 +16,7 @@ import type {
   PendingOfficeAnchorProposal,
   StoredOfficeAnchorProposal,
 } from './contracts'
+import type { CensusAudit } from './census-geocoder'
 
 export const OFFICE_ANCHOR_RESEARCH_LEASE_MS = 30 * 60 * 1000
 export const OFFICE_ANCHOR_RESEARCH_DISPATCH_LEASE_MS = 5 * 60 * 1000
@@ -52,12 +53,20 @@ type ReserveOptions = {
   createRunId?: () => string
 }
 
+type JsonSerializable =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly JsonSerializable[]
+  | { readonly [key: string]: JsonSerializable }
+
 export type OfficeAnchorPlacement = {
   borough: NycBorough
   latitude: number
   longitude: number
   matchedAddress: string
-  audit: Record<string, unknown>
+  audit: CensusAudit
 }
 
 export type GeocodeRetryCode =
@@ -740,7 +749,7 @@ function dateOnly(value: string): string {
   return value.slice(0, 10)
 }
 
-function boundedJson(value: unknown, name: string, maximumBytes = 10_000): string {
+function boundedJson(value: JsonSerializable, name: string, maximumBytes = 10_000): string {
   const text = JSON.stringify(value)
   if (new TextEncoder().encode(text).byteLength > maximumBytes) {
     throw new Error(`${name} exceeds ${maximumBytes} bytes`)
@@ -772,7 +781,7 @@ export function deriveOfficeAnchorConfidenceLevel(
       ? 2
       : 1
   const claimed = claimedConfidenceLevel(claimedConfidence)
-  return Math.min(claimed, cap) as 1 | 2 | 3
+  return claimed < cap ? claimed : cap
 }
 
 async function readCompanyCanonicalDomain(db: D1Database, companyId: string): Promise<string | null> {
@@ -1079,7 +1088,7 @@ export async function activateOfficeAnchorResearchRun(
   }
   const activated = await readActivationRow(db, run.id)
   const anchorGeneration = activated?.anchor_generation
-  if (typeof anchorGeneration !== 'number' || !Number.isInteger(anchorGeneration) || anchorGeneration < 1) {
+  if (anchorGeneration === undefined || anchorGeneration === null || !Number.isInteger(anchorGeneration) || anchorGeneration < 1) {
     throw new Error('publication generation did not advance for research anchor')
   }
   return { status: 'activated', contentGeneration: anchorGeneration }
@@ -1343,7 +1352,7 @@ export async function enrichOfficeAnchorResearchPlacement(
     .prepare('SELECT content_generation FROM publication_state WHERE singleton_id = 1')
     .first<{ content_generation: number }>()
   const contentGeneration = generation?.content_generation ?? null
-  if (typeof contentGeneration !== 'number' || !Number.isInteger(contentGeneration) || contentGeneration < 1) {
+  if (contentGeneration === null || !Number.isInteger(contentGeneration) || contentGeneration < 1) {
     throw new Error('publication generation did not advance for research placement')
   }
   return alreadyPlaced

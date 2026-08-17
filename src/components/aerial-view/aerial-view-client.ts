@@ -1,57 +1,114 @@
+import type { JsonField, JsonRecord, ParsedJson } from '@/data/types'
+
 export type AerialViewLookupResult =
   | { status: 'active'; videoUri: string; posterUri?: string }
   | { status: 'processing' }
   | { status: 'failed' }
   | { status: 'unavailable' }
 
-type JsonObject = Record<string, unknown>
+type AerialViewMediaType = 'MP4_HIGH' | 'MP4_MEDIUM' | 'MP4_LOW' | 'IMAGE'
+type AerialViewProviderMedia = { landscapeUri?: string }
+type AerialViewProviderUris = Partial<Record<AerialViewMediaType, AerialViewProviderMedia>>
+type AerialViewProviderBody = {
+  state?: string
+  uris?: AerialViewProviderUris
+  error?: { message?: string }
+}
 
-function isJsonObject(value: unknown): value is JsonObject {
+const AERIAL_VIEW_MEDIA_TYPES = [
+  'MP4_HIGH',
+  'MP4_MEDIUM',
+  'MP4_LOW',
+  'IMAGE',
+] as const satisfies readonly AerialViewMediaType[]
+
+function isRecord(value: JsonField): value is JsonRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function getLandscapeUri(uris: unknown, mediaType: string) {
-  if (!isJsonObject(uris)) {
-    return undefined
-  }
+function isString(value: JsonField): value is string {
+  return typeof value === 'string'
+}
 
-  const media = uris[mediaType]
-  if (!isJsonObject(media)) {
-    return undefined
-  }
+function optionalString(value: JsonField): string | null | undefined {
+  if (value === undefined) return undefined
+  return isString(value) ? value : null
+}
 
-  const landscapeUri = media.landscapeUri
-  if (typeof landscapeUri !== 'string' || landscapeUri.trim().length === 0) {
-    return undefined
-  }
+function parseMedia(value: JsonField): AerialViewProviderMedia | undefined {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) return undefined
+  const landscapeUri = optionalString(value.landscapeUri)
+  if (landscapeUri === null) return undefined
+  return landscapeUri === undefined ? {} : { landscapeUri }
+}
 
-  const normalizedUri = landscapeUri.trim()
+function parseUris(value: JsonField): AerialViewProviderUris | null | undefined {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) return null
+  const uris: AerialViewProviderUris = {}
+  for (const mediaType of AERIAL_VIEW_MEDIA_TYPES) {
+    const media = parseMedia(value[mediaType])
+    if (media !== undefined) uris[mediaType] = media
+  }
+  return uris
+}
+
+function parseProviderError(value: JsonField): { message?: string } | null | undefined {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) return null
+  const message = optionalString(value.message)
+  if (message === null) return null
+  return message === undefined ? {} : { message }
+}
+
+function parseProviderBody(value: ParsedJson): AerialViewProviderBody | undefined {
+  if (!isRecord(value)) return undefined
+  const state = optionalString(value.state)
+  const uris = parseUris(value.uris)
+  const error = parseProviderError(value.error)
+  if (state === null || uris === null || error === null) return undefined
+
+  const body: AerialViewProviderBody = {}
+  if (state !== undefined) body.state = state
+  if (uris !== undefined) body.uris = uris
+  if (error !== undefined) body.error = error
+  return body
+}
+
+function getLandscapeUri(
+  uris: AerialViewProviderBody['uris'],
+  mediaType: AerialViewMediaType,
+) {
+  const landscapeUri = uris?.[mediaType]?.landscapeUri?.trim()
+  if (!landscapeUri) return undefined
+
   try {
-    return new URL(normalizedUri).protocol === 'https:' ? normalizedUri : undefined
+    return new URL(landscapeUri).protocol === 'https:' ? landscapeUri : undefined
   } catch {
     return undefined
   }
 }
 
-async function readJson(response: Response): Promise<unknown> {
+async function readJson(response: Response): Promise<AerialViewProviderBody | undefined> {
   try {
-    return await response.json()
-  } catch (error) {
-    if (isJsonObject(error) && error.name === 'AbortError') {
-      throw error
+    const value: ParsedJson = await response.json()
+    return parseProviderBody(value)
+  } catch (cause) {
+    if (
+      (cause instanceof Error || cause instanceof DOMException) &&
+      cause.name === 'AbortError'
+    ) {
+      throw cause
     }
 
     return undefined
   }
 }
 
-function getProviderErrorMessage(body: unknown) {
-  if (!isJsonObject(body) || !isJsonObject(body.error)) {
-    return undefined
-  }
-
-  const message = body.error.message
-  return typeof message === 'string' && message.length > 0 ? message : undefined
+function getProviderErrorMessage(body: AerialViewProviderBody | undefined) {
+  const message = body?.error?.message?.trim()
+  return message || undefined
 }
 
 function sanitizeProviderMessage(message: string, apiKey: string) {
@@ -101,7 +158,7 @@ export async function lookupAerialView({
     )
   }
 
-  if (!isJsonObject(body)) {
+  if (!body) {
     throw new Error('Google Aerial View returned a malformed response.')
   }
 

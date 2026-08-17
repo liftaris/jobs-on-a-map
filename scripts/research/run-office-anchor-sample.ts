@@ -114,6 +114,46 @@ type StatusResponse = {
   error?: string
 }
 
+type ReportCell = string | number | boolean | null | undefined
+
+const researchStartResponseSchema = z.object({
+  runId: z.string(),
+}).passthrough()
+
+const statusResponseSchema = z.object({
+  runId: z.string(),
+  status: z.string(),
+  output: z.unknown().optional(),
+  evidence: z.array(z.object({
+    evidenceId: z.string(),
+    sourceDomain: z.string(),
+    url: z.string(),
+  }).passthrough()).optional(),
+  diagnostics: z.array(z.object({
+    evidenceId: z.string(),
+    title: z.string(),
+    url: z.string(),
+    sourceDomain: z.string(),
+    fetchStatus: z.enum(['not-fetched', 'fetched', 'failed']),
+    failureCode: z.string().nullable(),
+    byteCount: z.number().nullable(),
+  }).passthrough()).optional(),
+  searches: z.array(z.object({
+    sequence: z.number(),
+    query: z.string(),
+    status: z.enum(['ok', 'failed']),
+    resultCount: z.number(),
+  }).passthrough()).optional(),
+  metrics: z.object({
+    modelSteps: z.number(),
+    searchCalls: z.number(),
+    fetchCalls: z.number(),
+    inputTokens: z.number(),
+    outputTokens: z.number(),
+  }).passthrough().optional(),
+  error: z.string().optional(),
+}).passthrough() satisfies z.ZodType<StatusResponse>
+
 function counts(values: readonly string[]): Record<string, number> {
   const result: Record<string, number> = {}
   for (const value of values) result[value] = (result[value] ?? 0) + 1
@@ -146,10 +186,9 @@ export function aggregateSampleResults(input: readonly SampleResult[]): SampleAg
   }
 }
 
-function cell(value: unknown): string {
+function cell(value: ReportCell): string {
   if (value === null || value === undefined) return 'not-reported'
-  if (typeof value === 'string' || typeof value === 'number') return String(value).replaceAll('|', '\\|')
-  return JSON.stringify(value).replaceAll('|', '\\|')
+  return String(value).replaceAll('|', '\\|')
 }
 
 function googleCell(value: SampleResult['google']): string {
@@ -259,7 +298,7 @@ function processGroupAlive(groupId: number): boolean {
     process.kill(-groupId, 0)
     return true
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
+    return error instanceof Error && 'code' in error && error.code === 'EPERM'
   }
 }
 
@@ -344,14 +383,15 @@ async function waitForHealth(server: ChildProcess, output: string[]): Promise<vo
 }
 
 export function officeAnchorInputFromSample(sample: SampleCase): OfficeAnchorInput {
-  return {
+  const input: OfficeAnchorInput = {
     companyName: sample.companyName,
-    ...(sample.knownDomain === undefined ? {} : { knownDomain: sample.knownDomain }),
     knownAliases: sample.knownAliases,
     canonicalJobUrls: sample.canonicalJobUrls,
     observedNycLocationLabels: sample.observedNycLocationLabels,
     caseId: sample.caseId,
   }
+  if (sample.knownDomain !== undefined) input.knownDomain = sample.knownDomain
+  return input
 }
 
 async function startCase(sample: SampleCase): Promise<string> {
@@ -361,9 +401,9 @@ async function startCase(sample: SampleCase): Promise<string> {
     body: JSON.stringify(officeAnchorInputFromSample(sample)),
   }, REQUEST_DEADLINE_MS)
   if (response.status !== 202) throw new Error(`Research start returned HTTP ${response.status}: ${await response.text()}`)
-  const value = await response.json() as { runId?: unknown }
-  if (typeof value.runId !== 'string') throw new Error('Research start did not return a run ID')
-  return value.runId
+  const result = researchStartResponseSchema.safeParse(await response.json())
+  if (!result.success) throw new Error('Research start did not return a run ID')
+  return result.data.runId
 }
 
 function terminal(status: string): boolean {
@@ -381,7 +421,7 @@ async function waitForWorkflow(runId: string): Promise<StatusResponse> {
       Math.min(REQUEST_DEADLINE_MS, Math.max(1, remaining)),
     )
     if (!response.ok) throw new Error(`Research status returned HTTP ${response.status}: ${await response.text()}`)
-    const value = await response.json() as StatusResponse
+    const value = statusResponseSchema.parse(await response.json())
     if (terminal(value.status)) return value
     await new Promise((resolve) => setTimeout(resolve, delay))
     delay = Math.min(delay * 2, 5_000)
@@ -443,8 +483,8 @@ async function compareProviders(
   }
 }
 
-function harnessFailureCode(error: unknown): string {
-  if (!(error instanceof Error)) return 'unknown-harness-error'
+function harnessFailureCode(error: Error | null): string {
+  if (error === null) return 'unknown-harness-error'
   if (error.message.includes('Research start returned HTTP')) return 'research-start-failed'
   if (error.message.includes('Research status returned HTTP')) return 'research-status-failed'
   if (error.message.includes('exceeded its bounded deadline')) return 'workflow-timeout'
@@ -530,7 +570,7 @@ async function runCase(sample: SampleCase): Promise<SampleResult> {
       outputTokens: null,
       estimatedCostUsd: null,
       wallTimeMs: Date.now() - startedAt,
-      failureCode: harnessFailureCode(error),
+      failureCode: harnessFailureCode(error instanceof Error ? error : null),
     }
   }
 }

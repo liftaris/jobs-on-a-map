@@ -42,6 +42,18 @@ describe('compareGeoclientAddress', () => {
     })).resolves.toEqual({ status: 'no-match' })
   })
 
+  it('falls back to results when the provider returns a null address field', async () => {
+    await expect(compareGeoclientAddress(input, {
+      fetch: async () => Response.json({ address: null, results: [match] }),
+    })).resolves.toEqual({
+      status: 'matched',
+      normalizedAddress: '120 BROADWAY, MANHATTAN, NY 10271',
+      borough: 'manhattan',
+      latitude: 40.7082,
+      longitude: -74.0105,
+    })
+  })
+
   it('rejects an address that cannot be split into NYC address fields', async () => {
     const fetch = vi.fn()
     await expect(compareGeoclientAddress({

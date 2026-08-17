@@ -1,3 +1,5 @@
+import type { ParsedJson } from '../types'
+
 export const MAX_NDJSON_LINE_CHARACTERS = 2_000_000
 export const MAX_NDJSON_RECORDS = 20_000
 
@@ -10,7 +12,7 @@ function abortError(): DOMException {
   return new DOMException('The operation was aborted', 'AbortError')
 }
 
-function parseLine(line: string, index: number): unknown {
+function parseLine(line: string, index: number): ParsedJson {
   const normalized = line.endsWith('\r') ? line.slice(0, -1) : line
   if (normalized.length === 0) throw new Error(`NDJSON line ${index} is empty`)
   try {
@@ -24,7 +26,7 @@ export async function* iterateNdjson(
   response: Response,
   signal: AbortSignal,
   options: NdjsonOptions = {},
-): AsyncGenerator<unknown> {
+): AsyncGenerator<ParsedJson> {
   if (response.body === null) throw new Error('NDJSON response has no body')
   if (signal.aborted) throw abortError()
 

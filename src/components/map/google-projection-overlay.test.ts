@@ -1,6 +1,19 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-class FakeLatLng {
+import {
+  createGoogleProjectionOverlay,
+  createProjectionOverlayWithDependencies,
+} from './google-projection-overlay'
+
+type FakeMap = {
+  id: string
+}
+
+type Coordinate = {
+  position: { lat: number; lng: number }
+}
+
+class FakeLatLng implements Coordinate {
   readonly position: { lat: number; lng: number }
 
   constructor(position: { lat: number; lng: number }) {
@@ -8,39 +21,32 @@ class FakeLatLng {
   }
 }
 
-afterEach(() => {
-  vi.unstubAllGlobals()
-  vi.resetModules()
-})
-
-describe('createGoogleProjectionOverlay', () => {
-  it('can be imported before the Google Maps API creates its global', async () => {
-    vi.stubGlobal('google', undefined)
-
-    await expect(import('./google-projection-overlay')).resolves.toHaveProperty(
-      'createGoogleProjectionOverlay',
-    )
+describe('Google projection overlay', () => {
+  it('can expose its production factory before the Google Maps global exists', () => {
+    expect(createGoogleProjectionOverlay).toBeTypeOf('function')
   })
 
-  it('projects coordinates through OverlayView container pixels and detaches cleanly', async () => {
+  it('projects coordinates through container pixels and detaches cleanly', () => {
     const position = { lat: 40.747, lng: -73.987 }
     const projectedPoint = { x: 412.5, y: 287.25 }
     const fromLatLngToContainerPixel = vi.fn(() => projectedPoint)
-    const map = {}
-    const attachedMaps: Array<object | null> = []
+    const map: FakeMap = { id: 'test-map' }
+    const attachedMaps: Array<FakeMap | null> = []
 
     class FakeOverlayView {
       getProjection() {
         return { fromLatLngToContainerPixel }
       }
 
-      setMap(nextMap: object | null) {
+      setMap(nextMap: FakeMap | null) {
         attachedMaps.push(nextMap)
       }
     }
 
-    const { createGoogleProjectionOverlay } = await import('./google-projection-overlay')
-    const overlay = createGoogleProjectionOverlay(map, FakeOverlayView, FakeLatLng)
+    const overlay = createProjectionOverlayWithDependencies(
+      map,
+      { OverlayView: FakeOverlayView, LatLng: FakeLatLng },
+    )
 
     expect(overlay.project(position)).toEqual(projectedPoint)
     expect(fromLatLngToContainerPixel).toHaveBeenCalledWith(new FakeLatLng(position))
@@ -50,41 +56,47 @@ describe('createGoogleProjectionOverlay', () => {
     expect(attachedMaps).toEqual([map, null])
   })
 
-  it('announces projection readiness once when Google first draws the overlay', async () => {
+  it('announces projection readiness once when the overlay first draws', () => {
     const onProjectionReady = vi.fn()
 
-    class FakeOverlayView {
+    class DrawAwareOverlayView {
+      draw() {}
+
       getProjection() {
         return { fromLatLngToContainerPixel: () => ({ x: 0, y: 0 }) }
       }
 
-      setMap(map: object | null) {
+      setMap(map: FakeMap | null) {
         if (!map) return
-        const overlay = this as unknown as { draw(): void }
-        overlay.draw()
-        overlay.draw()
+        this.draw()
+        this.draw()
       }
     }
 
-    const { createGoogleProjectionOverlay } = await import('./google-projection-overlay')
-    createGoogleProjectionOverlay({}, FakeOverlayView, FakeLatLng, onProjectionReady)
+    createProjectionOverlayWithDependencies(
+      { id: 'test-map' },
+      { OverlayView: DrawAwareOverlayView, LatLng: FakeLatLng },
+      onProjectionReady,
+    )
 
     expect(onProjectionReady).toHaveBeenCalledOnce()
   })
 
-  it('returns undefined while the Google projection is not ready', async () => {
-    class FakeOverlayView {
+  it('returns undefined while the projection is not ready', () => {
+    class UnreadyOverlayView {
       getProjection(): {
-        fromLatLngToContainerPixel(position: object): { x: number; y: number } | null
+        fromLatLngToContainerPixel(position: Coordinate): { x: number; y: number } | null
       } {
         throw new Error('Projection is not initialized')
       }
 
-      setMap() {}
+      setMap(_map: FakeMap | null) {}
     }
 
-    const { createGoogleProjectionOverlay } = await import('./google-projection-overlay')
-    const overlay = createGoogleProjectionOverlay({}, FakeOverlayView, FakeLatLng)
+    const overlay = createProjectionOverlayWithDependencies(
+      { id: 'test-map' },
+      { OverlayView: UnreadyOverlayView, LatLng: FakeLatLng },
+    )
 
     expect(overlay.project({ lat: 40.747, lng: -73.987 })).toBeUndefined()
   })

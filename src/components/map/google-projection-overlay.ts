@@ -8,55 +8,54 @@ type PixelPoint = {
   y: number
 }
 
-type ProjectionLike = {
-  fromLatLngToContainerPixel(position: object): PixelPoint | null
+type ProjectionLike<CoordinateOwner> = {
+  fromLatLngToContainerPixel(position: CoordinateOwner): PixelPoint | null
 }
 
-type OverlayViewLike = {
-  getProjection(): ProjectionLike
-  setMap(map: object | null): void
+type OverlayViewLike<MapOwner, CoordinateOwner> = {
+  getProjection(): ProjectionLike<CoordinateOwner>
+  setMap(map: MapOwner | null): void
 }
 
-type OverlayViewConstructor = new () => OverlayViewLike
-type LatLngConstructor = new (position: LatLngLiteral) => object
+type OverlayViewConstructor<MapOwner, CoordinateOwner> = new () => OverlayViewLike<
+  MapOwner,
+  CoordinateOwner
+>
+type LatLngConstructor<CoordinateOwner> = new (position: LatLngLiteral) => CoordinateOwner
+
+type ProjectionOverlayDependencies<MapOwner, CoordinateOwner> = {
+  OverlayView: OverlayViewConstructor<MapOwner, CoordinateOwner>
+  LatLng: LatLngConstructor<CoordinateOwner>
+}
 
 type GoogleProjectionOverlay = {
   project(position: LatLngLiteral): PixelPoint | undefined
   detach(): void
 }
 
-type GoogleMapsGlobal = {
-  maps?: {
-    OverlayView?: OverlayViewConstructor
-    LatLng?: LatLngConstructor
-  }
-}
-
-function getOverlayViewConstructor(): OverlayViewConstructor {
-  const googleMaps = (globalThis as typeof globalThis & { google?: GoogleMapsGlobal }).google?.maps
-  if (!googleMaps?.OverlayView) {
+function getOverlayViewConstructor(): typeof google.maps.OverlayView {
+  try {
+    return google.maps.OverlayView
+  } catch {
     throw new Error('Google Maps OverlayView is unavailable before the Maps API has loaded.')
   }
-
-  return googleMaps.OverlayView
 }
 
-function getLatLngConstructor(): LatLngConstructor {
-  const LatLng = (globalThis as typeof globalThis & { google?: GoogleMapsGlobal }).google?.maps
-    ?.LatLng
-  if (!LatLng) {
+function getLatLngConstructor(): typeof google.maps.LatLng {
+  try {
+    return google.maps.LatLng
+  } catch {
     throw new Error('Google Maps LatLng is unavailable before the Maps API has loaded.')
   }
-  return LatLng
 }
 
-export function createGoogleProjectionOverlay(
-  map: object,
-  OverlayView = getOverlayViewConstructor(),
-  LatLng = getLatLngConstructor(),
+export function createProjectionOverlayWithDependencies<MapOwner, CoordinateOwner>(
+  map: MapOwner,
+  dependencies: ProjectionOverlayDependencies<MapOwner, CoordinateOwner>,
   onProjectionReady?: () => void,
 ): GoogleProjectionOverlay {
   let projectionReadyNotified = false
+  const { OverlayView, LatLng } = dependencies
 
   class ProjectionOverlay extends OverlayView {
     onAdd() {}
@@ -88,10 +87,25 @@ export function createGoogleProjectionOverlay(
   }
 }
 
+export function createGoogleProjectionOverlay(
+  map: google.maps.Map,
+  onProjectionReady?: () => void,
+): GoogleProjectionOverlay {
+  return createProjectionOverlayWithDependencies(
+    map,
+    {
+      OverlayView: getOverlayViewConstructor(),
+      LatLng: getLatLngConstructor(),
+    },
+    onProjectionReady,
+  )
+}
+
 export type {
   GoogleProjectionOverlay,
   LatLngConstructor,
   LatLngLiteral,
   OverlayViewConstructor,
   PixelPoint,
+  ProjectionOverlayDependencies,
 }

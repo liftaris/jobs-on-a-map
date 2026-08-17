@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ComponentProps } from 'react'
+import type { PropsWithChildren } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FeedError, JobDataSource, JobDataState } from '@/data/job-boards/data-source'
 import {
@@ -9,72 +9,63 @@ import {
   useOfficeViewState,
   type MapCameraRequest,
 } from '@/components/map/office-view-context'
+import {
+  JobMapFeature,
+  type JobMapFeatureDependencies,
+  type JobMapFeatureProps,
+} from '@/components/map/job-map-feature'
+import type { JobMapProps } from '@/components/map/job-map'
+import type { JobMapFeatureIntegration } from '@/components/map/lazy-job-map-feature'
 import { testDataset } from '@/test/fixtures/job-dataset'
 import App from './App'
 
-vi.mock('@/components/map/job-map', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/components/map/job-map')>()
-  return {
-    ...actual,
-    JobMap: ({
-      groups,
-      onSelectCompany,
-      selectedCompanyId,
-    }: ComponentProps<typeof actual.JobMap>) => (
-      <div data-testid="job-map">
-        {groups.map(({ company }) => (
-          <button
-            key={company.id}
-            type="button"
-            aria-pressed={company.id === selectedCompanyId}
-            onClick={() => onSelectCompany(company.id)}
-          >
-            Select {company.name} marker
-          </button>
-        ))}
-      </div>
-    ),
-  }
-})
-
-const jobMapFeatureBoundaryState = vi.hoisted(() => ({
-  props: null as ComponentProps<
-    typeof import('@/components/map/lazy-job-map-feature').JobMapFeatureBoundary
-  > | null,
-}))
-
-vi.mock('@/components/map/lazy-job-map-feature', async (importOriginal) => {
-  const actual = await importOriginal<
-    typeof import('@/components/map/lazy-job-map-feature')
-  >()
-  const ActualJobMapFeatureBoundary = actual.JobMapFeatureBoundary
-  return {
-    ...actual,
-    JobMapFeatureBoundary: (
-      props: ComponentProps<typeof ActualJobMapFeatureBoundary>,
-    ) => {
-      jobMapFeatureBoundaryState.props = props
-      return <ActualJobMapFeatureBoundary {...props} />
-    },
-  }
-})
-
-const googleMapsProviderSpy = vi.hoisted(() => vi.fn())
+const googleMapsProviderSpy = vi.fn()
 const jobListScrollTo = vi.fn()
 
-vi.mock('@/components/map/google-maps-provider', async (importOriginal) => {
-  const actual = await importOriginal<
-    typeof import('@/components/map/google-maps-provider')
-  >()
-  const ActualGoogleMapsProvider = actual.GoogleMapsProvider
-  return {
-    ...actual,
-    GoogleMapsProvider: (props: ComponentProps<typeof ActualGoogleMapsProvider>) => {
-      googleMapsProviderSpy()
-      return <ActualGoogleMapsProvider {...props} />
-    },
-  }
-})
+function TestMapProvider({ children }: PropsWithChildren) {
+  googleMapsProviderSpy()
+  return <div data-testid="google-maps-provider">{children}</div>
+}
+
+function TestJobMap({
+  groups,
+  onSelectCompany,
+  selectedCompanyId,
+}: JobMapProps) {
+  return (
+    <div data-testid="job-map">
+      {groups.map(({ company }) => (
+        <button
+          key={company.id}
+          type="button"
+          aria-pressed={company.id === selectedCompanyId}
+          onClick={() => onSelectCompany(company.id)}
+        >
+          Select {company.name} marker
+        </button>
+      ))}
+    </div>
+  )
+}
+
+const testMapFeatureDependencies: JobMapFeatureDependencies = {
+  MapComponent: TestJobMap,
+  MapProvider: TestMapProvider,
+}
+
+function TestJobMapFeature(props: JobMapFeatureProps) {
+  return (
+    <JobMapFeature
+      {...props}
+      dependencies={testMapFeatureDependencies}
+    />
+  )
+}
+
+const testMapFeatureIntegration: JobMapFeatureIntegration = {
+  component: TestJobMapFeature,
+  prepare: () => undefined,
+}
 
 type Deferred<T> = {
   promise: Promise<T>
@@ -159,9 +150,12 @@ function readyStateWithUnanchoredCompany(): Extract<JobDataState, { status: 'rea
   }
 }
 
+let currentCameraRequest: MapCameraRequest | null = null
+
 function CameraStateProbe() {
   const { cameraRequest, mode, streetViewCompanyId } = useOfficeViewState()
   const { openStreetView } = useOfficeViewActions()
+  currentCameraRequest = cameraRequest ?? null
   return (
     <>
       <div data-testid="camera-state">{JSON.stringify(cameraRequest ?? null)}</div>
@@ -178,14 +172,17 @@ function CameraStateProbe() {
 function renderApp(jobDataSource: JobDataSource) {
   return render(
     <OfficeViewProvider>
-      <App jobDataSource={jobDataSource} />
+      <App
+        jobDataSource={jobDataSource}
+        mapFeatureIntegration={testMapFeatureIntegration}
+      />
       <CameraStateProbe />
     </OfficeViewProvider>,
   )
 }
 
 function readCameraRequest(): MapCameraRequest | null {
-  return JSON.parse(screen.getByTestId('camera-state').textContent ?? 'null') as MapCameraRequest | null
+  return currentCameraRequest
 }
 
 async function findCompanyHeader(companyName: string): Promise<HTMLElement> {
@@ -261,8 +258,8 @@ function setDesktop(matches: boolean) {
 
 describe('App', () => {
   beforeEach(() => {
+    currentCameraRequest = null
     googleMapsProviderSpy.mockClear()
-    jobMapFeatureBoundaryState.props = null
     jobListScrollTo.mockReset()
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
       configurable: true,

@@ -3,35 +3,90 @@ import type {
   RepresentativeRole,
   RoleOverride,
 } from '../../src/data/company-seed/types'
-import type { BoardConfig, NycBorough, RoleFamily } from '../../src/data/types'
+import type { BoardConfig, CompanyOffice, NycBorough, RoleFamily } from '../../src/data/types'
 import type { CompanySourceSnapshot } from './types'
+import { z } from 'zod'
 
 export type SourceSnapshot = {
   companies: CompanySourceSnapshot[]
 }
 
-function text(value: unknown, label: string): string {
-  if (typeof value !== 'string' || value.length === 0) throw new Error(`${label} must be a string`)
+const SOURCE_SNAPSHOT_ROW_SCHEMA = z.object({
+  sequence: z.number(),
+  company_id: z.string(),
+  display_name: z.string(),
+  canonical_domain: z.string(),
+  logo_json: z.string().nullable(),
+  company_revision: z.number(),
+  adapter_id: z.string(),
+  source_key: z.string(),
+  source_config_json: z.string(),
+  source_revision: z.number(),
+  anchor_kind: z.string().nullable(),
+  anchor_confidence_level: z.number().nullable(),
+  anchor_label: z.string().nullable(),
+  anchor_address: z.string().nullable(),
+  anchor_borough: z.string().nullable(),
+  anchor_latitude: z.number().nullable(),
+  anchor_longitude: z.number().nullable(),
+  anchor_reviewed_at: z.string().nullable(),
+})
+type SourceSnapshotRow = z.infer<typeof SOURCE_SNAPSHOT_ROW_SCHEMA>
+
+type JsonValue = string | number | boolean | null | JsonArray | JsonObject
+type JsonArray = readonly JsonValue[]
+type JsonObject = {
+  readonly [key: string]: JsonValue | undefined
+}
+type SourceAnchor = NonNullable<CompanySourceSnapshot['anchor']>
+type PlacedSourceAnchor = CompanyOffice
+
+function isString(value: JsonValue | undefined): value is string {
+  return typeof value === 'string'
+}
+
+function isJsonObject(value: JsonValue): value is JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function text(value: string, label: string): string {
+  if (value.length === 0) throw new Error(`${label} must be a string`)
   return value
 }
 
-function nullableText(value: unknown, label: string): string | null {
+function nullableText(value: string | null, label: string): string | null {
   if (value === null) return null
   return text(value, label)
 }
 
-function number(value: unknown, label: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`${label} must be finite`)
+function requiredText(value: string | null, label: string): string {
+  if (value === null) throw new Error(`${label} must be a string`)
+  return text(value, label)
+}
+
+function jsonText(value: JsonValue | undefined, label: string): string {
+  if (!isString(value) || value.length === 0) throw new Error(`${label} must be a string`)
   return value
 }
 
-function integer(value: unknown, label: string): number {
+function number(value: number, label: string): number {
+  if (!Number.isFinite(value)) throw new Error(`${label} must be finite`)
+  return value
+}
+
+function requiredNumber(value: number | null, label: string): number {
+  if (value === null) throw new Error(`${label} must be finite`)
+  return number(value, label)
+}
+
+function integer(value: number, label: string): number {
   const valueNumber = number(value, label)
   if (!Number.isSafeInteger(valueNumber)) throw new Error(`${label} must be an integer`)
   return valueNumber
 }
 
-function confidenceLevel(value: unknown, label: string): 1 | 2 | 3 {
+function confidenceLevel(value: number | null, label: string): 1 | 2 | 3 {
+  if (value === null) throw new Error(`${label} must be finite`)
   const level = integer(value, label)
   if (level !== 1 && level !== 2 && level !== 3) {
     throw new Error(`${label} must be 1, 2, or 3`)
@@ -39,19 +94,36 @@ function confidenceLevel(value: unknown, label: string): 1 | 2 | 3 {
   return level
 }
 
-function json(value: unknown, label: string): unknown {
+function json(value: string, label: string): JsonValue {
   return JSON.parse(text(value, label))
 }
 
-function stringArrayValue<T extends string>(
-  value: unknown,
+function jsonRecord(value: JsonValue, label: string): JsonObject {
+  if (!isJsonObject(value)) throw new Error(`${label} must be an object`)
+  return value
+}
+
+function optionalJsonRecord(value: JsonValue | undefined, label: string): JsonObject | undefined {
+  if (value === undefined) return undefined
+  return jsonRecord(value, label)
+}
+
+function isAllowedValue<T extends string>(value: string, allowed: readonly T[]): value is T {
+  return allowed.some((candidate) => candidate === value)
+}
+
+function enumValue<T extends string>(value: string, label: string, allowed: readonly T[]): T {
+  if (!isAllowedValue(value, allowed)) throw new Error(`${label} is invalid`)
+  return value
+}
+
+function jsonEnumValue<T extends string>(
+  value: JsonValue | undefined,
   label: string,
   allowed: readonly T[],
 ): T {
-  if (typeof value !== 'string' || !allowed.includes(value as T)) {
-    throw new Error(`${label} is invalid`)
-  }
-  return value as T
+  if (!isString(value)) throw new Error(`${label} is invalid`)
+  return enumValue(value, label, allowed)
 }
 
 const BOROUGHS = [
@@ -81,37 +153,25 @@ function boardConfig(provider: string, sourceKey: string): BoardConfig {
   throw new Error(`Unsupported source provider: ${provider}`)
 }
 
-function record(value: unknown, label: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error(`${label} must be an object`)
-  }
-  return value as Record<string, unknown>
-}
-
-function optionalRecord(value: unknown, label: string): Record<string, unknown> | undefined {
-  if (value === undefined) return undefined
-  return record(value, label)
-}
-
-function dateOnly(value: unknown, label: string): string {
-  const date = text(value, label)
+function dateOnly(value: JsonValue | undefined, label: string): string {
+  const date = jsonText(value, label)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`${label} must be a date`)
   return date
 }
 
-function locationOverrides(value: unknown): LocationOverride[] {
+function locationOverrides(value: JsonValue | undefined): LocationOverride[] {
   if (value === undefined) return []
   if (!Array.isArray(value)) throw new Error('sourceConfig.locationOverrides must be an array')
   return value.map((entry, index) => {
-    const override = record(entry, `sourceConfig.locationOverrides[${index}]`)
+    const override = jsonRecord(entry, `sourceConfig.locationOverrides[${index}]`)
     return {
-      label: text(override.label, `sourceConfig.locationOverrides[${index}].label`),
-      borough: stringArrayValue(
+      label: jsonText(override.label, `sourceConfig.locationOverrides[${index}].label`),
+      borough: jsonEnumValue(
         override.borough,
         `sourceConfig.locationOverrides[${index}].borough`,
         BOROUGHS,
       ),
-      reason: text(override.reason, `sourceConfig.locationOverrides[${index}].reason`),
+      reason: jsonText(override.reason, `sourceConfig.locationOverrides[${index}].reason`),
       reviewedAt: dateOnly(
         override.reviewedAt,
         `sourceConfig.locationOverrides[${index}].reviewedAt`,
@@ -120,17 +180,17 @@ function locationOverrides(value: unknown): LocationOverride[] {
   })
 }
 
-function roleOverrides(value: unknown): RoleOverride[] {
+function roleOverrides(value: JsonValue | undefined): RoleOverride[] {
   if (value === undefined) return []
   if (!Array.isArray(value)) throw new Error('sourceConfig.roleOverrides must be an array')
   return value.map((entry, index) => {
-    const override = record(entry, `sourceConfig.roleOverrides[${index}]`)
+    const override = jsonRecord(entry, `sourceConfig.roleOverrides[${index}]`)
     const base = {
-      providerJobId: text(
+      providerJobId: jsonText(
         override.providerJobId,
         `sourceConfig.roleOverrides[${index}].providerJobId`,
       ),
-      reason: text(override.reason, `sourceConfig.roleOverrides[${index}].reason`),
+      reason: jsonText(override.reason, `sourceConfig.roleOverrides[${index}].reason`),
       reviewedAt: dateOnly(
         override.reviewedAt,
         `sourceConfig.roleOverrides[${index}].reviewedAt`,
@@ -140,7 +200,7 @@ function roleOverrides(value: unknown): RoleOverride[] {
       return {
         ...base,
         decision: 'include',
-        roleFamily: stringArrayValue(
+        roleFamily: jsonEnumValue(
           override.roleFamily,
           `sourceConfig.roleOverrides[${index}].roleFamily`,
           ROLE_FAMILIES,
@@ -152,73 +212,85 @@ function roleOverrides(value: unknown): RoleOverride[] {
   })
 }
 
-function representativeRole(value: unknown): RepresentativeRole | undefined {
-  const role = optionalRecord(value, 'sourceConfig.representativeRole')
+function representativeRole(value: JsonValue | undefined): RepresentativeRole | undefined {
+  const role = optionalJsonRecord(value, 'sourceConfig.representativeRole')
   if (role === undefined) return undefined
   return {
-    providerJobId: text(role.providerJobId, 'sourceConfig.representativeRole.providerJobId'),
-    title: text(role.title, 'sourceConfig.representativeRole.title'),
-    location: text(role.location, 'sourceConfig.representativeRole.location'),
-    url: text(role.url, 'sourceConfig.representativeRole.url'),
-    roleFamily: stringArrayValue(
+    providerJobId: jsonText(role.providerJobId, 'sourceConfig.representativeRole.providerJobId'),
+    title: jsonText(role.title, 'sourceConfig.representativeRole.title'),
+    location: jsonText(role.location, 'sourceConfig.representativeRole.location'),
+    url: jsonText(role.url, 'sourceConfig.representativeRole.url'),
+    roleFamily: jsonEnumValue(
       role.roleFamily,
       'sourceConfig.representativeRole.roleFamily',
       ROLE_FAMILIES,
     ),
-    ruleId: text(role.ruleId, 'sourceConfig.representativeRole.ruleId'),
-    ruleVersion: text(role.ruleVersion, 'sourceConfig.representativeRole.ruleVersion'),
+    ruleId: jsonText(role.ruleId, 'sourceConfig.representativeRole.ruleId'),
+    ruleVersion: jsonText(role.ruleVersion, 'sourceConfig.representativeRole.ruleVersion'),
   }
 }
 
-function mapSource(row: Record<string, unknown>): CompanySourceSnapshot {
+function logoPath(row: SourceSnapshotRow): string | undefined {
+  if (row.logo_json === null) return undefined
+  const logo = json(row.logo_json, 'companies.logo_json')
+  if (!isJsonObject(logo)) return undefined
+  return isString(logo.path) ? logo.path : undefined
+}
+
+function anchor(row: SourceSnapshotRow): SourceAnchor | undefined {
+  const anchorKind = nullableText(row.anchor_kind, 'company_anchors.kind')
+  if (anchorKind === null) return undefined
+
+  const base = {
+    kind: 'exact',
+    confidenceLevel: confidenceLevel(row.anchor_confidence_level, 'company_anchors.confidence_level'),
+    label: requiredText(row.anchor_label, 'company_anchors.label'),
+    address: requiredText(row.anchor_address, 'company_anchors.address'),
+    evidenceDate: requiredText(row.anchor_reviewed_at, 'company_anchors.reviewed_at'),
+  } satisfies SourceAnchor
+
+  if (row.anchor_borough === null) return base
+  const placed = {
+    ...base,
+    borough: enumValue(row.anchor_borough, 'company_anchors.borough', BOROUGHS),
+    latitude: requiredNumber(row.anchor_latitude, 'company_anchors.latitude'),
+    longitude: requiredNumber(row.anchor_longitude, 'company_anchors.longitude'),
+  } satisfies PlacedSourceAnchor
+  return placed
+}
+
+function mapSource(value: SourceSnapshotRow): CompanySourceSnapshot {
+  const row = SOURCE_SNAPSHOT_ROW_SCHEMA.parse(value)
   const provider = text(row.adapter_id, 'company_sources.adapter_id')
   const sourceKey = text(row.source_key, 'company_sources.source_key')
-  const config = record(
+  const config = jsonRecord(
     json(row.source_config_json, 'company_sources.source_config_json'),
     'sourceConfig',
   )
-  const logo = row.logo_json === null ? null : json(row.logo_json, 'companies.logo_json')
-  const logoPath =
-    typeof logo === 'object' && logo !== null && typeof (logo as { path?: unknown }).path === 'string'
-      ? (logo as { path: string }).path
-      : undefined
-  const anchorKind = nullableText(row.anchor_kind, 'company_anchors.kind')
-  const anchor =
-    anchorKind === null
-      ? undefined
-      : {
-          kind: 'exact' as const,
-          confidenceLevel: confidenceLevel(row.anchor_confidence_level, 'company_anchors.confidence_level'),
-          label: text(row.anchor_label, 'company_anchors.label'),
-          address: text(row.anchor_address, 'company_anchors.address'),
-          ...(row.anchor_borough === null
-            ? {}
-            : {
-                borough: stringArrayValue(row.anchor_borough, 'company_anchors.borough', BOROUGHS),
-                latitude: number(row.anchor_latitude, 'company_anchors.latitude'),
-                longitude: number(row.anchor_longitude, 'company_anchors.longitude'),
-              }),
-          evidenceDate: text(row.anchor_reviewed_at, 'company_anchors.reviewed_at'),
-        }
+  const path = logoPath(row)
+  const sourceAnchor = anchor(row)
 
-  return {
+  const source = {
     sequence: integer(row.sequence, 'source sequence'),
     id: text(row.company_id, 'companies.id'),
     name: text(row.display_name, 'companies.display_name'),
     domain: text(row.canonical_domain, 'companies.canonical_domain'),
-    ...(logoPath === undefined ? {} : { logo: { path: logoPath } }),
     companyRevision: integer(row.company_revision, 'companies.revision'),
     sourceRevision: integer(row.source_revision, 'company_sources.revision'),
     board: {
       ...boardConfig(provider, sourceKey),
-      sourceUrl: text(config.sourceUrl, 'sourceConfig.sourceUrl'),
-      verifiedAt: text(config.verifiedAt, 'sourceConfig.verifiedAt'),
+      sourceUrl: jsonText(config.sourceUrl, 'sourceConfig.sourceUrl'),
+      verifiedAt: jsonText(config.verifiedAt, 'sourceConfig.verifiedAt'),
     },
     representativeRole: representativeRole(config.representativeRole),
     locationOverrides: locationOverrides(config.locationOverrides),
     roleOverrides: roleOverrides(config.roleOverrides),
-    ...(anchor === undefined ? {} : { anchor }),
-  }
+  } satisfies CompanySourceSnapshot
+
+  if (path !== undefined && sourceAnchor !== undefined) return { ...source, logo: { path }, anchor: sourceAnchor }
+  if (path !== undefined) return { ...source, logo: { path } }
+  if (sourceAnchor !== undefined) return { ...source, anchor: sourceAnchor }
+  return source
 }
 
 export async function readSourceSnapshot(db: D1Database): Promise<SourceSnapshot> {
@@ -253,8 +325,8 @@ export async function readSourceSnapshot(db: D1Database): Promise<SourceSnapshot
          AND company.status = 'active'
        ORDER BY sequence`,
     )
-    .all()
-  const records = (rows.results ?? []) as Record<string, unknown>[]
+    .all<SourceSnapshotRow>()
+  const records = rows.results ?? []
   return {
     companies: records.map((row) => mapSource(row)),
   }

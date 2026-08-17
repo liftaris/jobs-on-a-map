@@ -1,32 +1,37 @@
+import { z } from 'zod'
+
 const DEFAULT_ORIGIN = 'http://127.0.0.1:5173'
 const DEFAULT_DEADLINE_MS = 10 * 60 * 1000
 const POLL_INTERVAL_MS = 2_000
 
-type StartResponse = {
-  status: string
-  runId?: string
-  run?: {
-    id: string
-    companyId: string
-    state: string
-    terminalCode: string | null
-  }
-  candidate?: { companyId: string }
-}
+const runSummarySchema = z.object({
+  id: z.string(),
+  companyId: z.string(),
+  state: z.string(),
+  terminalCode: z.string().nullable(),
+}).passthrough()
 
-type StatusResponse = {
-  run: {
-    id: string
-    companyId: string
-    state: string
-    terminalCode: string | null
-  }
-  proposal: null | {
-    address: string
-    claimedConfidence: string
-    evidence: Array<{ evidenceId: string; url: string; sourceDomain: string }>
-  }
-}
+const startResponseSchema = z.object({
+  status: z.string(),
+  runId: z.string().optional(),
+  run: runSummarySchema.optional(),
+  candidate: z.object({ companyId: z.string() }).passthrough().optional(),
+}).passthrough()
+
+const statusResponseSchema = z.object({
+  run: runSummarySchema,
+  proposal: z.object({
+    address: z.string(),
+    claimedConfidence: z.string(),
+    evidence: z.array(z.object({
+      evidenceId: z.string(),
+      url: z.string(),
+      sourceDomain: z.string(),
+    }).passthrough()),
+  }).passthrough().nullable(),
+}).passthrough()
+
+type StatusResponse = z.infer<typeof statusResponseSchema>
 
 type DriverOptions = {
   origin: string
@@ -38,7 +43,9 @@ type DriverOptions = {
   sleep?: (milliseconds: number) => Promise<void>
 }
 
-function parseArgs(argv: readonly string[]): { origin: string; companyId?: string; deadlineMilliseconds: number } {
+type DriverArgs = Pick<DriverOptions, 'origin' | 'companyId' | 'deadlineMilliseconds'>
+
+function parseArgs(argv: readonly string[]): DriverArgs {
   let origin = DEFAULT_ORIGIN
   let companyId: string | undefined
   let deadlineMilliseconds = DEFAULT_DEADLINE_MS
@@ -68,10 +75,11 @@ async function requestJson<T>(
   url: string,
   init: RequestInit,
   fetcher: typeof fetch,
+  schema: z.ZodType<T>,
 ): Promise<T> {
   const response = await fetcher(url, init)
   if (!response.ok) throw new Error(`Request failed with HTTP ${response.status}`)
-  return response.json() as Promise<T>
+  return schema.parse(await response.json())
 }
 
 export function renderDriverResult(value: StatusResponse): string {
@@ -92,20 +100,21 @@ export async function runD1OfficeAnchorResearch(options: DriverOptions): Promise
     Authorization: `Bearer ${options.token}`,
     'Content-Type': 'application/json',
   }
-  const start = await requestJson<StartResponse>(`${options.origin}/api/local/office-anchor-research/start`, {
+  const start = await requestJson(`${options.origin}/api/local/office-anchor-research/start`, {
     method: 'POST',
     headers,
     body: JSON.stringify(options.companyId === undefined ? {} : { companyId: options.companyId }),
-  }, fetcher)
+  }, fetcher, startResponseSchema)
   const runId = start.run?.id ?? start.runId
   if (runId === undefined) throw new Error(`Research did not start: ${start.status}`)
 
   const deadline = now() + options.deadlineMilliseconds
   while (true) {
-    const status = await requestJson<StatusResponse>(
+    const status = await requestJson(
       `${options.origin}/api/local/office-anchor-research/status?runId=${encodeURIComponent(runId)}`,
       { headers },
       fetcher,
+      statusResponseSchema,
     )
     if (status.run.state === 'closed') {
       return status
@@ -116,12 +125,12 @@ export async function runD1OfficeAnchorResearch(options: DriverOptions): Promise
 }
 
 async function main(): Promise<void> {
-  const token = process.env.OFFICE_ANCHOR_RESEARCH_TOKEN
-  if (typeof token !== 'string' || token.length === 0) {
+  const token = z.string().min(1).safeParse(process.env.OFFICE_ANCHOR_RESEARCH_TOKEN)
+  if (!token.success) {
     throw new Error('OFFICE_ANCHOR_RESEARCH_TOKEN is required')
   }
   const args = parseArgs(process.argv.slice(2))
-  const result = await runD1OfficeAnchorResearch({ ...args, token })
+  const result = await runD1OfficeAnchorResearch({ ...args, token: token.data })
   console.log(renderDriverResult(result))
 }
 

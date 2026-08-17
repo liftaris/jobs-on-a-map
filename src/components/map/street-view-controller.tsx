@@ -6,42 +6,83 @@ export type OfficePosition = {
   lng: number
 }
 
-type GoogleMapsApi = {
-  importLibrary: typeof google.maps.importLibrary
+type PanoramaLookup = {
+  heading?: number
+  panoramaId?: string
+}
+
+type StreetViewServices = {
+  lookup(office: OfficePosition): Promise<PanoramaLookup>
+}
+
+type StreetViewPanorama = {
+  setPano(panoramaId: string): void
+  setPov(pointOfView: { heading: number; pitch: number }): void
+  setVisible(visible: boolean): void
+}
+
+type StreetViewMap = {
+  getStreetView(): StreetViewPanorama
 }
 
 type StreetViewControllerProps = {
   active: boolean
   companyId?: string
+  loadServices?: () => Promise<StreetViewServices>
   officePosition?: OfficePosition
   onError: (error?: Error) => void
 }
 
-function normalizeStreetViewError(error: unknown): Error {
-  if (error instanceof Error) return error
-  if (typeof error === 'string' && error.trim()) return new Error(error.trim())
+type InjectedStreetViewControllerProps = StreetViewControllerProps & {
+  map: StreetViewMap
+}
+
+function isNonBlankString(cause: unknown): cause is string {
+  return typeof cause === 'string' && cause.trim().length > 0
+}
+
+function normalizeStreetViewError(cause: unknown): Error {
+  if (cause instanceof Error) return cause
+  if (isNonBlankString(cause)) return new Error(cause.trim())
   return new Error('Street View lookup failed.')
 }
 
-function getGoogleMapsApi(): GoogleMapsApi | undefined {
-  return (
-    globalThis as typeof globalThis & {
-      google?: { maps?: GoogleMapsApi }
-    }
-  ).google?.maps
+async function loadGoogleStreetViewServices(): Promise<StreetViewServices> {
+  const [streetViewLibrary, geometryLibrary] = await Promise.all([
+    google.maps.importLibrary('streetView'),
+    google.maps.importLibrary('geometry'),
+  ])
+  const service = new streetViewLibrary.StreetViewService()
+
+  return {
+    async lookup(office) {
+      const response = await service.getPanorama({
+        location: office,
+        preference: streetViewLibrary.StreetViewPreference.NEAREST,
+        radius: 100,
+        sources: [streetViewLibrary.StreetViewSource.OUTDOOR],
+      })
+      const panoramaPosition = response.data?.location?.latLng
+      return {
+        heading: panoramaPosition
+          ? geometryLibrary.spherical.computeHeading(panoramaPosition, office)
+          : undefined,
+        panoramaId: response.data?.location?.pano,
+      }
+    },
+  }
 }
 
-export function StreetViewController({
+export function InjectedStreetViewController({
   active,
   companyId,
+  loadServices = loadGoogleStreetViewServices,
+  map,
   officePosition,
   onError,
-}: StreetViewControllerProps) {
-  const map = useMap()
+}: InjectedStreetViewControllerProps) {
   const onErrorRef = useRef(onError)
-  const panoramaRef = useRef<ReturnType<NonNullable<typeof map>['getStreetView']> | undefined>(
-    undefined,
-  )
+  const panoramaRef = useRef<StreetViewPanorama | undefined>(undefined)
   const officeLatitude = officePosition?.lat
   const officeLongitude = officePosition?.lng
 
@@ -81,37 +122,22 @@ export function StreetViewController({
 
     const loadPanorama = async () => {
       try {
-        const mapsApi = getGoogleMapsApi()
-        if (!mapsApi) throw new Error('Google Maps Street View library is unavailable.')
-
-        const [streetViewLibrary, geometryLibrary] = await Promise.all([
-          mapsApi.importLibrary('streetView'),
-          mapsApi.importLibrary('geometry'),
-        ])
+        const services = await loadServices()
         if (cancelled) return
-        const service = new streetViewLibrary.StreetViewService()
-        const response = await service.getPanorama({
-          location: office,
-          preference: streetViewLibrary.StreetViewPreference.NEAREST,
-          radius: 100,
-          sources: [streetViewLibrary.StreetViewSource.OUTDOOR],
-        })
+        const { heading, panoramaId } = await services.lookup(office)
         if (cancelled) return
 
-        const panoramaPosition = response.data?.location?.latLng
-        const panoramaId = response.data?.location?.pano
-        if (!panoramaPosition || !panoramaId) {
+        if (heading === undefined || !panoramaId) {
           throw new Error('Street View panorama location is unavailable.')
         }
 
-        const heading = geometryLibrary.spherical.computeHeading(panoramaPosition, office)
         panorama.setPano(panoramaId)
         panorama.setPov({ heading, pitch: 0 })
         panorama.setVisible(true)
-      } catch (error) {
+      } catch (cause) {
         if (cancelled) return
         panorama.setVisible(false)
-        onErrorRef.current(normalizeStreetViewError(error))
+        onErrorRef.current(normalizeStreetViewError(cause))
       }
     }
 
@@ -121,9 +147,22 @@ export function StreetViewController({
       cancelled = true
       panorama.setVisible(false)
     }
-  }, [active, companyId, map, officeLatitude, officeLongitude])
+  }, [active, companyId, loadServices, map, officeLatitude, officeLongitude])
 
   return null
 }
 
-export type { StreetViewControllerProps }
+export function StreetViewController(props: StreetViewControllerProps) {
+  const map = useMap()
+
+  return map ? <InjectedStreetViewController {...props} map={map} /> : null
+}
+
+export type {
+  InjectedStreetViewControllerProps,
+  PanoramaLookup,
+  StreetViewControllerProps,
+  StreetViewMap,
+  StreetViewPanorama,
+  StreetViewServices,
+}

@@ -15,8 +15,8 @@ Object.defineProperty(globalThis, 'ResizeObserver', {
   configurable: true,
 })
 
-if (typeof window !== 'undefined') {
-  Object.defineProperty(window, 'matchMedia', {
+if ('window' in globalThis) {
+  Object.defineProperty(globalThis.window, 'matchMedia', {
     writable: true,
     value: (query: string) => ({
       matches: false,

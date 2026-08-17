@@ -1,8 +1,11 @@
-export async function readBoundedJson(
+import { z } from 'zod'
+
+export async function readBoundedJson<Schema extends z.ZodType>(
   response: Response,
   maximumBytes: number,
   controller: AbortController,
-): Promise<unknown> {
+  schema: Schema,
+): Promise<z.output<Schema>> {
   if (response.body === null) throw new Error('malformed-response')
   const reader = response.body.getReader()
   const chunks: Uint8Array[] = []
@@ -31,7 +34,7 @@ export async function readBoundedJson(
   }
   try {
     const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-    return JSON.parse(decoded) as unknown
+    return schema.parse(JSON.parse(decoded))
   } catch {
     throw new Error('malformed-response')
   }

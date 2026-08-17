@@ -1,3 +1,5 @@
+import type { JsonField, JsonRecord } from '../../src/data/types'
+
 export type RefreshQueueMessage = {
   runId: string
   companyId: string
@@ -10,17 +12,17 @@ export class RefreshQueueMessageValidationError extends Error {
   }
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
+function isPlainRecord(value: JsonField): value is JsonRecord {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   const prototype = Object.getPrototypeOf(value)
   return prototype === Object.prototype || prototype === null
 }
 
-function isIdentifier(value: unknown): value is string {
+function isIdentifier(value: JsonField): value is string {
   return typeof value === 'string' && value.trim() === value && value.length > 0 && value.length <= 128
 }
 
-export function parseRefreshQueueMessage(value: unknown): RefreshQueueMessage {
+export function parseRefreshQueueMessage(value: JsonField): RefreshQueueMessage {
   if (!isPlainRecord(value)) throw new RefreshQueueMessageValidationError()
   const keys = Object.keys(value)
   if (

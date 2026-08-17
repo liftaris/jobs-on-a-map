@@ -130,8 +130,8 @@ describe('CompanyMarker', () => {
     )
 
     const logo = container.querySelector('img')
-    expect(logo).not.toBeNull()
-    fireEvent.error(logo as HTMLImageElement)
+    if (!logo) throw new Error('Expected the company logo to render.')
+    fireEvent.error(logo)
 
     expect(container.querySelector('img')).not.toBeInTheDocument()
     expect(screen.getByText('AL')).toBeVisible()

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { CompanyWithJobs } from '@/data/types'
+import type { Company, CompanyWithJobs } from '@/data/types'
 
 import { UnanchoredCompanyRail } from './unanchored-company-rail'
 
@@ -22,38 +22,40 @@ function group({
   name: string
   officeAddress?: string
 }): CompanyWithJobs {
-  return {
-    company: {
-      id,
-      name,
-      ...(logoPath ? { logoPath } : {}),
-      location: anchored
-        ? {
-            state: 'anchored',
+  const company: Company = {
+    id,
+    name,
+    location: anchored
+      ? {
+          state: 'anchored',
+          office: {
+            kind: 'exact',
+            confidenceLevel: 3,
+            label: `${name} office`,
+            address: '123 Broadway, New York, NY',
+            borough: 'manhattan',
+            latitude: 40.72,
+            longitude: -74,
+            evidenceDate: '2026-08-13',
+          },
+        }
+      : officeAddress === undefined
+        ? { state: 'unanchored' }
+        : {
+            state: 'unanchored',
             office: {
               kind: 'exact',
-              confidenceLevel: 3,
+              confidenceLevel: 2,
               label: `${name} office`,
-              address: '123 Broadway, New York, NY',
-              borough: 'manhattan',
-              latitude: 40.72,
-              longitude: -74,
+              address: officeAddress,
               evidenceDate: '2026-08-13',
             },
-          }
-        : officeAddress === undefined
-          ? { state: 'unanchored' }
-          : {
-              state: 'unanchored',
-              office: {
-                kind: 'exact',
-                confidenceLevel: 2,
-                label: `${name} office`,
-                address: officeAddress,
-                evidenceDate: '2026-08-13',
-              },
-            },
-    },
+          },
+  }
+  if (logoPath) company.logoPath = logoPath
+
+  return {
+    company,
     jobs: Array.from({ length: jobCount }, (_, index) => ({
       id: `${id}-${index}`,
       companyId: id,
@@ -113,6 +115,7 @@ async function flushAnimationFrame(): Promise<void> {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('UnanchoredCompanyRail', () => {
@@ -143,7 +146,8 @@ describe('UnanchoredCompanyRail', () => {
     const { container } = renderRail()
     const logo = container.querySelector('img[src="/logos/alpha-labs.svg"]')
 
-    fireEvent.error(logo as HTMLImageElement)
+    if (!logo) throw new Error('Expected the unanchored company logo to render.')
+    fireEvent.error(logo)
 
     expect(container.querySelector('img[src="/logos/alpha-labs.svg"]')).not.toBeInTheDocument()
     expect(screen.getByText('AL')).toBeVisible()
@@ -241,16 +245,19 @@ describe('UnanchoredCompanyRail', () => {
   })
 
   it('keeps an overflowing visual name static and clipped under reduced motion', () => {
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === '(prefers-reduced-motion: reduce)',
-      media: query,
-      onchange: null,
-      addListener: () => undefined,
-      removeListener: () => undefined,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-      dispatchEvent: () => false,
-    }))
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(prefers-reduced-motion: reduce)',
+        media: query,
+        onchange: null,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        dispatchEvent: () => false,
+      })),
+    )
     vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
       return this.hasAttribute('data-unanchored-company-name-viewport') ? 180 : 0
     })

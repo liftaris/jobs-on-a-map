@@ -49,15 +49,27 @@ test('loads one live Google map, selected-office Street View, and Aerial View', 
   if ((await video.count()) === 1) {
     expect(
       await video.evaluate((element) => {
-        const media = element as HTMLVideoElement
-        return Boolean(media.currentSrc || media.src)
+        if (!(element instanceof HTMLVideoElement)) {
+          throw new Error('Aerial View media is not a video element')
+        }
+        return Boolean(element.currentSrc || element.src)
       }),
     ).toBe(true)
     await expect(video).toHaveAttribute('autoplay', '')
-    expect(await video.evaluate((element) => (element as HTMLVideoElement).muted)).toBe(true)
+    expect(await video.evaluate((element) => {
+      if (!(element instanceof HTMLVideoElement)) {
+        throw new Error('Aerial View media is not a video element')
+      }
+      return element.muted
+    })).toBe(true)
     await expect(video).toHaveAttribute('playsinline', '')
     await expect(video).toHaveAttribute('controls', '')
-    expect(await video.evaluate((element) => (element as HTMLVideoElement).loop)).toBe(false)
+    expect(await video.evaluate((element) => {
+      if (!(element instanceof HTMLVideoElement)) {
+        throw new Error('Aerial View media is not a video element')
+      }
+      return element.loop
+    })).toBe(false)
     expect(await video.getAttribute('loop')).toBeNull()
   }
 })

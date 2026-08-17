@@ -3,7 +3,16 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { FEED_SCHEMA_VERSION } from '../../src/data/feed/protocol'
 import type { PublicationState } from '../db/types'
+import type { StartRefreshRunResult } from '../refresh/run'
+import type { ColdFeedResponseStream } from './cold-stream'
 import { handleFeedRequest, handleHealthRequest, handleRefreshRequest } from './routes'
+
+type StreamColdRun = (
+  db: D1Database,
+  runId: string,
+  afterSequence: number,
+  signal: AbortSignal,
+) => Promise<ColdFeedResponseStream>
 
 function stream(text: string): ReadableStream {
   return new ReadableStream({
@@ -55,12 +64,12 @@ describe('feed routes', () => {
   })
 
   it('starts a cold refresh and streams the first segment when no warm feed exists', async () => {
-    const startRun = vi.fn(async () => ({
+    const startRun = vi.fn(async (): Promise<StartRefreshRunResult> => ({
       status: 'queued' as const,
       runId: 'run-cold',
       queuedCount: 2,
     }))
-    const streamCold = vi.fn(async () => ({
+    const streamCold = vi.fn<StreamColdRun>(async () => ({
       runId: 'run-cold',
       generatedAt: '2026-08-13T12:01:00.000Z',
       stream: stream('cold\n'),
@@ -90,11 +99,9 @@ describe('feed routes', () => {
     expect(response.status).toBe(202)
     expect(response.headers.get('Retry-After')).toBe('3')
     await expect(responseText(response)).resolves.toBe('cold\n')
-    expect(startRun).toHaveBeenCalledOnce()
-    const startCall = startRun.mock.calls[0] as unknown[]
-    expect(startCall[1]).toBe('request')
+    expect(startRun).toHaveBeenCalledWith(expect.anything(), 'request')
     expect(streamCold).toHaveBeenCalledOnce()
-    const streamCall = streamCold.mock.calls[0] as unknown[]
+    const [streamCall] = streamCold.mock.calls
     const [, streamedRunId, afterSequence, signal] = streamCall
     expect(streamedRunId).toBe('run-cold')
     expect(afterSequence).toBe(0)

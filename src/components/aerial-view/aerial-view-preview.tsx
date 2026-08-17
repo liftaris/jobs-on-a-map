@@ -2,7 +2,10 @@ import { useEffect, useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import type { ExactAnchoredCompany } from '@/data/types'
-import { googleMapsConfig } from '@/lib/google-maps-config'
+import {
+  googleMapsConfig,
+  type GoogleMapsConfigResult,
+} from '@/lib/google-maps-config'
 
 import {
   lookupAerialView,
@@ -11,6 +14,8 @@ import {
 
 export type AerialViewPreviewProps = {
   company: ExactAnchoredCompany
+  config?: GoogleMapsConfigResult
+  lookup?: typeof lookupAerialView
 }
 
 type PreviewResult =
@@ -23,17 +28,15 @@ type PreviewState = {
   result: PreviewResult
 }
 
-function isAbortError(error: unknown) {
+function isAbortError(cause: unknown) {
   return (
-    typeof error === 'object' &&
-    error !== null &&
-    'name' in error &&
-    error.name === 'AbortError'
+    (cause instanceof Error || cause instanceof DOMException) &&
+    cause.name === 'AbortError'
   )
 }
 
-function normalizeError(error: unknown) {
-  return error instanceof Error ? error : new Error(String(error))
+function normalizeError(cause: unknown) {
+  return cause instanceof Error ? cause : new Error(String(cause))
 }
 
 function StateMessage({ children }: { children: ReactNode }) {
@@ -100,7 +103,11 @@ function ConfigurationError({ error }: { error: Error }) {
   )
 }
 
-export function AerialViewPreview({ company }: AerialViewPreviewProps) {
+export function AerialViewPreview({
+  company,
+  config = googleMapsConfig,
+  lookup = lookupAerialView,
+}: AerialViewPreviewProps) {
   const [attempt, setAttempt] = useState(0)
   const address = company.location.office.address
   const requestIdentity = JSON.stringify([company.id, address, attempt])
@@ -108,7 +115,7 @@ export function AerialViewPreview({ company }: AerialViewPreviewProps) {
     requestIdentity,
     result: { status: 'loading' },
   })
-  const runtimeConfig = googleMapsConfig
+  const runtimeConfig = config
   const productionApiKey =
     runtimeConfig.status === 'ready' && !runtimeConfig.config.testMode
       ? runtimeConfig.config.apiKey
@@ -123,7 +130,7 @@ export function AerialViewPreview({ company }: AerialViewPreviewProps) {
     queueMicrotask(() => {
       if (controller.signal.aborted) return
 
-      void lookupAerialView({
+      void lookup({
         address,
         apiKey: productionApiKey,
         signal: controller.signal,
@@ -133,11 +140,11 @@ export function AerialViewPreview({ company }: AerialViewPreviewProps) {
             setPreviewState({ requestIdentity, result })
           }
         },
-        (error: unknown) => {
-          if (!controller.signal.aborted && !isAbortError(error)) {
+        (cause: unknown) => {
+          if (!controller.signal.aborted && !isAbortError(cause)) {
             setPreviewState({
               requestIdentity,
-              result: { status: 'error', error: normalizeError(error) },
+              result: { status: 'error', error: normalizeError(cause) },
             })
           }
         },
@@ -145,7 +152,7 @@ export function AerialViewPreview({ company }: AerialViewPreviewProps) {
     })
 
     return () => controller.abort()
-  }, [address, productionApiKey, requestIdentity])
+  }, [address, lookup, productionApiKey, requestIdentity])
 
   const result: PreviewResult =
     previewState.requestIdentity === requestIdentity

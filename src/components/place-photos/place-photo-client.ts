@@ -22,6 +22,38 @@ export type PlacePhotoLookupResult =
     }
   | { status: 'unavailable' }
 
+export type PlacePhotoProviderAuthor = {
+  displayName: string
+  uri?: string | null
+}
+
+export type PlacePhotoProviderMedia = {
+  authorAttributions: PlacePhotoProviderAuthor[]
+  getURI(options?: google.maps.places.PhotoOptions): string
+  heightPx: number
+  widthPx: number
+}
+
+export type PlacePhotoProviderPlace = {
+  displayName?: string | null
+  formattedAddress?: string | null
+  location?: { lat(): number; lng(): number } | null
+  photos?: PlacePhotoProviderMedia[]
+}
+
+export type PlacePhotoSearchClient = {
+  Place: {
+    searchByText(
+      request: google.maps.places.SearchByTextRequest,
+    ): Promise<{ places: PlacePhotoProviderPlace[] }>
+  }
+}
+
+type UsablePlacePhotoCandidate = PlacePhotoProviderPlace & {
+  location: NonNullable<PlacePhotoProviderPlace['location']>
+  photos: PlacePhotoProviderMedia[]
+}
+
 const SEARCH_FIELDS = ['id', 'displayName', 'formattedAddress', 'location', 'photos']
 const SEARCH_RADIUS_METERS = 250
 const EARTH_RADIUS_METERS = 6_371_000
@@ -51,10 +83,10 @@ function haversineDistanceMeters(
 }
 
 function isUsableCandidate(
-  place: google.maps.places.Place,
+  place: PlacePhotoProviderPlace,
   latitude: number,
   longitude: number,
-) {
+): place is UsablePlacePhotoCandidate {
   const location = place.location
   if (!location || !place.photos || place.photos.length === 0) {
     return false
@@ -74,7 +106,7 @@ async function searchForPlace({
 }: {
   latitude: number
   longitude: number
-  places: google.maps.PlacesLibrary
+  places: PlacePhotoSearchClient
   textQuery: string
 }) {
   const { places: candidates } = await places.Place.searchByText({
@@ -90,7 +122,7 @@ async function searchForPlace({
   return candidates.find((place) => isUsableCandidate(place, latitude, longitude))
 }
 
-function normalizePhoto(photo: google.maps.places.Photo): PlacePhoto {
+function normalizePhoto(photo: PlacePhotoProviderMedia): PlacePhoto {
   return {
     uri: photo.getURI({ maxWidth: 1280, maxHeight: 720 }),
     width: photo.widthPx,
@@ -105,19 +137,19 @@ function normalizePhoto(photo: google.maps.places.Photo): PlacePhoto {
 }
 
 function normalizePlace(
-  place: google.maps.places.Place,
+  place: UsablePlacePhotoCandidate,
   matchKind: 'company' | 'building',
   fallbackPlaceName: string,
 ): PlacePhotoLookupResult {
   const formattedAddress = place.formattedAddress
-
-  return {
+  const result: Extract<PlacePhotoLookupResult, { status: 'active' }> = {
     status: 'active',
     placeName: place.displayName ?? fallbackPlaceName,
-    ...(formattedAddress ? { formattedAddress } : {}),
     matchKind,
-    photos: place.photos!.slice(0, 10).map(normalizePhoto),
+    photos: place.photos.slice(0, 10).map(normalizePhoto),
   }
+  if (formattedAddress) result.formattedAddress = formattedAddress
+  return result
 }
 
 export async function lookupPlacePhotos({
@@ -131,7 +163,7 @@ export async function lookupPlacePhotos({
   address: string
   latitude: number
   longitude: number
-  places: google.maps.PlacesLibrary
+  places: PlacePhotoSearchClient
 }): Promise<PlacePhotoLookupResult> {
   const companyPlace = await searchForPlace({
     latitude,

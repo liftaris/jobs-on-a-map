@@ -1,192 +1,207 @@
 import { render, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { StrictMode } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const googleMockState = vi.hoisted(() => ({
-  computeHeading: vi.fn(() => 42),
-  getPanorama: vi.fn(),
-  getStreetView: vi.fn(),
-  importLibrary: vi.fn(),
-  map: undefined as
-    | {
-        getStreetView: () => {
-          setPano: ReturnType<typeof vi.fn>
-          setPosition: ReturnType<typeof vi.fn>
-          setPov: ReturnType<typeof vi.fn>
-          setVisible: ReturnType<typeof vi.fn>
-        }
-      }
-    | undefined,
-  panorama: {
-    setPano: vi.fn(),
-    setPosition: vi.fn(),
-    setPov: vi.fn(),
-    setVisible: vi.fn(),
-  },
-}))
+import {
+  InjectedStreetViewController,
+  type OfficePosition,
+  type PanoramaLookup,
+  type StreetViewMap,
+  type StreetViewPanorama,
+  type StreetViewServices,
+} from './street-view-controller'
 
-vi.mock('@vis.gl/react-google-maps', () => ({
-  useMap: () => googleMockState.map,
-}))
-
-import { StreetViewController } from './street-view-controller'
-
-const officePosition = { lat: 40.747, lng: -73.987 }
+const officePosition: OfficePosition = { lat: 40.747, lng: -73.987 }
 const panoramaPosition = {
   lat: () => 40.7465,
   lng: () => -73.9865,
 }
+const computeHeading = vi.fn(() => 42)
+const getPanorama = vi.fn()
+const importLibrary = vi.fn()
+const setPano = vi.fn()
+const setPov = vi.fn()
+const setVisible = vi.fn()
+const panorama: StreetViewPanorama = {
+  setPano,
+  setPov,
+  setVisible,
+}
+const getStreetView = vi.fn((): StreetViewPanorama => panorama)
+const map: StreetViewMap = { getStreetView }
+const lookup = vi.fn(async (_office: OfficePosition): Promise<PanoramaLookup> => ({}))
+const services: StreetViewServices = { lookup }
+const loadServices = vi.fn(async (): Promise<StreetViewServices> => services)
 
 beforeEach(() => {
-  googleMockState.computeHeading.mockClear()
-  googleMockState.getPanorama.mockReset()
-  googleMockState.getStreetView.mockReset()
-  googleMockState.importLibrary.mockReset()
-  googleMockState.panorama.setPosition.mockClear()
-  googleMockState.panorama.setPano.mockClear()
-  googleMockState.panorama.setPov.mockClear()
-  googleMockState.panorama.setVisible.mockClear()
-  googleMockState.getStreetView.mockReturnValue(googleMockState.panorama)
-  googleMockState.map = { getStreetView: googleMockState.getStreetView }
-  googleMockState.importLibrary.mockImplementation(async (library: string) => {
+  computeHeading.mockClear()
+  getPanorama.mockReset()
+  getStreetView.mockClear()
+  importLibrary.mockReset()
+  loadServices.mockClear()
+  lookup.mockReset()
+  setPano.mockClear()
+  setPov.mockClear()
+  setVisible.mockClear()
+  importLibrary.mockImplementation(async (library: string) => {
     if (library === 'geometry') {
-      return { spherical: { computeHeading: googleMockState.computeHeading } }
+      return { spherical: { computeHeading } }
     }
     return {
       StreetViewPreference: { NEAREST: 'nearest' },
       StreetViewService: class {
-        getPanorama = googleMockState.getPanorama
+        getPanorama = getPanorama
       },
       StreetViewSource: { OUTDOOR: 'outdoor' },
     }
   })
-  vi.stubGlobal('google', {
-    maps: {
-      importLibrary: googleMockState.importLibrary,
-    },
-  })
+  vi.stubGlobal('google', { maps: { importLibrary } })
 })
 
-describe('StreetViewController', () => {
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('InjectedStreetViewController', () => {
   it('looks up the nearest outdoor panorama and points it toward the office', async () => {
-    googleMockState.getPanorama.mockResolvedValue({
+    getPanorama.mockResolvedValue({
       data: { location: { latLng: panoramaPosition, pano: 'test-panorama' } },
     })
     const onError = vi.fn()
 
     render(
-      <StreetViewController
+      <InjectedStreetViewController
         active
         companyId="acme"
+        map={map}
         officePosition={officePosition}
         onError={onError}
       />,
     )
 
-    await waitFor(() => expect(googleMockState.getPanorama).toHaveBeenCalledOnce())
-    expect(googleMockState.importLibrary).toHaveBeenCalledWith('streetView')
-    expect(googleMockState.importLibrary).toHaveBeenCalledWith('geometry')
-    expect(googleMockState.getPanorama).toHaveBeenCalledWith({
+    await waitFor(() => expect(getPanorama).toHaveBeenCalledOnce())
+    expect(importLibrary).toHaveBeenCalledWith('streetView')
+    expect(importLibrary).toHaveBeenCalledWith('geometry')
+    expect(getPanorama).toHaveBeenCalledWith({
       location: officePosition,
       preference: 'nearest',
       radius: 100,
       sources: ['outdoor'],
     })
-    expect(googleMockState.computeHeading).toHaveBeenCalledWith(
-      panoramaPosition,
-      officePosition,
-    )
-    expect(googleMockState.panorama.setPano).toHaveBeenCalledWith('test-panorama')
-    expect(googleMockState.panorama.setPosition).not.toHaveBeenCalled()
-    expect(googleMockState.panorama.setPov).toHaveBeenCalledWith({ heading: 42, pitch: 0 })
-    expect(googleMockState.panorama.setVisible).toHaveBeenLastCalledWith(true)
+    expect(computeHeading).toHaveBeenCalledWith(panoramaPosition, officePosition)
+    expect(setPano).toHaveBeenCalledWith('test-panorama')
+    expect(setPov).toHaveBeenCalledWith({ heading: 42, pitch: 0 })
+    expect(setVisible).toHaveBeenLastCalledWith(true)
     expect(onError).toHaveBeenCalledWith(undefined)
-    expect(googleMockState.getStreetView).toHaveBeenCalledOnce()
+    expect(getStreetView).toHaveBeenCalledOnce()
   })
 
   it('reuses one bound panorama when the selected company changes', async () => {
-    googleMockState.getPanorama.mockResolvedValue({
-      data: { location: { latLng: panoramaPosition, pano: 'test-panorama' } },
-    })
+    lookup.mockResolvedValue({ heading: 42, panoramaId: 'test-panorama' })
     const onError = vi.fn()
     const { rerender } = render(
-      <StreetViewController
+      <InjectedStreetViewController
         active
         companyId="acme"
+        loadServices={loadServices}
+        map={map}
         officePosition={officePosition}
         onError={onError}
       />,
     )
-    await waitFor(() => expect(googleMockState.getPanorama).toHaveBeenCalledOnce())
+    await waitFor(() => expect(lookup).toHaveBeenCalledOnce())
 
     rerender(
-      <StreetViewController
+      <InjectedStreetViewController
         active
         companyId="beta"
+        loadServices={loadServices}
+        map={map}
         officePosition={{ lat: 40.75, lng: -73.98 }}
         onError={onError}
       />,
     )
 
-    await waitFor(() => expect(googleMockState.getPanorama).toHaveBeenCalledTimes(2))
-    expect(googleMockState.getStreetView).toHaveBeenCalledOnce()
+    await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2))
+    expect(getStreetView).toHaveBeenCalledOnce()
+  })
+
+  it('applies only the current panorama through StrictMode effect replay', async () => {
+    lookup.mockResolvedValue({ heading: 42, panoramaId: 'strict-panorama' })
+
+    render(
+      <StrictMode>
+        <InjectedStreetViewController
+          active
+          companyId="acme"
+          loadServices={loadServices}
+          map={map}
+          officePosition={officePosition}
+          onError={vi.fn()}
+        />
+      </StrictMode>,
+    )
+
+    await waitFor(() => expect(setPano).toHaveBeenCalledWith('strict-panorama'))
+    expect(lookup).toHaveBeenCalledOnce()
+    expect(setPano).toHaveBeenCalledOnce()
+    expect(setVisible).toHaveBeenLastCalledWith(true)
   })
 
   it('ignores a stale panorama response after the selected company changes', async () => {
-    let resolveFirst: ((value: unknown) => void) | undefined
-    googleMockState.getPanorama
+    let resolveFirst: ((lookupResult: PanoramaLookup) => void) | undefined
+    lookup
       .mockImplementationOnce(
-        () => new Promise((resolve) => {
-          resolveFirst = resolve
-        }),
+        () =>
+          new Promise<PanoramaLookup>((resolve) => {
+            resolveFirst = resolve
+          }),
       )
-      .mockResolvedValueOnce({
-        data: {
-          location: {
-            latLng: { lat: () => 40.75, lng: () => -73.98 },
-            pano: 'beta-panorama',
-          },
-        },
-      })
+      .mockResolvedValueOnce({ heading: 84, panoramaId: 'beta-panorama' })
     const onError = vi.fn()
     const { rerender } = render(
-      <StreetViewController
+      <InjectedStreetViewController
         active
         companyId="acme"
+        loadServices={loadServices}
+        map={map}
         officePosition={officePosition}
         onError={onError}
       />,
     )
-    await waitFor(() => expect(googleMockState.getPanorama).toHaveBeenCalledOnce())
+    await waitFor(() => expect(lookup).toHaveBeenCalledOnce())
 
     rerender(
-      <StreetViewController
+      <InjectedStreetViewController
         active
         companyId="beta"
+        loadServices={loadServices}
+        map={map}
         officePosition={{ lat: 40.75, lng: -73.98 }}
         onError={onError}
       />,
     )
     await waitFor(() => {
-      expect(googleMockState.panorama.setPano).toHaveBeenCalledWith('beta-panorama')
+      expect(setPano).toHaveBeenCalledWith('beta-panorama')
     })
 
-    resolveFirst?.({
-      data: { location: { latLng: panoramaPosition, pano: 'stale-acme-panorama' } },
-    })
+    resolveFirst?.({ heading: 42, panoramaId: 'stale-acme-panorama' })
     await Promise.resolve()
 
-    expect(googleMockState.panorama.setPano).toHaveBeenCalledTimes(1)
-    expect(googleMockState.panorama.setPano).not.toHaveBeenCalledWith('stale-acme-panorama')
+    expect(setPano).toHaveBeenCalledTimes(1)
+    expect(setPano).not.toHaveBeenCalledWith('stale-acme-panorama')
   })
 
   it('reports a missing panorama location and leaves the bound panorama hidden', async () => {
-    googleMockState.getPanorama.mockResolvedValue({ data: {} })
+    lookup.mockResolvedValue({})
     const onError = vi.fn()
 
     render(
-      <StreetViewController
+      <InjectedStreetViewController
         active
         companyId="acme"
+        loadServices={loadServices}
+        map={map}
         officePosition={officePosition}
         onError={onError}
       />,
@@ -197,37 +212,40 @@ describe('StreetViewController', () => {
         expect.objectContaining({ message: 'Street View panorama location is unavailable.' }),
       )
     })
-    expect(googleMockState.panorama.setPosition).not.toHaveBeenCalled()
-    expect(googleMockState.panorama.setVisible).toHaveBeenLastCalledWith(false)
+    expect(setVisible).toHaveBeenLastCalledWith(false)
   })
 
   it('preserves lookup errors and hides the reused panorama on map mode and unmount', async () => {
     const rawError = new Error('ZERO_RESULTS')
-    googleMockState.getPanorama.mockRejectedValue(rawError)
+    lookup.mockRejectedValue(rawError)
     const onError = vi.fn()
     const { rerender, unmount } = render(
-      <StreetViewController
+      <InjectedStreetViewController
         active
         companyId="acme"
+        loadServices={loadServices}
+        map={map}
         officePosition={officePosition}
         onError={onError}
       />,
     )
 
     await waitFor(() => expect(onError).toHaveBeenLastCalledWith(rawError))
-    expect(googleMockState.panorama.setVisible).toHaveBeenLastCalledWith(false)
+    expect(setVisible).toHaveBeenLastCalledWith(false)
 
     rerender(
-      <StreetViewController
+      <InjectedStreetViewController
         active={false}
         companyId="acme"
+        loadServices={loadServices}
+        map={map}
         officePosition={officePosition}
         onError={onError}
       />,
     )
-    expect(googleMockState.panorama.setVisible).toHaveBeenLastCalledWith(false)
+    expect(setVisible).toHaveBeenLastCalledWith(false)
 
     unmount()
-    expect(googleMockState.panorama.setVisible).toHaveBeenLastCalledWith(false)
+    expect(setVisible).toHaveBeenLastCalledWith(false)
   })
 })

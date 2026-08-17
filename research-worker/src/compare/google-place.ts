@@ -2,8 +2,10 @@ import type {
   GooglePlaceComparison,
   ProviderFailureCode,
 } from './contracts'
+import { z } from 'zod'
 import { readBoundedJson } from './provider-response'
 import { addressesAgree } from '../address-match'
+import { jsonValueSchema, type JsonValue } from '../contracts'
 
 const ENDPOINT = 'https://places.googleapis.com/v1/places:searchText'
 const FIELD_MASK = 'places.id,places.displayName,places.formattedAddress'
@@ -21,11 +23,15 @@ type GoogleOptions = {
   timeoutMilliseconds?: number
 }
 
-function object(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null
-}
+const googlePlaceSchema = z.object({
+  id: z.string(),
+  formattedAddress: z.string(),
+  displayName: z.object({ text: z.string() }).optional(),
+}).passthrough()
+
+const googleResponseSchema = z.object({
+  places: z.array(jsonValueSchema).optional(),
+}).passthrough()
 
 function normalized(value: string): string {
   return value
@@ -44,19 +50,15 @@ function httpCode(status: number): ProviderFailureCode {
 
 
 function placeMatches(
-  value: unknown,
+  value: JsonValue,
   companyName: string,
   researchedAddress: string,
 ): { placeId: string; nameMatch: boolean } | null {
-  const place = object(value)
-  if (place === null || typeof place.id !== 'string' || typeof place.formattedAddress !== 'string') {
-    return null
-  }
-  if (!addressesAgree(place.formattedAddress, researchedAddress)) return null
-  const displayName = object(place.displayName)
-  const providerName = typeof displayName?.text === 'string' ? normalized(displayName.text) : ''
+  const parsed = googlePlaceSchema.safeParse(value)
+  if (!parsed.success || !addressesAgree(parsed.data.formattedAddress, researchedAddress)) return null
+  const providerName = parsed.data.displayName === undefined ? '' : normalized(parsed.data.displayName.text)
   return {
-    placeId: place.id,
+    placeId: parsed.data.id,
     nameMatch: Boolean(providerName) && (
       providerName.includes(normalized(companyName)) ||
       normalized(companyName).includes(providerName)
@@ -98,9 +100,9 @@ export async function compareGooglePlace(
     }
     if (!response.ok) return { status: 'failed', code: httpCode(response.status) }
 
-    let value: unknown
+    let value: z.infer<typeof googleResponseSchema>
     try {
-      value = await readBoundedJson(response, MAX_RESPONSE_BYTES, controller)
+      value = await readBoundedJson(response, MAX_RESPONSE_BYTES, controller, googleResponseSchema)
     } catch (error) {
       return {
         status: 'failed',
@@ -111,8 +113,7 @@ export async function compareGooglePlace(
           : 'malformed-response',
       }
     }
-    const root = object(value)
-    const places = Array.isArray(root?.places) ? root.places : []
+    const places = value.places ?? []
     const matches = places
       .map((place) => placeMatches(place, input.companyName, input.researchedAddress))
       .filter((place): place is NonNullable<typeof place> => place !== null)

@@ -28,6 +28,12 @@ type WorkerJobDataSourceOptions = {
   delay?: Delay
 }
 
+type AccumulatedFeedState = {
+  dataset: Dataset
+  progress: FeedProgress
+  errors: FeedError[]
+}
+
 function abortError(): DOMException {
   return new DOMException('The operation was aborted', 'AbortError')
 }
@@ -80,7 +86,7 @@ function buildAccumulatedState(
   complete: boolean,
   companiesBySequence: ReadonlyMap<number, CompanyEnvelope>,
   errorsBySequence: ReadonlyMap<number, FeedErrorRecord>,
-): { dataset: Dataset; progress: FeedProgress; errors: FeedError[] } {
+): AccumulatedFeedState {
   const orderedCompanies = [...companiesBySequence.values()].toSorted(compareSequence)
   const orderedErrors = [...errorsBySequence.values()].toSorted(compareSequence)
   const companies: Dataset['companies'] = []

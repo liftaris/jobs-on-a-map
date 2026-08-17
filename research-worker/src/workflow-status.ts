@@ -1,13 +1,18 @@
+import { z } from 'zod'
+
 export type WorkflowInstanceStatus = {
   status: string
   output?: unknown
 }
 
-export function isMissingWorkflowInstance(error: unknown): boolean {
-  if (error instanceof Error && error.message === 'instance.not_found') return true
-  if (typeof error !== 'object' || error === null) return false
-  const value = error as { code?: unknown; message?: unknown }
-  return value.code === 'instance.not_found' || value.message === 'instance.not_found'
+const missingWorkflowInstanceSchema = z.union([
+  z.object({ code: z.literal('instance.not_found') }).passthrough(),
+  z.object({ message: z.literal('instance.not_found') }).passthrough(),
+])
+
+export function isMissingWorkflowInstance(cause: unknown): boolean {
+  if (cause instanceof Error && cause.message === 'instance.not_found') return true
+  return missingWorkflowInstanceSchema.safeParse(cause).success
 }
 
 export async function readWorkflowInstanceStatus(

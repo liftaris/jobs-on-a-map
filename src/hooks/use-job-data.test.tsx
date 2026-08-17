@@ -1,22 +1,16 @@
 import { render, screen, waitFor } from '@testing-library/react'
-import { type ReactNode } from 'react'
+import { startTransition, StrictMode, type ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { JobDataSource, JobDataState } from '@/data/job-boards/data-source'
 import { testDataset } from '@/test/fixtures/job-dataset'
 
-const startTransitionSpy = vi.hoisted(() =>
-  vi.fn((scope: () => void) => {
-    scope()
-  }),
-)
+import { useJobData, type JobDataScheduler } from './use-job-data'
 
-vi.mock('react', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('react')>()
-  return { ...actual, startTransition: startTransitionSpy }
+const startTransitionSpy = vi.fn<typeof startTransition>((scope) => {
+  scope()
 })
-
-import { useJobData } from './use-job-data'
+const scheduler: JobDataScheduler = { startTransition: startTransitionSpy }
 
 function readyState(complete: boolean): Extract<JobDataState, { status: 'ready' }> {
   return {
@@ -35,10 +29,19 @@ function readyState(complete: boolean): Extract<JobDataState, { status: 'ready' 
 }
 
 function Harness({ source }: { source: JobDataSource }) {
-  const { state } = useJobData(source)
+  const { state } = useJobData(source, scheduler)
   let content: ReactNode = state.status
   if (state.status === 'ready') content = state.progress.complete ? 'complete' : 'partial'
   return <output>{content}</output>
+}
+
+function InlineSchedulerHarness({ source }: { source: JobDataSource }) {
+  const { state } = useJobData(source, {
+    startTransition(scope) {
+      scope()
+    },
+  })
+  return <output>{state.status}</output>
 }
 
 describe('useJobData update priority', () => {
@@ -83,5 +86,20 @@ describe('useJobData update priority', () => {
 
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('error'))
     expect(startTransitionSpy).not.toHaveBeenCalled()
+  })
+
+  it('does not restart loading when a caller provides an inline scheduler', async () => {
+    const load = vi.fn<JobDataSource['load']>(async (_signal, emit) => {
+      emit(readyState(true))
+    })
+
+    render(
+      <StrictMode>
+        <InlineSchedulerHarness source={{ load }} />
+      </StrictMode>,
+    )
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('ready'))
+    expect(load).toHaveBeenCalledTimes(1)
   })
 })

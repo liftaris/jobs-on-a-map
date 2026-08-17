@@ -6,7 +6,7 @@ import {
 
 describe('D1 office anchor research local driver', () => {
   it('calls the application Worker and prints only bounded proposal fields', async () => {
-    const fetcher = vi.fn(async (url: string | URL | Request) => {
+    const fetcher = vi.fn<typeof fetch>(async (url) => {
       const value = String(url)
       if (value.endsWith('/api/local/office-anchor-research/start')) {
         return Response.json({
@@ -28,7 +28,7 @@ describe('D1 office anchor research local driver', () => {
       origin: 'https://app.test',
       token: 'local-token',
       deadlineMilliseconds: 1_000,
-      fetcher: fetcher as unknown as typeof fetch,
+      fetcher,
       sleep: async () => undefined,
     })
 
@@ -41,7 +41,7 @@ describe('D1 office anchor research local driver', () => {
 
   it('uses a bounded deadline instead of a fixed completion sleep', async () => {
     let current = 0
-    const fetcher = vi.fn(async (url: string | URL | Request) => {
+    const fetcher = vi.fn<typeof fetch>(async (url) => {
       const value = String(url)
       if (value.endsWith('/api/local/office-anchor-research/start')) {
         return Response.json({
@@ -59,7 +59,7 @@ describe('D1 office anchor research local driver', () => {
       origin: 'https://app.test',
       token: 'local-token',
       deadlineMilliseconds: 1,
-      fetcher: fetcher as unknown as typeof fetch,
+      fetcher,
       now: () => {
         current += 1
         return current
@@ -69,7 +69,7 @@ describe('D1 office anchor research local driver', () => {
   })
 
   it('resumes the existing leased run when admission reports busy', async () => {
-    const fetcher = vi.fn(async (url: string | URL | Request) => {
+    const fetcher = vi.fn<typeof fetch>(async (url) => {
       const value = String(url)
       if (value.endsWith('/api/local/office-anchor-research/start')) {
         return Response.json({
@@ -94,7 +94,7 @@ describe('D1 office anchor research local driver', () => {
       token: 'local-token',
       companyId: 'company-1',
       deadlineMilliseconds: 1_000,
-      fetcher: fetcher as unknown as typeof fetch,
+      fetcher,
       sleep: async () => undefined,
     })).resolves.toMatchObject({
       run: { id: 'run-existing', state: 'closed' },

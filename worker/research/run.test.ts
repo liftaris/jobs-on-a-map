@@ -325,23 +325,24 @@ describe('office anchor research run orchestration', () => {
       now: T1,
       createRunId: () => 'run-malformed-service',
     })
+    const malformedStatus = {
+      runId: 'run-malformed-service',
+      state: 'candidate' as const,
+      proposal: {
+        status: 'candidate' as const,
+        address: '120 Broadway, New York, NY 10271',
+        evidenceIds: ['ev_one'],
+        claimedConfidence: 'likely' as const,
+      },
+      evidence: [{
+        evidenceId: 'ev_one',
+        sourceDomain: 'example.com',
+        url: 'https://example.com/office',
+      }],
+      rawProviderResponse: 'PROVIDER_RESPONSE_CANARY_07fc18ac',
+    }
     const port = service({
-      getResearchStatus: vi.fn(async () => ({
-        runId: 'run-malformed-service',
-        state: 'candidate',
-        proposal: {
-          status: 'candidate',
-          address: '120 Broadway, New York, NY 10271',
-          evidenceIds: ['ev_one'],
-          claimedConfidence: 'likely',
-        },
-        evidence: [{
-          evidenceId: 'ev_one',
-          sourceDomain: 'example.com',
-          url: 'https://example.com/office',
-        }],
-        rawProviderResponse: 'PROVIDER_RESPONSE_CANARY_07fc18ac',
-      } as never)),
+      getResearchStatus: vi.fn(async () => malformedStatus),
     })
     await drainReservedOfficeAnchorResearchDispatch({
       DB: env.DB,

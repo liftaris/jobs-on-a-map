@@ -5,15 +5,23 @@ import type {
   SeedCompany,
   SeedCompanySource,
 } from '../src/data/company-seed/types'
+import type { JsonRecord, ParsedJson } from '../src/data/types'
 
 const MAX_BOOTSTRAP_COMPANIES = 300
 
-export type CompanyBootstrapData = unknown
+function isNumber(value: ParsedJson): value is number {
+  return typeof value === 'number'
+}
 
-function sql(value: unknown): string {
-  if (value === null || value === undefined) return 'NULL'
-  if (typeof value === 'number') return String(value)
-  const text = typeof value === 'string' ? value : JSON.stringify(value)
+function isString(value: ParsedJson): value is string {
+  return typeof value === 'string'
+}
+
+function sql(value: ParsedJson): string {
+  if (value === null) return 'NULL'
+  if (isNumber(value)) return String(value)
+  const text = isString(value) ? value : JSON.stringify(value)
+  if (text === undefined) throw new Error('SQL value must be JSON serializable')
   return `'${text.replaceAll("'", "''")}'`
 }
 
@@ -21,15 +29,35 @@ function timestamp(date: string): string {
   return `${date}T00:00:00.000Z`
 }
 
-function sourceConfig(source: SeedCompanySource): Record<string, unknown> {
-  return {
+function sourceConfig(source: SeedCompanySource): JsonRecord {
+  const config: JsonRecord = {
     seed: true,
     provider: source.provider,
     boardId: source.sourceKey,
     sourceUrl: source.sourceUrl,
     verifiedAt: source.verifiedAt,
-    ...source.config,
   }
+
+  if (source.config.representativeRole !== undefined) {
+    config.representativeRole = { ...source.config.representativeRole }
+  }
+  if (source.config.locationOverrides !== undefined) {
+    config.locationOverrides = source.config.locationOverrides.map((override) => ({ ...override }))
+  }
+  if (source.config.roleOverrides !== undefined) {
+    config.roleOverrides = source.config.roleOverrides.map((override) => {
+      const value: JsonRecord = {
+        providerJobId: override.providerJobId,
+        decision: override.decision,
+        reason: override.reason,
+        reviewedAt: override.reviewedAt,
+      }
+      if (override.decision === 'include') value.roleFamily = override.roleFamily
+      return value
+    })
+  }
+
+  return config
 }
 
 function confidenceLevel(confidence: ExactSeedAnchor['confidence']): 1 | 2 | 3 {
@@ -38,13 +66,16 @@ function confidenceLevel(confidence: ExactSeedAnchor['confidence']): 1 | 2 | 3 {
   return 3
 }
 
-function companyRow(company: SeedCompany, seed: CompanySeedArtifact): Record<string, unknown> {
+function companyRow(company: SeedCompany, seed: CompanySeedArtifact): JsonRecord {
   const firstSeenAt = timestamp(company.sources[0]?.verifiedAt ?? seed.generatedOn)
+  const logo: JsonRecord | null = company.logo === undefined
+    ? null
+    : { ...company.logo }
   return {
     id: company.id,
     displayName: company.name,
     canonicalDomain: company.domain,
-    logo: company.logo ?? null,
+    logo,
     firstSeenAt,
     lastSeenAt: firstSeenAt,
     createdByAdapter: company.sources[0]?.provider ?? 'seed',
@@ -52,7 +83,7 @@ function companyRow(company: SeedCompany, seed: CompanySeedArtifact): Record<str
   }
 }
 
-export function buildCompanyBootstrapSql(data: CompanyBootstrapData): string {
+export function buildCompanyBootstrapSql(data: ParsedJson): string {
   const seed = assertCompanySeedArtifact(data)
   if (seed.companies.length > MAX_BOOTSTRAP_COMPANIES) {
     throw new Error(`Company seed exceeds maximum count of ${MAX_BOOTSTRAP_COMPANIES}`)

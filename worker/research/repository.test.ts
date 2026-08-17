@@ -1,8 +1,10 @@
 import { env } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 
 import { ROLE_RULE_VERSION } from '../../src/data/roles/classifier'
 import { boardId, seedCompany, T0, T1, T2, T3 } from '../test/normalized-seed'
+import type { PendingOfficeAnchorProposal } from './contracts'
 import {
   activateOfficeAnchorResearchRun,
   buildOfficeAnchorResearchCandidate,
@@ -21,6 +23,24 @@ import {
   stageOfficeAnchorResearchTerminal,
   storeOfficeAnchorResearchCandidate,
 } from './repository'
+
+type ConfidenceCase = readonly [
+  label: string,
+  claimedConfidence: PendingOfficeAnchorProposal['claimedConfidence'],
+  domains: readonly { sourceDomain: string }[],
+  canonicalDomain: string,
+  expected: 1 | 2 | 3,
+]
+
+type D1AuditCell = string | number | null | ArrayBuffer
+type D1AuditRow = { readonly [column: string]: D1AuditCell }
+
+const sqliteTextCellSchema = z.string()
+
+function sqliteTextCell(cell: D1AuditCell): string | null {
+  const parsed = sqliteTextCellSchema.safeParse(cell)
+  return parsed.success ? parsed.data : null
+}
 
 async function seedEligibleCompany(id: string, options: { anchor?: boolean } = {}) {
   const company = await seedCompany(env.DB, { id, sequence: null, anchor: options.anchor ?? false })
@@ -61,9 +81,9 @@ describe('office anchor research repository', () => {
     ['employer-owned evidence caps at level 3', 'verified', [{ sourceDomain: 'www.company.example' }], 'company.example', 3],
     ['lower model claim lowers the derived level', 'likely', [{ sourceDomain: 'www.company.example' }], 'company.example', 1],
     ['private-suffix tenants do not count as employer-owned', 'verified', [{ sourceDomain: 'bar.github.io' }], 'foo.github.io', 1],
-  ])('derives confidence level: %s', (_label, claimedConfidence, domains, canonicalDomain, expected) => {
+  ] satisfies readonly ConfidenceCase[])('derives confidence level: %s', (_label, claimedConfidence, domains, canonicalDomain, expected) => {
     expect(deriveOfficeAnchorConfidenceLevel(
-      claimedConfidence as 'likely' | 'corroborated' | 'verified',
+      claimedConfidence,
       domains.map((domain, index) => ({
         evidenceId: `ev_${index}`,
         sourceDomain: domain.sourceDomain,
@@ -466,7 +486,13 @@ describe('office anchor research repository', () => {
       latitude: 40.7,
       longitude: -74,
       matchedAddress: 'x'.repeat(501),
-      audit: { provider: 'us-census-geocoder' },
+      audit: {
+        provider: 'us-census-geocoder',
+        benchmark: 'Public_AR_Current',
+        vintage: 'Current_Current',
+        matchedAddress: 'x'.repeat(501),
+        countyFips: '061',
+      },
     }, T3)).rejects.toThrow('between 1 and 500')
     await expect(
       env.DB
@@ -629,14 +655,16 @@ describe('office anchor research repository', () => {
       sourceDomain: 'privacy-canary.example',
       url: allowedEvidenceUrl,
     }
-    await expect(storeOfficeAnchorResearchCandidate(env.DB, 'run-privacy', {
+    const proposalWithForbiddenProviderResponse = {
       ...validProposal,
       rawProviderResponse: forbidden[3],
-    } as never, [validEvidence], T2)).rejects.toThrow()
-    await expect(storeOfficeAnchorResearchCandidate(env.DB, 'run-privacy', validProposal, [{
+    }
+    const evidenceWithForbiddenPageText = {
       ...validEvidence,
       rawPageText: forbidden[0],
-    } as never], T2)).rejects.toThrow()
+    }
+    await expect(storeOfficeAnchorResearchCandidate(env.DB, 'run-privacy', proposalWithForbiddenProviderResponse, [validEvidence], T2)).rejects.toThrow()
+    await expect(storeOfficeAnchorResearchCandidate(env.DB, 'run-privacy', validProposal, [evidenceWithForbiddenPageText], T2)).rejects.toThrow()
     await storeOfficeAnchorResearchCandidate(
       env.DB,
       'run-privacy',
@@ -656,12 +684,13 @@ describe('office anchor research repository', () => {
     expect(tables.results.length).toBeGreaterThan(5)
     for (const table of tables.results) {
       expect(table.sql).not.toMatch(/raw|prompt|reasoning|credential|coordinate|place_id|provider_response/i)
-      const rows = await env.DB.prepare(`SELECT * FROM ${table.name}`).all<Record<string, unknown>>()
+      const rows = await env.DB.prepare(`SELECT * FROM ${table.name}`).all<D1AuditRow>()
       for (const row of rows.results) {
         for (const [column, cell] of Object.entries(row)) {
-          if (typeof cell !== 'string') continue
-          for (const canary of forbidden) expect(cell).not.toContain(canary)
-          if (cell.includes(allowedEvidenceId) || cell.includes(allowedEvidenceUrl)) {
+          const text = sqliteTextCell(cell)
+          if (text === null) continue
+          for (const canary of forbidden) expect(text).not.toContain(canary)
+          if (text.includes(allowedEvidenceId) || text.includes(allowedEvidenceUrl)) {
             expect(table.name).toBe('office_anchor_research_proposal_evidence')
             expect(['evidence_id', 'url']).toContain(column)
           }

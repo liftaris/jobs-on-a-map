@@ -40,7 +40,7 @@ export function JobCard({ job, company, onSelect, onHighlight }: JobCardProps) {
       data-job-list-navigation-item
       className="@container/job-card relative min-w-0 cursor-pointer px-3 py-3 text-foreground [contain-intrinsic-size:auto_164px] [content-visibility:auto] transition-colors duration-150 hover:bg-muted/55 focus-within:bg-muted/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring motion-reduce:transition-none"
       onClick={(event) => {
-        if ((event.target as HTMLElement).closest('a, button')) return
+        if (event.target instanceof Element && event.target.closest('a, button')) return
         onSelect(job)
       }}
       onPointerEnter={() => onHighlight(company.id)}

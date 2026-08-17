@@ -1,4 +1,5 @@
 export const allowedResearchToolNames = ['search_web', 'fetch_evidence'] as const
+const allowedResearchTools = new Set<string>(allowedResearchToolNames)
 
 export function researchTurnConfig() {
   return {
@@ -13,7 +14,7 @@ export function researchTurnConfig() {
 }
 
 export function researchToolDecision(toolName: string) {
-  return allowedResearchToolNames.includes(toolName as (typeof allowedResearchToolNames)[number])
+  return allowedResearchTools.has(toolName)
     ? { action: 'allow' as const }
     : {
         action: 'block' as const,

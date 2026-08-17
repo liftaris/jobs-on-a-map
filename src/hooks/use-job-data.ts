@@ -1,17 +1,29 @@
-import { startTransition, useCallback, useEffect, useState } from 'react'
+import { startTransition, useCallback, useEffect, useEffectEvent, useState } from 'react'
 import type { JobDataSource, JobDataState } from '@/data/job-boards/data-source'
 
 export type JobDataHookState =
   | JobDataState
   | { status: 'unexpected-error'; error: Error }
 
-function unexpectedError(error: unknown): Error {
-  return error instanceof Error ? error : new Error('Unexpected job-data source failure')
+export type JobDataScheduler = {
+  startTransition: typeof startTransition
 }
 
-export function useJobData(source: JobDataSource) {
+const defaultScheduler: JobDataScheduler = { startTransition }
+
+function unexpectedError(cause: unknown): Error {
+  return cause instanceof Error ? cause : new Error('Unexpected job-data source failure')
+}
+
+export function useJobData(
+  source: JobDataSource,
+  scheduler: JobDataScheduler = defaultScheduler,
+) {
   const [state, setState] = useState<JobDataHookState>({ status: 'loading' })
   const [generation, setGeneration] = useState(0)
+  const scheduleTransition = useEffectEvent((scope: Parameters<typeof startTransition>[0]) => {
+    scheduler.startTransition(scope)
+  })
 
   useEffect(() => {
     const controller = new AbortController()
@@ -21,9 +33,9 @@ export function useJobData(source: JobDataSource) {
     queueMicrotask(() => {
       if (controller.signal.aborted) return
 
-      const handleUnexpectedError = (error: unknown) => {
+      const handleUnexpectedError = (cause: unknown) => {
         if (!controller.signal.aborted) {
-          setState({ status: 'unexpected-error', error: unexpectedError(error) })
+          setState({ status: 'unexpected-error', error: unexpectedError(cause) })
         }
       }
 
@@ -32,7 +44,7 @@ export function useJobData(source: JobDataSource) {
           .load(controller.signal, (nextState) => {
             if (controller.signal.aborted) return
             if (nextState.status === 'ready' && readySeen) {
-              startTransition(() => setState(nextState))
+              scheduleTransition(() => setState(nextState))
               return
             }
             if (nextState.status === 'ready') readySeen = true

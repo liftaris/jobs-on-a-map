@@ -3,7 +3,11 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { OfficeViewProvider } from '@/components/map/office-view-context'
-import type { Company, ExactAnchoredCompany } from '@/data/types'
+import {
+  isExactAnchoredCompany,
+  type Company,
+  type ExactAnchoredCompany,
+} from '@/data/types'
 import { testDataset } from '@/test/fixtures/job-dataset'
 import { companyAnchorText } from '@/data/company-anchor'
 import { SearchBar } from '@/components/search/search-bar'
@@ -14,7 +18,16 @@ import { JobDetailSheet } from './job-detail-sheet'
 import { JobList } from './job-list'
 import { RelatedJobList } from './related-job-list'
 
-const company = testDataset.companies[0]! as ExactAnchoredCompany
+function requireExactAnchoredCompany(
+  candidate: Company | undefined,
+): ExactAnchoredCompany {
+  if (!candidate || !isExactAnchoredCompany(candidate)) {
+    throw new Error('Expected the primary job fixture company to have an exact office anchor.')
+  }
+  return candidate
+}
+
+const company = requireExactAnchoredCompany(testDataset.companies[0])
 const job = testDataset.jobs.find((candidate) => candidate.companyId === company.id)!
 const relatedJob = testDataset.jobs.find(
   (candidate) => candidate.companyId === company.id && candidate.id !== job.id,

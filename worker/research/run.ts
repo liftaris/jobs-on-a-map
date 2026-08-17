@@ -37,6 +37,12 @@ export type OfficeAnchorResearchEnvironment = {
   OFFICE_ANCHOR_RESEARCH: OfficeAnchorResearchService
 } & Partial<RefreshRunEnvironment>
 
+function hasRefreshRunEnvironment(
+  environment: OfficeAnchorResearchEnvironment,
+): environment is OfficeAnchorResearchEnvironment & RefreshRunEnvironment {
+  return environment.JOB_REFRESH_QUEUE !== undefined
+}
+
 type StartOptions = {
   companyId?: string
   now?: string
@@ -122,8 +128,8 @@ async function advanceActivatedOfficeAnchorResearch(
     if (activation.status === 'missing-proposal') {
       return closeOfficeAnchorResearchActivationRun(environment.DB, runId, 'stale-company', now)
     }
-    if (environment.JOB_REFRESH_QUEUE !== undefined) {
-      await startRefreshForPublicationDebt(environment as RefreshRunEnvironment, 'request')
+    if (hasRefreshRunEnvironment(environment)) {
+      await startRefreshForPublicationDebt(environment, 'request')
     }
     await tryGeocodeOfficeAnchor(environment, runId, proposal.address, now)
     return true
@@ -131,8 +137,8 @@ async function advanceActivatedOfficeAnchorResearch(
   if (run.state === 'publication-pending') {
     const completion = await completeOfficeAnchorResearchPublication(environment.DB, runId, now)
     if (completion === 'completed') return true
-    if (environment.JOB_REFRESH_QUEUE !== undefined) {
-      await startRefreshForPublicationDebt(environment as RefreshRunEnvironment, 'request')
+    if (hasRefreshRunEnvironment(environment)) {
+      await startRefreshForPublicationDebt(environment, 'request')
     }
     return false
   }
@@ -159,8 +165,8 @@ async function tryGeocodeOfficeAnchor(
     ...geocode.placement,
     audit: geocode.audit,
   }, now)
-  if (placement.status === 'placed' && environment.JOB_REFRESH_QUEUE !== undefined) {
-    await startRefreshForPublicationDebt(environment as RefreshRunEnvironment, 'request')
+  if (placement.status === 'placed' && hasRefreshRunEnvironment(environment)) {
+    await startRefreshForPublicationDebt(environment, 'request')
   }
   return placement.status === 'placed' || placement.status === 'already-placed'
 }

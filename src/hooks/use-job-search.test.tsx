@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 
 import { testDataset } from '@/test/fixtures/job-dataset'
 import { useJobSearch } from './use-job-search'
@@ -79,8 +80,17 @@ type SearchState = {
   companyFocusRevision: number
 }
 
+const searchStateSchema = z.object({
+  selectedJobId: z.string().nullable(),
+  focusedCompanyId: z.string().nullable(),
+  highlightedCompanyId: z.string().nullable(),
+  companyFocusRevision: z.number(),
+})
+
 function readSearchState(): SearchState {
-  return JSON.parse(screen.getByTestId('search-state').textContent ?? '{}') as SearchState
+  return searchStateSchema.parse(
+    JSON.parse(screen.getByTestId('search-state').textContent ?? '{}'),
+  )
 }
 
 async function flushAnimationFrame(): Promise<void> {

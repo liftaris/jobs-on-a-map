@@ -10,8 +10,8 @@ type LazyImportErrorBoundaryState = {
   error?: Error
 }
 
-function normalizeError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error))
+function normalizeError(cause: unknown): Error {
+  return cause instanceof Error ? cause : new Error(String(cause))
 }
 
 export class LazyImportErrorBoundary extends Component<
@@ -20,8 +20,8 @@ export class LazyImportErrorBoundary extends Component<
 > {
   state: LazyImportErrorBoundaryState = {}
 
-  static getDerivedStateFromError(error: unknown): LazyImportErrorBoundaryState {
-    return { error: normalizeError(error) }
+  static getDerivedStateFromError(cause: unknown): LazyImportErrorBoundaryState {
+    return { error: normalizeError(cause) }
   }
 
   render() {

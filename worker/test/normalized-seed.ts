@@ -1,5 +1,5 @@
 import type { BoardSnapshot } from '../../src/data/job-boards/types'
-import type { LocationOverride, RoleOverride } from '../../src/data/company-seed/types'
+import type { CompanySourceConfig, LocationOverride, RoleOverride } from '../../src/data/company-seed/types'
 import type { Job, NycBorough } from '../../src/data/types'
 import { ROLE_RULE_VERSION } from '../../src/data/roles/classifier'
 import type { ClassifiedJob, CompanySourceSnapshot } from '../db/types'
@@ -23,7 +23,12 @@ export type SeedCompanyOptions = {
   roleOverrides?: RoleOverride[]
 }
 
-function sourceConfig(options: SeedCompanyOptions): Record<string, unknown> {
+type NormalizedSeedSourceConfig = CompanySourceConfig & {
+  sourceUrl: string
+  verifiedAt: string
+}
+
+function sourceConfig(options: SeedCompanyOptions): NormalizedSeedSourceConfig {
   const provider = options.provider ?? 'greenhouse'
   const sourceKey = options.sourceKey ?? `${options.id}-board`
   return {

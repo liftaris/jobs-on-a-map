@@ -2,13 +2,18 @@ import { WorkerEntrypoint } from 'cloudflare:workers'
 import { getAgentByName } from 'agents'
 
 import {
+  jsonValueSchema,
   officeAnchorInputSchema,
   type OfficeAnchorInput,
   type ResearchCleanupResult,
+  type ResearchHealthResult,
   type ResearchServiceStatus,
   type ResearchStartResult,
 } from './contracts'
-import { validateCompletedResearchResult } from './dev-contract'
+import {
+  summarizeWorkflowOutput,
+  validateCompletedResearchResult,
+} from './dev-contract'
 import {
   isMissingWorkflowInstance,
   readWorkflowInstanceStatus,
@@ -24,7 +29,7 @@ export default class OfficeAnchorResearchService extends WorkerEntrypoint<Env> {
     })
   }
 
-  health(): { status: 'ready' } {
+  health(): ResearchHealthResult {
     return { status: 'ready' }
   }
 
@@ -69,13 +74,10 @@ export default class OfficeAnchorResearchService extends WorkerEntrypoint<Env> {
     }
 
     const agent = await getAgentByName(this.env.OfficeAnchorResearchAgent, runId)
-    const output = status.output
-    const candidate = typeof output === 'object' && output !== null
-      ? output as { status?: unknown; evidenceIds?: unknown }
-      : null
-    const evidenceIds = candidate?.status === 'candidate' && Array.isArray(candidate.evidenceIds)
-      ? candidate.evidenceIds.filter((value): value is string => typeof value === 'string')
-      : []
+    const parsedOutput = jsonValueSchema.safeParse(status.output)
+    const output = parsedOutput.success ? parsedOutput.data : null
+    const outputSummary = summarizeWorkflowOutput(output)
+    const evidenceIds = outputSummary.evidenceIds
     const evidence = await agent.getSuccessfulEvidenceReferences(evidenceIds)
     try {
       const completed = validateCompletedResearchResult(output, evidence)
@@ -97,7 +99,7 @@ export default class OfficeAnchorResearchService extends WorkerEntrypoint<Env> {
       console.warn(JSON.stringify({
         event: 'office-research-invalid-result',
         runId,
-        outputStatus: typeof candidate?.status === 'string' ? candidate.status : 'invalid',
+        outputStatus: outputSummary.status,
         requestedEvidenceCount: evidenceIds.length,
         fetchedEvidenceCount: evidence.length,
         code: error instanceof Error ? error.message : 'invalid-workflow-result',
@@ -128,13 +130,10 @@ export default class OfficeAnchorResearchService extends WorkerEntrypoint<Env> {
 
     if (workflowStatus.status !== 'unknown') {
       const instance = await this.env.OFFICE_ANCHOR_WORKFLOW.get(runId)
-      const deleteInstance = (instance as { delete?: () => Promise<void> }).delete
-      if (typeof deleteInstance === 'function') {
-        try {
-          await deleteInstance.call(instance)
-        } catch (error) {
-          if (!isMissingWorkflowInstance(error)) throw error
-        }
+      try {
+        await instance.delete()
+      } catch (error) {
+        if (!isMissingWorkflowInstance(error)) throw error
       }
     }
     return { runId, state: 'cleaned', verified: true }

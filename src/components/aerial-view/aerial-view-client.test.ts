@@ -12,11 +12,30 @@ const lowVideoUri =
 const posterUri =
   'https://aerialview.googleapis.com/media/poster.jpg?Expires=123&Signature=fake-poster'
 
-function jsonResponse(body: unknown, status = 200) {
+type JsonValue =
+  | boolean
+  | number
+  | string
+  | null
+  | JsonValue[]
+  | { [key: string]: JsonValue }
+
+function jsonResponse(body: JsonValue, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json' },
   })
+}
+
+async function captureError(promise: Promise<unknown>): Promise<Error> {
+  try {
+    await promise
+  } catch (cause) {
+    if (cause instanceof Error) return cause
+    throw new Error('Expected the lookup to reject with an Error instance.')
+  }
+
+  throw new Error('Expected the lookup to reject.')
 }
 
 describe('lookupAerialView', () => {
@@ -81,6 +100,22 @@ describe('lookupAerialView', () => {
     fetchMock.mockResolvedValue(jsonResponse({
       state: 'ACTIVE',
       uris: {
+        MP4_MEDIUM: { landscapeUri: mediumVideoUri },
+        MP4_LOW: { landscapeUri: lowVideoUri },
+      },
+    }))
+
+    await expect(lookupAerialView({ address, apiKey, signal })).resolves.toEqual({
+      status: 'active',
+      videoUri: mediumVideoUri,
+    })
+  })
+
+  it('falls back to MP4_MEDIUM when the optional MP4_HIGH entry is malformed', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({
+      state: 'ACTIVE',
+      uris: {
+        MP4_HIGH: null,
         MP4_MEDIUM: { landscapeUri: mediumVideoUri },
         MP4_LOW: { landscapeUri: lowVideoUri },
       },
@@ -180,12 +215,9 @@ describe('lookupAerialView', () => {
       },
     }, 403))
 
-    const error = await lookupAerialView({ address, apiKey, signal }).catch(
-      (reason: unknown) => reason,
-    )
-    expect(error).toBeInstanceOf(Error)
-    expect((error as Error).message).toBe(providerMessage)
-    expect((error as Error).message).not.toContain(apiKey)
+    const error = await captureError(lookupAerialView({ address, apiKey, signal }))
+    expect(error.message).toBe(providerMessage)
+    expect(error.message).not.toContain(apiKey)
   })
 
   it('redacts sensitive values from provider errors while preserving safe context', async () => {
@@ -201,12 +233,8 @@ describe('lookupAerialView', () => {
       },
     }, 403))
 
-    const error = await lookupAerialView({ address, apiKey, signal }).catch(
-      (reason: unknown) => reason,
-    )
-    expect(error).toBeInstanceOf(Error)
-
-    const message = (error as Error).message
+    const error = await captureError(lookupAerialView({ address, apiKey, signal }))
+    const { message } = error
     expect({
       hasApiKey: message.includes(apiKey),
       hasSignedMediaUri: message.includes(signedMediaUri),
@@ -233,18 +261,15 @@ describe('lookupAerialView', () => {
       },
     }))
 
-    const error = await lookupAerialView({ address, apiKey, signal }).catch(
-      (reason: unknown) => reason,
-    )
+    const error = await captureError(lookupAerialView({ address, apiKey, signal }))
 
-    expect(error).toBeInstanceOf(Error)
-    expect((error as Error).message).toBe(
+    expect(error.message).toBe(
       'Google Aerial View returned an ACTIVE response without a supported landscape MP4 URI.',
     )
-    expect((error as Error).message).not.toContain(apiKey)
-    expect((error as Error).message).not.toContain(hlsUri)
-    expect((error as Error).message).not.toContain(dashUri)
-    expect((error as Error).message).not.toContain(posterUri)
+    expect(error.message).not.toContain(apiKey)
+    expect(error.message).not.toContain(hlsUri)
+    expect(error.message).not.toContain(dashUri)
+    expect(error.message).not.toContain(posterUri)
   })
 
   it('does not cache repeated lookups for the same address', async () => {

@@ -3,48 +3,39 @@ import userEvent from '@testing-library/user-event'
 import { StrictMode, useLayoutEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { MapRuntimeContextValue } from '@/components/map/map-runtime-context'
+import {
+  MapRuntimeContext,
+  type MapRuntimeContextValue,
+} from '@/components/map/map-runtime-context'
 import type { ExactAnchoredCompany } from '@/data/types'
 
-import type { PlacePhotoLookupResult } from './place-photo-client'
+import {
+  lookupPlacePhotos,
+  type PlacePhotoLookupResult,
+  type PlacePhotoSearchClient,
+} from './place-photo-client'
+import {
+  PlacePhotoCarousel,
+} from './place-photo-carousel'
+import {
+  createProductionPlacePhotoDependencies,
+  type PlacePhotoCarouselDependencies,
+} from './place-photo-carousel-dependencies'
 
-type LookupArguments = {
-  companyName: string
-  address: string
-  latitude: number
-  longitude: number
-  places: google.maps.PlacesLibrary
-}
+const lookupPlacePhotosMock = vi.fn<typeof lookupPlacePhotos>()
+const importLibraryMock = vi.fn<
+  (libraryName: 'places') => Promise<PlacePhotoSearchClient>
+>()
+const apiIsLoadedState = { value: true }
+type MapRuntimeState = { value: MapRuntimeContextValue }
 
-const lookupPlacePhotosMock = vi.hoisted(() =>
-  vi.fn<(arguments_: LookupArguments) => Promise<PlacePhotoLookupResult>>(),
-)
-const useApiIsLoadedMock = vi.hoisted(() => vi.fn<() => boolean>())
-const useMapRuntimeMock = vi.hoisted(() => vi.fn<() => MapRuntimeContextValue>())
-const importLibraryMock = vi.hoisted(() =>
-  vi.fn<(libraryName: string) => Promise<google.maps.PlacesLibrary>>(),
-)
-const runtimeState = vi.hoisted(() => ({
+const runtimeState: MapRuntimeState = {
   value: {
     status: 'ready',
     testMode: false,
     mapId: 'places-test-map-id',
-  } as MapRuntimeContextValue,
-}))
-
-vi.mock('./place-photo-client', () => ({
-  lookupPlacePhotos: lookupPlacePhotosMock,
-}))
-
-vi.mock('@vis.gl/react-google-maps', () => ({
-  useApiIsLoaded: useApiIsLoadedMock,
-}))
-
-vi.mock('@/components/map/map-runtime-context', () => ({
-  useMapRuntime: useMapRuntimeMock,
-}))
-
-import { PlacePhotoCarousel } from './place-photo-carousel'
+  },
+}
 
 const officeAddress = '123 Broadway, New York, NY'
 
@@ -67,7 +58,11 @@ const company: ExactAnchoredCompany = {
   },
 }
 
-const placesLibrary = {} as google.maps.PlacesLibrary
+const placesLibrary: PlacePhotoSearchClient = {
+  Place: {
+    searchByText: vi.fn<PlacePhotoSearchClient['Place']['searchByText']>(),
+  },
+}
 const photoUris = [
   'https://places.googleapis.com/photo/first',
   'https://places.googleapis.com/photo/second',
@@ -112,6 +107,24 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
+function TestCarousel({
+  currentCompany = company,
+}: {
+  currentCompany?: ExactAnchoredCompany
+}) {
+  const dependencies: PlacePhotoCarouselDependencies = {
+    apiIsLoaded: apiIsLoadedState.value,
+    loadPlacesLibrary: importLibraryMock,
+    lookup: lookupPlacePhotosMock,
+  }
+
+  return (
+    <MapRuntimeContext value={runtimeState.value}>
+      <PlacePhotoCarousel company={currentCompany} dependencies={dependencies} />
+    </MapRuntimeContext>
+  )
+}
+
 function CarouselWithCommitProbe({
   company: currentCompany,
   onCommit,
@@ -123,46 +136,52 @@ function CarouselWithCommitProbe({
     onCommit(document.querySelector('[data-place-photo-root] img')?.getAttribute('src') ?? null)
   })
 
-  return <PlacePhotoCarousel company={currentCompany} />
+  return <TestCarousel currentCompany={currentCompany} />
 }
 
 function getRoot(container: HTMLElement) {
   const root = container.querySelector('[data-place-photo-root]')
-  expect(root).not.toBeNull()
-  return root as HTMLElement
+  if (!(root instanceof HTMLElement)) {
+    throw new Error('Expected the Google Places photo root to be an HTMLElement.')
+  }
+  return root
 }
 
 beforeEach(() => {
   lookupPlacePhotosMock.mockReset()
-  useApiIsLoadedMock.mockReset()
-  useMapRuntimeMock.mockReset()
   importLibraryMock.mockReset()
-  useApiIsLoadedMock.mockReturnValue(true)
-  useMapRuntimeMock.mockImplementation(() => runtimeState.value)
+  apiIsLoadedState.value = true
   importLibraryMock.mockResolvedValue(placesLibrary)
   runtimeState.value = {
     status: 'ready',
     testMode: false,
     mapId: 'places-test-map-id',
   }
-  vi.stubGlobal('google', {
-    maps: { importLibrary: importLibraryMock },
-  })
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  vi.restoreAllMocks()
 })
 
 describe('PlacePhotoCarousel', () => {
+  it('wires the production Places loader and lookup implementation', async () => {
+    const importLibrary = vi.fn(async () => placesLibrary)
+    vi.stubGlobal('google', { maps: { importLibrary } })
+    const dependencies = createProductionPlacePhotoDependencies(true)
+
+    expect(dependencies.apiIsLoaded).toBe(true)
+    expect(dependencies.lookup).toBe(lookupPlacePhotos)
+    await expect(dependencies.loadPlacesLibrary('places')).resolves.toBe(placesLibrary)
+    expect(importLibrary).toHaveBeenCalledWith('places')
+  })
+
   it('renders only the current photo with attribution and bounded navigation', async () => {
     const user = userEvent.setup()
     lookupPlacePhotosMock.mockResolvedValue(activeResult())
 
     const { container } = render(
       <StrictMode>
-        <PlacePhotoCarousel company={company} />
+        <TestCarousel />
       </StrictMode>,
     )
 
@@ -231,7 +250,7 @@ describe('PlacePhotoCarousel', () => {
   it('does not render navigation controls for one photo', async () => {
     lookupPlacePhotosMock.mockResolvedValue(activeResult(1))
 
-    render(<PlacePhotoCarousel company={company} />)
+    render(<TestCarousel />)
 
     expect(await screen.findByRole('img')).toHaveAttribute('src', photoUris[0])
     expect(screen.queryByRole('button', { name: 'Previous photo' })).not.toBeInTheDocument()
@@ -239,8 +258,8 @@ describe('PlacePhotoCarousel', () => {
   })
 
   it('preserves the 16:9 root and status semantics while loading and unavailable', async () => {
-    useApiIsLoadedMock.mockReturnValue(false)
-    const loadingRender = render(<PlacePhotoCarousel company={company} />)
+    apiIsLoadedState.value = false
+    const loadingRender = render(<TestCarousel />)
 
     expect(getRoot(loadingRender.container)).toHaveClass('w-full', 'aspect-video')
     expect(screen.getByRole('status')).toHaveTextContent(
@@ -249,9 +268,9 @@ describe('PlacePhotoCarousel', () => {
     expect(importLibraryMock).not.toHaveBeenCalled()
     loadingRender.unmount()
 
-    useApiIsLoadedMock.mockReturnValue(true)
+    apiIsLoadedState.value = true
     lookupPlacePhotosMock.mockResolvedValue({ status: 'unavailable' })
-    const unavailableRender = render(<PlacePhotoCarousel company={company} />)
+    const unavailableRender = render(<TestCarousel />)
 
     await waitFor(() =>
       expect(screen.getByRole('status')).toHaveTextContent(
@@ -263,21 +282,19 @@ describe('PlacePhotoCarousel', () => {
 
   it('replaces library loading with the raw provider runtime error', () => {
     const providerError = new Error('Google Maps JavaScript API failed to load.')
-    useApiIsLoadedMock.mockReturnValue(false)
-    const { rerender } = render(<PlacePhotoCarousel company={company} />)
+    apiIsLoadedState.value = false
+    const { rerender } = render(<TestCarousel />)
 
     expect(screen.getByRole('status')).toHaveTextContent(
       'Loading Google Places photo library…',
     )
 
-    const apiIsLoadedCallsWhileReady = useApiIsLoadedMock.mock.calls.length
     runtimeState.value = { status: 'error', testMode: false, error: providerError }
-    rerender(<PlacePhotoCarousel company={company} />)
+    rerender(<TestCarousel />)
 
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent(providerError.message)
     expect(screen.queryByRole('button', { name: 'Retry Places photos' })).not.toBeInTheDocument()
-    expect(useApiIsLoadedMock).toHaveBeenCalledTimes(apiIsLoadedCallsWhileReady)
     expect(importLibraryMock).not.toHaveBeenCalled()
     expect(lookupPlacePhotosMock).not.toHaveBeenCalled()
   })
@@ -345,10 +362,10 @@ describe('PlacePhotoCarousel', () => {
       .mockReturnValueOnce(oldLookup.promise)
       .mockReturnValueOnce(newLookup.promise)
 
-    const { container, rerender } = render(<PlacePhotoCarousel company={company} />)
+    const { container, rerender } = render(<TestCarousel />)
     await waitFor(() => expect(lookupPlacePhotosMock).toHaveBeenCalledTimes(1))
 
-    rerender(<PlacePhotoCarousel company={renamedCompany} />)
+    rerender(<TestCarousel currentCompany={renamedCompany} />)
 
     await waitFor(() => expect(lookupPlacePhotosMock).toHaveBeenCalledTimes(2))
     expect(lookupPlacePhotosMock.mock.calls.map(([arguments_]) => arguments_.companyName)).toEqual([
@@ -377,15 +394,12 @@ describe('PlacePhotoCarousel', () => {
       mapId: 'must-not-be-used',
       testMode: true,
     }
-    vi.stubGlobal('google', undefined)
-
-    const { container } = render(<PlacePhotoCarousel company={company} />)
+    const { container } = render(<TestCarousel />)
 
     expect(getRoot(container)).toHaveClass('w-full', 'aspect-video')
     const placeholder = screen.getByTestId('place-photo-test-placeholder')
     expect(placeholder).toHaveClass('w-full', 'aspect-video', 'paper-grid')
     expect(placeholder).toHaveTextContent(`Google Places photo test preview for ${company.name}`)
-    expect(useApiIsLoadedMock).not.toHaveBeenCalled()
     expect(importLibraryMock).not.toHaveBeenCalled()
     expect(lookupPlacePhotosMock).not.toHaveBeenCalled()
     expect(document.body.textContent).not.toContain('must-not-be-used')
