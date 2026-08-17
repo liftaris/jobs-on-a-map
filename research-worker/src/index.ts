@@ -15,7 +15,7 @@ import {
   validateCompletedResearchResult,
 } from './dev-contract'
 import {
-  isMissingWorkflowInstance,
+  deleteWorkflowInstance,
   readWorkflowInstanceStatus,
 } from './workflow-status'
 export { OfficeAnchorResearchAgent } from './agent'
@@ -130,11 +130,7 @@ export default class OfficeAnchorResearchService extends WorkerEntrypoint<Env> {
 
     if (workflowStatus.status !== 'unknown') {
       const instance = await this.env.OFFICE_ANCHOR_WORKFLOW.get(runId)
-      try {
-        await instance.delete()
-      } catch (error) {
-        if (!isMissingWorkflowInstance(error)) throw error
-      }
+      await deleteWorkflowInstance(instance)
     }
     return { runId, state: 'cleaned', verified: true }
   }

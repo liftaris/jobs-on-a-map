@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { readWorkflowInstanceStatus } from './workflow-status'
+import {
+  deleteWorkflowInstance,
+  readWorkflowInstanceStatus,
+} from './workflow-status'
 
 describe('Workflow instance status boundary', () => {
   it('maps the local and remote missing-instance code to unknown', async () => {
@@ -22,6 +25,24 @@ describe('Workflow instance status boundary', () => {
     })
     await expect(readWorkflowInstanceStatus(async () => {
       throw new Error('binding-unavailable')
+    })).rejects.toThrow('binding-unavailable')
+  })
+
+  it('keeps cleanup compatible with instances that do not expose deletion', async () => {
+    await expect(deleteWorkflowInstance({})).resolves.toBeUndefined()
+  })
+
+  it('ignores a concurrently missing instance but propagates unrelated delete failures', async () => {
+    await expect(deleteWorkflowInstance({
+      delete: async () => {
+        throw { code: 'instance.not_found', message: 'already deleted' }
+      },
+    })).resolves.toBeUndefined()
+
+    await expect(deleteWorkflowInstance({
+      delete: async () => {
+        throw new Error('binding-unavailable')
+      },
     })).rejects.toThrow('binding-unavailable')
   })
 })
